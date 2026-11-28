@@ -200,7 +200,31 @@ function Read-TaskBrokerTextFile {
     if (-not (Test-Path -LiteralPath $Path)) {
         throw "Statusdatei fehlt: $Path"
     }
-    return [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+    # Installer snapshots are UTF-8; SYSTEM cmd/bcdedit redirection can be
+    # Windows OEM text without a BOM. Both worker and UI use this same reader
+    # so the observation hash binds the same decoded evidence.
+    $bytes=[System.IO.File]::ReadAllBytes($Path)
+    $codePage=65001
+    $offset=0
+    if ($bytes.Length -ge 4 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE -and $bytes[2] -eq 0 -and $bytes[3] -eq 0) { $codePage=12000; $offset=4 }
+    elseif ($bytes.Length -ge 4 -and $bytes[0] -eq 0 -and $bytes[1] -eq 0 -and $bytes[2] -eq 0xFE -and $bytes[3] -eq 0xFF) { $codePage=12001; $offset=4 }
+    elseif ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { $offset=3 }
+    elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) { $codePage=1200; $offset=2 }
+    elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF) { $codePage=1201; $offset=2 }
+    $encoding=[Text.Encoding]::GetEncoding($codePage,[Text.EncoderFallback]::ExceptionFallback,[Text.DecoderFallback]::ExceptionFallback)
+    try { return $encoding.GetString($bytes,$offset,$bytes.Length-$offset) }
+    catch {
+        # An explicit BOM is authoritative. Never reinterpret damaged Unicode
+        # as OEM, or guess a codepage after an unrelated exception.
+        if ($offset -ne 0 -or ($_.Exception -isnot [Text.DecoderFallbackException] -and $_.Exception.InnerException -isnot [Text.DecoderFallbackException])) { throw }
+    }
+    # The fixed OS OEM codepage is independent of the app language, thread
+    # culture and console host. Read-only; no task or registry modification.
+    $value=[Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Nls\CodePage','OEMCP',$null)
+    $oem=0
+    if (-not [int]::TryParse([string]$value,[ref]$oem) -or $oem -le 0 -or $oem -eq 65001) { throw 'Firmware snapshot encoding is invalid or the Windows OEM codepage is unavailable.' }
+    $encoding=[Text.Encoding]::GetEncoding($oem,[Text.EncoderFallback]::ExceptionFallback,[Text.DecoderFallback]::ExceptionFallback)
+    return $encoding.GetString($bytes)
 }
 
 # Bind status-only timestamps to the actual observed cache content.
