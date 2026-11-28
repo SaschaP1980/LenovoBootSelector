@@ -84,7 +84,7 @@ function ConvertFrom-RestartFirmwareEvidence {
     foreach ($line in ($Text.TrimStart([char]0xFEFF) -split '\r?\n')) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         if (-not $headingSeen) {
-            if ($line.Trim() -notin @('Firmware Boot Manager','Firmware-Start-Manager','Firmwarestart-Manager')) { throw 'Unexpected firmware manager heading.' }
+            if ($line.Trim() -notin @('Firmware Boot Manager','Firmware-Start-Manager','Firmwarestart-Manager',('Start-Manager f'+[char]0x00FC+'r Firmware'))) { throw 'Unexpected firmware manager heading.' }
             $headingSeen=$true
             continue
         }

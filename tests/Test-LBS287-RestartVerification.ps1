@@ -1,7 +1,7 @@
 #requires -version 5.1
 # LBS-287: actual restart entry, controller, read-only worker and native
 # completion timers. Every task call and shutdown dispatch is intercepted.
-param([switch]$MismatchProbeOnly,[switch]$PopupRefreshProbeOnly)
+param([switch]$MismatchProbeOnly,[switch]$PopupRefreshProbeOnly,[switch]$OemSnapshotProbeOnly)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -138,16 +138,19 @@ function New-Lbs287EntriesText {
     $description=if ($script:Locale -eq 'de-DE') { 'Beschreibung' } else { 'description' }
     $s="$identifier $script:A<NL>$description Windows A<NL>"
     if (-not $script:MissingEntry) { $s+="$identifier $script:B<NL>$description Windows B<NL>" }
-    return $s.Replace('<NL>',[Environment]::NewLine)
+    $text=$s.Replace('<NL>',[Environment]::NewLine)
+    if ($script:OwnerOemSnapshot) { return ($script:RawManager+[Environment]::NewLine+$text) }
+    return $text
 }
 function Write-Lbs287Snapshot {
     param($Path,$Text,[bool]$Stale)
     if (-not $Stale) {
         Start-Sleep -Milliseconds 12
-        [IO.File]::WriteAllText($Path,$Text,[Text.Encoding]::UTF8)
+        if ($script:OwnerOemSnapshot) { [IO.File]::WriteAllBytes($Path,[Text.Encoding]::GetEncoding(850).GetBytes($Text)) }
+        else { [IO.File]::WriteAllText($Path,$Text,[Text.Encoding]::UTF8) }
         [IO.File]::SetLastWriteTimeUtc($Path,[datetime]::UtcNow)
     }
-    return [IO.File]::ReadAllText($Path)
+    return (Read-TaskBrokerTextFile -Path $Path)
 }
 function Get-TaskBrokerFirmwareEntriesText {
     param([switch]$Force)
@@ -224,6 +227,7 @@ function Reset-Lbs287 {
     $script:WriterMode='idle'
     $script:ReadThrows=$false
     $script:RawManager=$null
+    $script:OwnerOemSnapshot=$false
     $script:Stale=$false
     $script:MissingEntry=$false
     $script:TamperSnapshot=$false
@@ -341,12 +345,67 @@ function Test-Lbs287Blocked {
     param([string]$Name,[int]$Confirmations)
     Assert-Lbs287 $Name ($script:ConfirmationCalls -eq $Confirmations -and $script:DispatchCalls -eq 0 -and -not $script:RestartVerification -and $script:NoticeCalls -eq 1)
 }
+
+# Real owner-machine structure, sanitized GUIDs; no private machine data.
+function Invoke-Lbs287OemSnapshotProbe {
+    $heading='Start-Manager f'+[char]0x00FC+'r Firmware'
+    $ids=@(1..10 | ForEach-Object { '{00000000-0000-0000-0000-'+('{0:d12}' -f $_)+'}' })
+    $nl=[string][Environment]::NewLine
+    $record=$nl+$heading+$nl+('-'*26)+$nl+'Bezeichner              {a5a30fa2-3d06-4e9f-b5f4-a01df9d1fcba}'+$nl+'displayorder            '+$ids[0]+$nl
+    foreach ($id in $ids[1..9]) { $record+=(' '*24)+$id+$nl }
+    $record+='bootsequence            '+$script:A+$nl+'timeout                 2'+$nl
+    $path=$script:Meta.managerFile
+    $oem=[Text.Encoding]::GetEncoding(850)
+    [IO.File]::WriteAllBytes($path,$oem.GetBytes($record))
+    $decoded=Read-TaskBrokerTextFile -Path $path
+    $decoderOk=($decoded -ceq $record)
+    $parserOk=$false
+    try {
+        $state=ConvertFrom-RestartFirmwareEvidence -Text $record
+        $parserOk=($state.ExplicitTarget -and $state.SelectedGuid -eq $script:A -and $state.DisplayOrder.Count -eq 10 -and $state.DisplayOrder -notcontains $script:A)
+    } catch { Write-Host ('LBS287 OEM parser: '+[string]$_) }
+    Write-Host "LBS287 OEM decoder=$decoderOk parser=$parserOk"
+    if (-not ($decoderOk -and $parserOk)) { throw 'LBS287_OEM_FAIL: actual German firmware snapshot must decode and parse without weakening identity checks.' }
+    $state=ConvertFrom-RestartFirmwareEvidence -Text $decoded
+    if (-not $state.ExplicitTarget -or $state.SelectedGuid -ne $script:A) { throw 'LBS287_OEM_FAIL: decoded snapshot must preserve explicit BootNext.' }
+    Assert-Lbs287 'OEM actual header and decoder accepted' ($decoderOk -and $parserOk)
+    Assert-Lbs287 'OEM explicit BootNext outside displayorder retained' ($state.ExplicitTarget -and $state.SelectedGuid -eq $script:A -and $state.DisplayOrder -notcontains $script:A)
+    $entries=$record+$nl+'Firmwareanwendung (101fffff)'+$nl+('-'*28)+$nl+'Bezeichner              '+$script:A+$nl+'description             Boot Menu'+$nl
+    [IO.File]::WriteAllBytes($script:Meta.firmwareFile,$oem.GetBytes($entries))
+    $decodedEntries=Read-TaskBrokerTextFile -Path $script:Meta.firmwareFile
+    $descriptions=ConvertFrom-FirmwareEntriesText -Text $decodedEntries
+    Assert-Lbs287 'OEM full entries snapshot preserves Boot Menu mapping' ($decodedEntries -ceq $entries -and $descriptions[$script:A] -ceq 'Boot Menu')
+    [IO.File]::WriteAllText($path,$record,(New-Object Text.UTF8Encoding($false)))
+    Assert-Lbs287 'valid UTF8 without BOM retained' ((Read-TaskBrokerTextFile -Path $path) -ceq $record)
+    [IO.File]::WriteAllText($path,$record,(New-Object Text.UTF8Encoding($true)))
+    Assert-Lbs287 'valid UTF8 BOM retained' ((Read-TaskBrokerTextFile -Path $path) -ceq $record)
+    [IO.File]::WriteAllBytes($path,[byte[]]@(0xEF,0xBB,0xBF,0x81))
+    $rejected=$false; try { [void](Read-TaskBrokerTextFile -Path $path) } catch { $rejected=$true }
+    Assert-Lbs287 'malformed explicit UTF8 BOM never falls back to OEM' $rejected
+    $rejected=$false; try { [void](ConvertFrom-RestartFirmwareEvidence -Text ($record.Replace($heading,'Unknown manager'))) } catch { $rejected=$true }
+    Assert-Lbs287 'unknown heading remains rejected' $rejected
+    $absence=ConvertFrom-RestartFirmwareEvidence -Text ($record.Replace(('bootsequence            '+$script:A+$nl),''))
+    Assert-Lbs287 'localized valid absence remains distinct' (-not $absence.ExplicitTarget -and -not $absence.SelectedGuid)
+    Reset-Lbs287
+    $script:OwnerOemSnapshot=$true
+    $script:RawManager=$record
+    $script:Choice=[Windows.Forms.DialogResult]::Yes
+    Restart-Windows; Complete-Lbs287Readback
+    Assert-Lbs287 'OEM first protected read reaches confirmation and starts independent second read' ($script:ConfirmationCalls -eq 1 -and $script:WorkerStarts -eq 2 -and $script:DispatchCalls -eq 0 -and $script:RestartVerification.Stage -eq 'post-confirmation')
+    Complete-Lbs287Readback
+    Assert-Lbs287 'OEM second protected read permits only one simulated dispatch' ($script:DispatchCalls -eq 1 -and ($script:ReadOrder -join ',') -eq 'entries,manager,entries,manager')
+    Reset-Lbs287
+    Write-Host 'PASS LBS287 OEM owner snapshot'
+}
+
 try {
     $script:Locale='en-US'
+    if ($OemSnapshotProbeOnly) { Invoke-Lbs287OemSnapshotProbe; Write-Host "LBS287 OEM TOTAL $script:checks/10"; return }
     if ($PopupRefreshProbeOnly) { Invoke-Lbs287PopupRefreshProbe; Write-Host 'LBS287 POPUP REFRESH TOTAL 3/3'; return }
     Invoke-Lbs287MismatchProbe
     if ($MismatchProbeOnly) { Write-Host 'LBS287 MISMATCH TOTAL 1/1';return }
     Assert-Lbs287 'mismatch reflects observed B without dispatch or default mutation' ($script:SelectedGuid -eq $script:B -and $script:DefaultGuid -eq $script:B -and $script:NextBootFirmwareReadVerified)
+    Invoke-Lbs287OemSnapshotProbe
     foreach ($locale in @('de-DE','en-US')) {
         $script:Locale=$locale
         Test-Lbs287PopupRefreshLifecycle -Locale $locale
@@ -461,8 +520,8 @@ try {
         Complete-RestartVerification
         Assert-Lbs287 "$locale nonzero shutdown exit is a failure, not boot success" ($script:DispatchCalls -eq 1 -and $script:NoticeCalls -eq 1 -and -not $script:RestartVerification -and @($script:Events | Where-Object {$_.Event -eq 'RESTART_REQUEST' -and $_.Success -eq $false}).Count -eq 1)
     }
-    Write-Host "LBS287 RESTART TOTAL $script:checks/126"
-    if ($script:checks -ne 126) { throw "Unexpected LBS287 total: $script:checks" }
+    Write-Host "LBS287 RESTART TOTAL $script:checks/136"
+    if ($script:checks -ne 136) { throw "Unexpected LBS287 total: $script:checks" }
 }
 finally {
     if ($script:RestartVerification) { Stop-RestartVerification -Shutdown }

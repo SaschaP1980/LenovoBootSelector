@@ -34,6 +34,8 @@ The read-only worker binds its observations to newly written protected snapshots
 
 A ready session may reserve restart admission during an existing ordinary Popup, Background or Manual read-only refresh, provided no queued escalation is pending. This reservation retains the original verified intent, rejects competing LBS actions and waits up to 45 seconds. The exact ordinary process must complete successfully and its result must be applied and retired before handing off to the two independent restart readbacks. Changed or unknown intent, a failed/expired refresh, startup readiness or conflicting work cannot authorize restart. Expiring or stopping the reservation never cancels the existing ordinary reader merely to accelerate restart, and a late completion cannot revive it.
 
+Protected firmware text produced by the installer or scheduled command is decoded consistently by the worker and parent through the shared TaskBroker reader. Explicit Unicode BOMs are authoritative; BOM-less text uses strict UTF-8 with strict Windows system OEM-codepage fallback only for decoding failure. The fixed OEM codepage lookup is read-only and independent of application language. The actual German firmware-manager heading is recognized; all strict record, identity, freshness, provenance and two-readback requirements remain mandatory. No change to the installed tasks or privilege boundary is required.
+
 ## Fixed task naming
 
 Static tasks have exact names:
