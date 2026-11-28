@@ -1,11 +1,11 @@
 {
-  "version": "1.10.6.1",
+  "version": "1.10.6.2",
   "runtime": {
-    "lines": 20273,
+    "lines": 20297,
     "functions": 546,
     "scriptReferences": 2379,
     "scriptVariables": 217,
-    "catchBlocks": 292,
+    "catchBlocks": 293,
     "inlineSilentCatches": 146
   },
   "core": {
@@ -22,7 +22,7 @@
   },
   "infrastructure": {
     "files": 14,
-    "lines": 2555,
+    "lines": 2579,
     "functions": 117,
     "scriptReferences": 159
   },

@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v1.10.6.2 - Accept native German OEM firmware snapshots (LBS-287)
+
+- Decode protected firmware snapshots using explicit Unicode BOMs, strict UTF-8 and, for BOM-less invalid UTF-8, the fixed Windows OEM codepage. Keep observation hashing consistent across the existing worker and parent readback paths.
+- Recognize the actual German firmware-manager heading without weakening strict manager identity, record completeness, GUID comparison, freshness, writer provenance or the two independent readbacks before restart. No privileged operation or firmware write changes.
+- Add ten native restart assertions based on a sanitized, structurally faithful owner-machine firmware fixture, including OEM bytes, UTF-8, malformed explicit BOM, unknown heading, valid absence, and both protected readback phases with simulated dispatch. Physical owner acceptance remains separate.
+
 ## v1.10.6.1 - Coordinate restart with popup refresh (LBS-287)
 
 - Retain the explicitly selected next-boot intent when Restart Windows is clicked during an already active ordinary refresh in a ready session. Wait asynchronously for successful refresh completion, then perform both independent fresh restart readbacks with the existing explicit confirmation.
