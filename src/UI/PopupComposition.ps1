@@ -608,8 +608,36 @@ function Add-PopupManageEntriesSection {
     $manageFooter.Location = New-Object Drawing.Point(0, 44)
     $manageFooter.Size = New-Object Drawing.Size(390, 32)
     $manageFooter.BackColor = $script:ColorSurface
+    $manageFooter.Name = 'ManageFooter'
+    $manageFooter.TabIndex = 3
+    $manageFooter.TabStop = $false
+    $resetManage = New-Object LenovoActionButton
+    $resetManage.Name = 'ManageResetButton'
+    $resetManage.Text = Get-LocalizedString -Key 'Manage.Reset'
+    $resetManage.AccessibleName = $resetManage.Text
+    $resetManage.Font = New-Object Drawing.Font('Segoe UI',8.5,[Drawing.FontStyle]::Regular)
+    $resetManage.InlineAction = $true
+    $resetManage.TextAlign = [Drawing.ContentAlignment]::MiddleLeft
+    $resetManage.UseMnemonic = $false
+    $resetManage.ForeColor = [LenovoInteractionPalette]::Disabled
+    $resetManage.BackColor = $script:ColorSurface
+    $resetManage.FlatStyle = [Windows.Forms.FlatStyle]::Flat
+    $resetManage.FlatAppearance.BorderSize = 0
+    $resetManage.FlatAppearance.MouseOverBackColor = $script:ColorSurface
+    $resetManage.FlatAppearance.MouseDownBackColor = $script:ColorSurface
+    $resetManage.UseVisualStyleBackColor = $false
+    $resetManage.Padding = [Windows.Forms.Padding]::new(0)
+    $resetManage.Location = [Drawing.Point]::new(16,5)
+    $resetManage.Size = [Drawing.Size]::new(260,24)
+    $resetManage.TabIndex = 0
+    $resetManage.TabStop = $true
+    $resetManage.Enabled = $false
+    $resetManage.Cursor = [Windows.Forms.Cursors]::Default
+    $resetManage.Add_Click({ Reset-ManageEntryDraft })
+    $manageFooter.Controls.Add($resetManage)
     $manageVersion = New-Label -Text ("v{0}" -f $script:AppVersion) -Font (New-Object Drawing.Font('Segoe UI', 8.5, [Drawing.FontStyle]::Regular)) `
         -ForeColor ([Drawing.Color]::FromArgb(155,155,155)) -X 284 -Y 7 -Width 90 -Height 20
+    $manageVersion.Name = 'ManageVersionLabel'
     $manageVersion.TextAlign = [Drawing.ContentAlignment]::MiddleRight
     $manageFooter.Controls.Add($manageVersion)
     $managePanel.Controls.Add($manageFooter)

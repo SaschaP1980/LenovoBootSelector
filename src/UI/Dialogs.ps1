@@ -869,6 +869,83 @@ function Show-LenovoSystemFunctionsDialog {
     finally { $form.Dispose() }
 }
 
+# LBS-181: the dialog describes one presentation-only draft operation.
+# Safe default focus, Escape and the shared close glyph all cancel.
+function Show-LenovoManageResetDialog {
+    param([Parameter(Mandatory=$true)]$Plan)
+    $form = New-Object Windows.Forms.Form
+    $form.Name = 'ManageResetDialog'
+    $form.FormBorderStyle = [Windows.Forms.FormBorderStyle]::None
+    $form.ShowInTaskbar = $false
+    $form.TopMost = $true
+    $form.ClientSize = [Drawing.Size]::new(500,360)
+    $root = New-Object Windows.Forms.Panel
+    $form.Controls.Add($root)
+    try {
+        $title = New-Label -Text (Get-LocalizedString -Key 'Manage.Reset') -Font (New-Object Drawing.Font('Segoe UI',11,[Drawing.FontStyle]::Bold)) -ForeColor $script:ColorPrimary -X 18 -Y 12 -Width 450 -Height 24
+        $divider = New-Object Windows.Forms.Panel
+        $divider.BackColor = $script:ColorAccent
+        $heading = New-Label -Text (Get-LocalizedString -Key 'Manage.ResetHeading') -Font (New-Object Drawing.Font('Segoe UI',11,[Drawing.FontStyle]::Bold)) -ForeColor $script:ColorPrimary -X 56 -Y 60 -Width 410 -Height 24
+        $heading.Name = 'DialogHeading'
+        $glyph = [LenovoStatusIcon]::new([LenovoStatusKind]::Warning,24,30)
+        $glyph.AccessibleName = $heading.Text
+        $changes = New-Label -Text (Get-LocalizedString -Key 'Manage.ResetChanges') -Font (New-Object Drawing.Font('Segoe UI',9,[Drawing.FontStyle]::Bold)) -ForeColor $script:ColorWarning -X 20 -Y 0 -Width 460 -Height 24
+        $changes.Name = 'DialogChangesCaption'
+        $rows = @(
+            (Get-LocalizedString -Key 'Manage.ResetOrder' -Values @{Count=$Plan.MovedCount;Stored=$Plan.OrderCount})
+            (Get-LocalizedString -Key 'Manage.ResetHidden' -Values @{Count=$Plan.HiddenCount})
+            (Get-LocalizedString -Key 'Manage.ResetAliases' -Values @{Count=$Plan.AliasCount})
+        )
+        if ($Plan.UnavailableCount -gt 0) {
+            $rows += ''
+            $rows += (Get-LocalizedString -Key 'Manage.ResetUnavailable' -Values @{Count=$Plan.UnavailableCount})
+        }
+        $changesBody = New-Label -Text ($rows -join [Environment]::NewLine) -Font (New-Object Drawing.Font('Segoe UI',9.5)) -ForeColor $script:ColorSecondary -X 20 -Y 0 -Width 460 -Height 24
+        $changesBody.Name = 'DialogChangesBody'
+        $retained = New-Label -Text (Get-LocalizedString -Key 'Manage.ResetRetained') -Font (New-Object Drawing.Font('Segoe UI',9,[Drawing.FontStyle]::Bold)) -ForeColor ([Drawing.Color]::FromArgb(104,206,141)) -X 20 -Y 0 -Width 460 -Height 24
+        $retained.Name = 'DialogRetainedCaption'
+        $retainedBody = New-Label -Text (Get-LocalizedString -Key 'Manage.ResetRetainedBody') -Font (New-Object Drawing.Font('Segoe UI',9.5)) -ForeColor $script:ColorSecondary -X 20 -Y 0 -Width 460 -Height 24
+        $retainedBody.Name = 'DialogRetainedBody'
+        $note = New-Label -Text (Get-LocalizedString -Key 'Manage.ResetSaveNote') -Font (New-Object Drawing.Font('Segoe UI',9.5)) -ForeColor $script:ColorSecondary -X 20 -Y 0 -Width 460 -Height 24
+        $note.Name = 'DialogMessage'
+        $changesBlock = New-LenovoDialogInformationBlock -Name 'DialogChangesBlock' -Caption $changes -Value $changesBody -Surface ([Drawing.Color]::FromArgb(48,40,29)) -Accent $script:ColorWarning
+        $retainedBlock = New-LenovoDialogInformationBlock -Name 'DialogRetainedBlock' -Caption $retained -Value $retainedBody -Surface ([Drawing.Color]::FromArgb(32,44,36)) -Accent ([Drawing.Color]::FromArgb(104,206,141))
+        $cancel = New-Object LenovoActionButton
+        $cancel.Name = 'ManageResetCancel'
+        $cancel.Text = Get-LocalizedString -Key 'Common.Cancel'
+        $cancel.DialogResult = [Windows.Forms.DialogResult]::No
+        $cancel.BackColor = [Drawing.Color]::FromArgb(34,34,34)
+        $cancel.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(70,70,70)
+        $cancel.FlatAppearance.BorderSize = 1
+        $cancel.Font = New-Object Drawing.Font('Segoe UI',9.5)
+        $cancel.TabIndex = 0
+        $primary = New-Object LenovoActionButton
+        $primary.Name = 'ManageResetConfirm'
+        $primary.Text = Get-LocalizedString -Key 'Manage.ResetConfirm'
+        $primary.DialogResult = [Windows.Forms.DialogResult]::Yes
+        $primary.BackColor = $script:ColorAccent
+        $primary.FlatAppearance.BorderSize = 0
+        $primary.Font = New-Object Drawing.Font('Segoe UI',9.5,[Drawing.FontStyle]::Bold)
+        $primary.TabIndex = 1
+        foreach ($button in @($cancel,$primary)) {
+            $button.ForeColor = $script:ColorPrimary
+            $button.FlatStyle = [Windows.Forms.FlatStyle]::Flat
+            $button.UseVisualStyleBackColor = $false
+            $button.Cursor = [Windows.Forms.Cursors]::Hand
+            $button.AccessibleName = $button.Text
+            $root.Controls.Add($button)
+        }
+        $form.AcceptButton = $cancel
+        $form.CancelButton = $cancel
+        Initialize-LenovoRegularDialog -Form $form -Root $root -Title $title -Divider $divider -Glyph $glyph -Content @($heading,$changesBlock,$retainedBlock,$note) -Buttons @($cancel,$primary)
+        $form.ActiveControl = $cancel
+        $owner = Get-LenovoDialogOwner
+        Prepare-LenovoDialogDpiLayout -Form $form -Owner $owner -Role 'manage-reset'
+        return (Show-LenovoOwnedDialog -Form $form -Owner $owner)
+    }
+    finally { $form.Dispose() }
+}
+
 function Show-LenovoRestartDialog {
     param([Parameter(Mandatory=$true)][string]$TargetName)
 

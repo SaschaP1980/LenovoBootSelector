@@ -55,6 +55,7 @@ function Update-PopupLocalePresentation {
         ManageUndoButton='Manage.Undo'
         ManageCancelButton='Common.Cancel'
         ManageSaveButton='Manage.Save'
+        ManageResetButton='Manage.Reset'
     }
     if ($script:Popup.Controls) {
         foreach ($name in $textKeys.Keys) {

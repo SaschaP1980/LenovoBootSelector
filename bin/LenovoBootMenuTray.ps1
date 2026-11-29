@@ -310,6 +310,19 @@ function Get-LocalizationCatalogCore {
             'Manage.SubHint' = 'Pencil to rename · Leave empty = original name'
             'Manage.Save' = 'Save changes'
             'Manage.Undo' = 'Undo'
+            'Manage.Reset' = 'Reset boot-target view'
+            'Manage.ResetHeading' = 'Reset all individual customizations?'
+            'Manage.ResetChanges' = 'What will be reset'
+            'Manage.ResetOrder' = 'Display order follows firmware: {Count} current positions change; {Stored} stored order entries will be cleared.'
+            'Manage.ResetHidden' = 'Hidden boot targets: {Count} visibility preferences will be cleared.'
+            'Manage.ResetAliases' = 'Custom display names: {Count} aliases will be removed.'
+            'Manage.ResetUnavailable' = 'Also affects stored preferences for {Count} currently unavailable boot targets.'
+            'Manage.ResetRetained' = 'What stays unchanged'
+            'Manage.ResetRetainedBody' = 'Default boot target, next boot target, firmware order, system functions and all other settings remain unchanged.'
+            'Manage.ResetSaveNote' = 'The reset only changes the draft. Save changes applies it permanently; Undo or Cancel can discard it.'
+            'Manage.ResetConfirm' = 'Reset'
+            'Manage.ResetPending' = 'Boot-target view reset in draft. Save changes to apply.'
+            'Manage.ResetStale' = 'Boot targets or edits changed during confirmation. No reset was applied.'
             'Manage.UndoDone' = 'Last change undone.'
             'Manage.UndoTargetUnavailable' = 'A boot target disappeared. Its unfinished edit and Undo history were discarded; other draft edits remain.'
             'Manage.UndoInventoryChanged' = 'Boot targets changed. Undo history was cleared; current edits were retained.'
@@ -830,6 +843,19 @@ function Get-LocalizationCatalogCore {
             'Manage.SubHint' = 'Stift zum Umbenennen · Leer lassen = Originalname'
             'Manage.Save' = 'Änderungen speichern'
             'Manage.Undo' = 'Rückgängig'
+            'Manage.Reset' = 'Startzielansicht zurücksetzen'
+            'Manage.ResetHeading' = 'Alle individuellen Anpassungen zurücksetzen?'
+            'Manage.ResetChanges' = 'Was zurückgesetzt wird'
+            'Manage.ResetOrder' = 'Anzeigereihenfolge wie in der Firmware: {Count} aktuelle Positionen ändern sich; {Stored} gespeicherte Reihenfolge-Einträge werden entfernt.'
+            'Manage.ResetHidden' = 'Verborgene Startziele: {Count} Sichtbarkeitseinstellungen werden entfernt.'
+            'Manage.ResetAliases' = 'Individuelle Anzeigenamen: {Count} Aliase werden entfernt.'
+            'Manage.ResetUnavailable' = 'Auch gespeicherte Anpassungen für {Count} derzeit nicht verfügbare Startziele sind betroffen.'
+            'Manage.ResetRetained' = 'Was erhalten bleibt'
+            'Manage.ResetRetainedBody' = 'Standardstartziel, nächstes Startziel, Firmware-Reihenfolge, Systemfunktionen und alle anderen Einstellungen bleiben unverändert.'
+            'Manage.ResetSaveNote' = 'Der Reset ändert nur den Entwurf. Änderungen speichern übernimmt ihn dauerhaft; Rückgängig oder Abbrechen verwirft ihn.'
+            'Manage.ResetConfirm' = 'Zurücksetzen'
+            'Manage.ResetPending' = 'Startzielansicht im Entwurf zurückgesetzt. Speichern übernimmt die Änderung.'
+            'Manage.ResetStale' = 'Startziele oder Änderungen haben sich während der Bestätigung geändert. Es wurde nichts zurückgesetzt.'
             'Manage.UndoDone' = 'Letzte Änderung rückgängig gemacht.'
             'Manage.UndoTargetUnavailable' = 'Ein Startziel ist nicht mehr verfügbar. Seine unvollständige Bearbeitung und der Rückgängig-Verlauf wurden verworfen. Andere Änderungen bleiben erhalten.'
             'Manage.UndoInventoryChanged' = 'Startziele haben sich geändert. Rückgängig-Verlauf verworfen; aktuelle Änderungen bleiben erhalten.'
@@ -1425,6 +1451,35 @@ function Test-ManageDraftSnapshotEqualCore {
     return ((Test-StringSequenceEqual -Left $Left.Order -Right $Right.Order) -and
         (Test-StringSequenceEqual -Left $Left.Hidden -Right $Right.Hidden -Sort) -and
         (Test-EntryAliasMapsEqual -Left $Left.Aliases -Right $Right.Aliases))
+}
+
+# LBS-181: a reset removes the stored explicit order, not a snapshot of today's
+# firmware order. The current source sequence remains the canonical fallback.
+function New-ManageResetPlanCore {
+    param([object[]]$Source,$Draft)
+    $inventory = @(Get-OrderedEntriesCore -Source $Source -Order @() -Hidden @() -IncludeHidden | ForEach-Object { [string]$_.Guid })
+    $displayed = @(Get-OrderedEntriesCore -Source $Source -Order $Draft.Order -Hidden @() -IncludeHidden | ForEach-Object { [string]$_.Guid })
+    $moved = 0
+    for ($i=0; $i -lt $inventory.Count; $i++) {
+        if ($inventory[$i] -ne $displayed[$i]) { $moved++ }
+    }
+    $before = New-ManageDraftSnapshotCore -Order $Draft.Order -Hidden $Draft.Hidden -Aliases $Draft.Aliases
+    $orderIds = @($before.Order | Where-Object { $_ } | Sort-Object -Unique)
+    $hiddenIds = @($before.Hidden | Where-Object { $_ } | Sort-Object -Unique)
+    $aliasIds = @($before.Aliases.Keys)
+    $unavailable = @(($orderIds + $hiddenIds + $aliasIds) | Where-Object {
+        -not (Test-GuidInList -Guid ([string]$_) -List $inventory)
+    } | Sort-Object -Unique)
+    return [pscustomobject]@{
+        Inventory = $inventory
+        Before = $before
+        OrderCount = $orderIds.Count
+        MovedCount = $moved
+        HiddenCount = $hiddenIds.Count
+        AliasCount = $aliasIds.Count
+        UnavailableCount = $unavailable.Count
+        HasChanges = [bool]($orderIds.Count -or $hiddenIds.Count -or $aliasIds.Count)
+    }
 }
 
 # Portable preference format v1. Pure data operations; no IO or action admission.
@@ -2571,7 +2626,7 @@ public sealed class LenovoActionButton : Button
         DrawStatusFeedback(e.Graphics);
         if (!Enabled || !hovered || SystemInformation.HighContrast || keyPressed || mousePressed ||
             (Control.MouseButtons & System.Windows.Forms.MouseButtons.Left) != 0) return;
-        if (InlineAction) LenovoInteractionPalette.DrawInlineUnderline(e.Graphics,ClientRectangle,Text,Font);
+        if (InlineAction) LenovoInteractionPalette.DrawInlineUnderline(e.Graphics,ClientRectangle,Text,Font,TextAlign==ContentAlignment.MiddleLeft);
         else LenovoInteractionPalette.DrawHoverFrame(e.Graphics,ClientRectangle,PreserveSelection ? 1 : 0);
     }
 }
@@ -4165,7 +4220,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '1.10.7.1'
+$script:AppVersion = '1.10.8.0'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -5387,6 +5442,7 @@ function Set-HeaderUpdateInteractionState {
 function Update-HeaderRefreshStatus {
     $capabilities = Get-CurrentSystemFunctionsCapabilities
     $script:SystemStatusCapabilities = $capabilities
+    if ($script:IsManageEntriesMode) { Update-ManageResetButtonState -Capabilities $capabilities }
     if ([string]$capabilities.State -eq 'Busy') {
         if ($script:HeaderStatusLabel -and -not $script:HeaderStatusLabel.IsDisposed) {
             $script:HeaderStatusLabel.Text = Get-MaintenanceBusyStatusText
@@ -8115,6 +8171,7 @@ function Update-PopupLocalePresentation {
         ManageUndoButton='Manage.Undo'
         ManageCancelButton='Common.Cancel'
         ManageSaveButton='Manage.Save'
+        ManageResetButton='Manage.Reset'
     }
     if ($script:Popup.Controls) {
         foreach ($name in $textKeys.Keys) {
@@ -8248,6 +8305,8 @@ function Add-ManageUndoCheckpoint {
 }
 
 function Update-ManageUndoButtonState {
+    param($Capabilities)
+    Update-ManageResetButtonState -Capabilities $Capabilities
     if (-not $script:Popup -or $script:Popup.IsDisposed) { return }
     $button = $script:Popup.Controls.Find('ManageUndoButton',$true) | Select-Object -First 1
     if (-not $button) { return }
@@ -8256,6 +8315,89 @@ function Update-ManageUndoButtonState {
     $button.AccessibleName = $button.Text
     $button.ForeColor = if ($button.Enabled) { $script:ColorPrimary } else { [Drawing.Color]::FromArgb(146,146,146) }
     $button.Cursor = if ($button.Enabled) { [Windows.Forms.Cursors]::Hand } else { [Windows.Forms.Cursors]::Default }
+}
+
+# LBS-181: plan construction is read-only. Revalidate it after the nested
+# modal message loop before applying any draft mutation.
+function Get-ManageResetPlan {
+    param($Capabilities)
+    if (-not $script:IsManageEntriesMode -or $script:ManageAliasEditGuid -or
+        $script:ManageActiveDragGuid -or $script:ManageResetConfirmationActive -or
+        ($script:SettingsLoadState -and $script:SettingsLoadState.PersistenceBlocked) -or
+        $script:SystemStatusLastRefresh -ne 'success') { return }
+    if ($script:BackgroundRefreshState -and (Test-BackgroundRefreshActive -State $script:BackgroundRefreshState)) { return }
+    if (-not $Capabilities) { $Capabilities = Get-CurrentSystemFunctionsCapabilities }
+    if (-not $Capabilities.CanManageEntries) { return }
+    $inventory = @($script:CurrentEntries | ForEach-Object { [string]$_.Guid })
+    if ($inventory.Count -eq 0 -or @($inventory | Where-Object { -not $_ }).Count -gt 0 -or
+        @($inventory | Sort-Object -Unique).Count -ne $inventory.Count) { return }
+    return (New-ManageResetPlanCore -Source @($script:CurrentEntries) -Draft (Get-ManageDraftSnapshot))
+}
+
+function Update-ManageResetButtonState {
+    param($Capabilities)
+    if (-not $script:Popup -or $script:Popup.IsDisposed) { return }
+    $button = $script:Popup.Controls.Find('ManageResetButton',$true) | Select-Object -First 1
+    if (-not $button) { return }
+    $plan = Get-ManageResetPlan -Capabilities $Capabilities
+    $enabled = [bool]($plan -and $plan.HasChanges)
+    if ($button.Enabled -ne $enabled) {
+        if ($enabled) {
+            $button.ForeColor = [LenovoInteractionPalette]::Normal
+            $button.Enabled = $true
+        } else {
+            $button.Enabled = $false
+            $button.ForeColor = [LenovoInteractionPalette]::Disabled
+        }
+    }
+    $button.AccessibleName = $button.Text
+    $button.Cursor = if ($enabled) { [Windows.Forms.Cursors]::Hand } else { [Windows.Forms.Cursors]::Default }
+}
+
+function Reset-ManageEntryDraft {
+    $plan = Get-ManageResetPlan
+    if (-not $plan -or -not $plan.HasChanges) { return }
+    $session = $script:ManageUndoHistory
+    $script:ManageResetConfirmationActive = $true
+    try {
+        $decision = Show-LenovoManageResetDialog -Plan $plan
+    } finally { $script:ManageResetConfirmationActive = $false }
+    if ($decision -ne [Windows.Forms.DialogResult]::Yes) {
+        Update-ManageResetButtonState
+        return
+    }
+    $current = Get-ManageResetPlan
+    if (-not $current -or -not [object]::ReferenceEquals($session,$script:ManageUndoHistory) -or
+        -not (Test-StringSequenceEqual -Left $plan.Inventory -Right $current.Inventory) -or
+        -not (Test-ManageDraftSnapshotEqualCore -Left $plan.Before -Right $current.Before)) {
+        # No reset/Undo checkpoint from an obsolete confirmation.
+        if ($script:IsManageEntriesMode) {
+            $script:LastStatusText = Get-LocalizedString -Key 'Manage.ResetStale'
+            Update-PopupRows -Reason 'manage-reset-stale'
+        }
+        return
+    }
+    $visualCommit = Start-PopupVisualCommit -Reason 'manage-reset'
+    try {
+        $before = Get-ManageUndoBefore
+        $script:ManageEntryOrder = @()
+        $script:ManageHiddenEntryGuids = @()
+        $script:ManageEntryAliases = @{}
+        Add-ManageUndoCheckpoint -Before $before
+        $script:LastStatusText = Get-LocalizedString -Key 'Manage.ResetPending'
+        Update-PopupRows -Reason 'manage-reset'
+        if ($script:Popup -and -not $script:Popup.IsDisposed) {
+            $reset = $script:Popup.Controls.Find('ManageResetButton',$true) | Select-Object -First 1
+            if ($reset -and -not $reset.Enabled) {
+                $target = $script:Popup.Controls.Find('ManageUndoButton',$true) | Select-Object -First 1
+                if (-not $target -or -not $target.CanFocus) {
+                    $target = $script:Popup.Controls.Find('ManageCancelButton',$true) | Select-Object -First 1
+                }
+                if ($target -and $target.CanFocus) { [void]$target.Focus() }
+            }
+        }
+    }
+    finally { Stop-PopupVisualCommit -Commit $visualCommit }
 }
 
 function Undo-ManageEntryDraft {
@@ -8460,7 +8602,7 @@ function Update-ManageEntriesUiState {
     if ($script:ManageEntriesMenuItem) {
         $script:ManageEntriesMenuItem.Enabled = (-not $script:IsManageEntriesMode -and [bool]$capabilities.CanManageEntries)
     }
-    Update-ManageUndoButtonState
+    Update-ManageUndoButtonState -Capabilities $capabilities
 }
 
 function Start-ManageEntriesMode {
@@ -8471,7 +8613,9 @@ function Start-ManageEntriesMode {
 
     $visualCommit = Start-PopupVisualCommit -Reason 'manage-enter'
     try {
-        $script:ManageEntryOrder = @((Get-OrderedEntriesForUi -IncludeHidden) | ForEach-Object { $_.Guid })
+        # Preserve the actual preference, including unavailable identities. Empty
+        # means follow the live firmware order; only a deliberate move materializes it.
+        $script:ManageEntryOrder = @($script:EntryOrder)
         $script:ManageHiddenEntryGuids = @($script:HiddenEntryGuids)
         $script:ManageEntryAliases = Copy-EntryAliasMap $script:EntryAliases
         $script:ManageBaselineEntryOrder = @($script:ManageEntryOrder)
@@ -8508,10 +8652,21 @@ function Stop-ManageEntriesMode {
 
     if ($Save) {
         if (-not (Commit-ActiveManageAliasEditor)) { return }
-        $script:EntryOrder = @($script:ManageEntryOrder)
-        $script:HiddenEntryGuids = @($script:ManageHiddenEntryGuids | Select-Object -Unique)
-        $script:EntryAliases = Copy-EntryAliasMap $script:ManageEntryAliases
-        Save-AppSettings
+        if (Test-ManageEntriesDirty) {
+            # Save through the existing guarded settings owner; retain the
+            # persisted presentation and the editable draft on write failure.
+            $prior = New-ManageDraftSnapshotCore -Order $script:EntryOrder -Hidden $script:HiddenEntryGuids -Aliases $script:EntryAliases
+            $script:EntryOrder = @($script:ManageEntryOrder)
+            $script:HiddenEntryGuids = @($script:ManageHiddenEntryGuids | Select-Object -Unique)
+            $script:EntryAliases = Copy-EntryAliasMap $script:ManageEntryAliases
+            try { Save-AppSettings }
+            catch {
+                $script:EntryOrder = @($prior.Order)
+                $script:HiddenEntryGuids = @($prior.Hidden)
+                $script:EntryAliases = $prior.Aliases
+                throw
+            }
+        }
         $script:LastStatusText = Get-LocalizedString -Key 'Manage.StatusSaved'
     }
     else {
@@ -9727,6 +9882,83 @@ function Show-LenovoSystemFunctionsDialog {
     try {
         $owner = Get-LenovoDialogOwner
         Prepare-LenovoDialogDpiLayout -Form $form -Owner $owner -Role 'system-functions'
+        return (Show-LenovoOwnedDialog -Form $form -Owner $owner)
+    }
+    finally { $form.Dispose() }
+}
+
+# LBS-181: the dialog describes one presentation-only draft operation.
+# Safe default focus, Escape and the shared close glyph all cancel.
+function Show-LenovoManageResetDialog {
+    param([Parameter(Mandatory=$true)]$Plan)
+    $form = New-Object Windows.Forms.Form
+    $form.Name = 'ManageResetDialog'
+    $form.FormBorderStyle = [Windows.Forms.FormBorderStyle]::None
+    $form.ShowInTaskbar = $false
+    $form.TopMost = $true
+    $form.ClientSize = [Drawing.Size]::new(500,360)
+    $root = New-Object Windows.Forms.Panel
+    $form.Controls.Add($root)
+    try {
+        $title = New-Label -Text (Get-LocalizedString -Key 'Manage.Reset') -Font (New-Object Drawing.Font('Segoe UI',11,[Drawing.FontStyle]::Bold)) -ForeColor $script:ColorPrimary -X 18 -Y 12 -Width 450 -Height 24
+        $divider = New-Object Windows.Forms.Panel
+        $divider.BackColor = $script:ColorAccent
+        $heading = New-Label -Text (Get-LocalizedString -Key 'Manage.ResetHeading') -Font (New-Object Drawing.Font('Segoe UI',11,[Drawing.FontStyle]::Bold)) -ForeColor $script:ColorPrimary -X 56 -Y 60 -Width 410 -Height 24
+        $heading.Name = 'DialogHeading'
+        $glyph = [LenovoStatusIcon]::new([LenovoStatusKind]::Warning,24,30)
+        $glyph.AccessibleName = $heading.Text
+        $changes = New-Label -Text (Get-LocalizedString -Key 'Manage.ResetChanges') -Font (New-Object Drawing.Font('Segoe UI',9,[Drawing.FontStyle]::Bold)) -ForeColor $script:ColorWarning -X 20 -Y 0 -Width 460 -Height 24
+        $changes.Name = 'DialogChangesCaption'
+        $rows = @(
+            (Get-LocalizedString -Key 'Manage.ResetOrder' -Values @{Count=$Plan.MovedCount;Stored=$Plan.OrderCount})
+            (Get-LocalizedString -Key 'Manage.ResetHidden' -Values @{Count=$Plan.HiddenCount})
+            (Get-LocalizedString -Key 'Manage.ResetAliases' -Values @{Count=$Plan.AliasCount})
+        )
+        if ($Plan.UnavailableCount -gt 0) {
+            $rows += ''
+            $rows += (Get-LocalizedString -Key 'Manage.ResetUnavailable' -Values @{Count=$Plan.UnavailableCount})
+        }
+        $changesBody = New-Label -Text ($rows -join [Environment]::NewLine) -Font (New-Object Drawing.Font('Segoe UI',9.5)) -ForeColor $script:ColorSecondary -X 20 -Y 0 -Width 460 -Height 24
+        $changesBody.Name = 'DialogChangesBody'
+        $retained = New-Label -Text (Get-LocalizedString -Key 'Manage.ResetRetained') -Font (New-Object Drawing.Font('Segoe UI',9,[Drawing.FontStyle]::Bold)) -ForeColor ([Drawing.Color]::FromArgb(104,206,141)) -X 20 -Y 0 -Width 460 -Height 24
+        $retained.Name = 'DialogRetainedCaption'
+        $retainedBody = New-Label -Text (Get-LocalizedString -Key 'Manage.ResetRetainedBody') -Font (New-Object Drawing.Font('Segoe UI',9.5)) -ForeColor $script:ColorSecondary -X 20 -Y 0 -Width 460 -Height 24
+        $retainedBody.Name = 'DialogRetainedBody'
+        $note = New-Label -Text (Get-LocalizedString -Key 'Manage.ResetSaveNote') -Font (New-Object Drawing.Font('Segoe UI',9.5)) -ForeColor $script:ColorSecondary -X 20 -Y 0 -Width 460 -Height 24
+        $note.Name = 'DialogMessage'
+        $changesBlock = New-LenovoDialogInformationBlock -Name 'DialogChangesBlock' -Caption $changes -Value $changesBody -Surface ([Drawing.Color]::FromArgb(48,40,29)) -Accent $script:ColorWarning
+        $retainedBlock = New-LenovoDialogInformationBlock -Name 'DialogRetainedBlock' -Caption $retained -Value $retainedBody -Surface ([Drawing.Color]::FromArgb(32,44,36)) -Accent ([Drawing.Color]::FromArgb(104,206,141))
+        $cancel = New-Object LenovoActionButton
+        $cancel.Name = 'ManageResetCancel'
+        $cancel.Text = Get-LocalizedString -Key 'Common.Cancel'
+        $cancel.DialogResult = [Windows.Forms.DialogResult]::No
+        $cancel.BackColor = [Drawing.Color]::FromArgb(34,34,34)
+        $cancel.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(70,70,70)
+        $cancel.FlatAppearance.BorderSize = 1
+        $cancel.Font = New-Object Drawing.Font('Segoe UI',9.5)
+        $cancel.TabIndex = 0
+        $primary = New-Object LenovoActionButton
+        $primary.Name = 'ManageResetConfirm'
+        $primary.Text = Get-LocalizedString -Key 'Manage.ResetConfirm'
+        $primary.DialogResult = [Windows.Forms.DialogResult]::Yes
+        $primary.BackColor = $script:ColorAccent
+        $primary.FlatAppearance.BorderSize = 0
+        $primary.Font = New-Object Drawing.Font('Segoe UI',9.5,[Drawing.FontStyle]::Bold)
+        $primary.TabIndex = 1
+        foreach ($button in @($cancel,$primary)) {
+            $button.ForeColor = $script:ColorPrimary
+            $button.FlatStyle = [Windows.Forms.FlatStyle]::Flat
+            $button.UseVisualStyleBackColor = $false
+            $button.Cursor = [Windows.Forms.Cursors]::Hand
+            $button.AccessibleName = $button.Text
+            $root.Controls.Add($button)
+        }
+        $form.AcceptButton = $cancel
+        $form.CancelButton = $cancel
+        Initialize-LenovoRegularDialog -Form $form -Root $root -Title $title -Divider $divider -Glyph $glyph -Content @($heading,$changesBlock,$retainedBlock,$note) -Buttons @($cancel,$primary)
+        $form.ActiveControl = $cancel
+        $owner = Get-LenovoDialogOwner
+        Prepare-LenovoDialogDpiLayout -Form $form -Owner $owner -Role 'manage-reset'
         return (Show-LenovoOwnedDialog -Form $form -Owner $owner)
     }
     finally { $form.Dispose() }
@@ -14705,7 +14937,14 @@ function Get-ManageDropDecision {
     param($Control,[Drawing.Point]$ScreenPoint,[string]$MovedGuid)
     if (-not $script:IsManageEntriesMode -or -not $MovedGuid) { return $null }
     $moved = $MovedGuid.ToLowerInvariant()
-    $order = @($script:ManageEntryOrder | ForEach-Object { ([string]$_).ToLowerInvariant() })
+    # Drag geometry and indices belong to the displayed inventory, not the
+    # raw saved order (which can be empty, partial or contain unavailable IDs).
+    $order = if ($script:ManageDragLayout) {
+        @($script:ManageDragLayout | ForEach-Object { ([string]$_.Guid).ToLowerInvariant() })
+    } else {
+        @(Get-OrderedEntriesForUi -IncludeHidden -UseManageDraft | ForEach-Object { ([string]$_.Guid).ToLowerInvariant() })
+    }
+    $order = @($order)
     $originalIndex = [array]::IndexOf($order,$moved)
     if ($originalIndex -lt 0) { return $null }
 
@@ -16451,7 +16690,7 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
             if (ManageKeyboardMode && (keyData & Keys.Modifiers) == Keys.None) {
                 Form form = FindForm();
                 if (form != null) {
-                    foreach (string name in new string[] { "ManageUndoButton", "ManageCancelButton", "ManageSaveButton" }) {
+                    foreach (string name in new string[] { "ManageUndoButton", "ManageCancelButton", "ManageSaveButton", "ManageResetButton" }) {
                         Control[] targets = form.Controls.Find(name, true);
                         if (targets.Length > 0 && targets[0].CanSelect && targets[0].CanFocus && targets[0].Focus()) return true;
                     }
@@ -18263,8 +18502,36 @@ function Add-PopupManageEntriesSection {
     $manageFooter.Location = New-Object Drawing.Point(0, 44)
     $manageFooter.Size = New-Object Drawing.Size(390, 32)
     $manageFooter.BackColor = $script:ColorSurface
+    $manageFooter.Name = 'ManageFooter'
+    $manageFooter.TabIndex = 3
+    $manageFooter.TabStop = $false
+    $resetManage = New-Object LenovoActionButton
+    $resetManage.Name = 'ManageResetButton'
+    $resetManage.Text = Get-LocalizedString -Key 'Manage.Reset'
+    $resetManage.AccessibleName = $resetManage.Text
+    $resetManage.Font = New-Object Drawing.Font('Segoe UI',8.5,[Drawing.FontStyle]::Regular)
+    $resetManage.InlineAction = $true
+    $resetManage.TextAlign = [Drawing.ContentAlignment]::MiddleLeft
+    $resetManage.UseMnemonic = $false
+    $resetManage.ForeColor = [LenovoInteractionPalette]::Disabled
+    $resetManage.BackColor = $script:ColorSurface
+    $resetManage.FlatStyle = [Windows.Forms.FlatStyle]::Flat
+    $resetManage.FlatAppearance.BorderSize = 0
+    $resetManage.FlatAppearance.MouseOverBackColor = $script:ColorSurface
+    $resetManage.FlatAppearance.MouseDownBackColor = $script:ColorSurface
+    $resetManage.UseVisualStyleBackColor = $false
+    $resetManage.Padding = [Windows.Forms.Padding]::new(0)
+    $resetManage.Location = [Drawing.Point]::new(16,5)
+    $resetManage.Size = [Drawing.Size]::new(260,24)
+    $resetManage.TabIndex = 0
+    $resetManage.TabStop = $true
+    $resetManage.Enabled = $false
+    $resetManage.Cursor = [Windows.Forms.Cursors]::Default
+    $resetManage.Add_Click({ Reset-ManageEntryDraft })
+    $manageFooter.Controls.Add($resetManage)
     $manageVersion = New-Label -Text ("v{0}" -f $script:AppVersion) -Font (New-Object Drawing.Font('Segoe UI', 8.5, [Drawing.FontStyle]::Regular)) `
         -ForeColor ([Drawing.Color]::FromArgb(155,155,155)) -X 284 -Y 7 -Width 90 -Height 20
+    $manageVersion.Name = 'ManageVersionLabel'
     $manageVersion.TextAlign = [Drawing.ContentAlignment]::MiddleRight
     $manageFooter.Controls.Add($manageVersion)
     $managePanel.Controls.Add($manageFooter)

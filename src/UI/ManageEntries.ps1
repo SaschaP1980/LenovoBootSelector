@@ -39,6 +39,8 @@ function Add-ManageUndoCheckpoint {
 }
 
 function Update-ManageUndoButtonState {
+    param($Capabilities)
+    Update-ManageResetButtonState -Capabilities $Capabilities
     if (-not $script:Popup -or $script:Popup.IsDisposed) { return }
     $button = $script:Popup.Controls.Find('ManageUndoButton',$true) | Select-Object -First 1
     if (-not $button) { return }
@@ -47,6 +49,89 @@ function Update-ManageUndoButtonState {
     $button.AccessibleName = $button.Text
     $button.ForeColor = if ($button.Enabled) { $script:ColorPrimary } else { [Drawing.Color]::FromArgb(146,146,146) }
     $button.Cursor = if ($button.Enabled) { [Windows.Forms.Cursors]::Hand } else { [Windows.Forms.Cursors]::Default }
+}
+
+# LBS-181: plan construction is read-only. Revalidate it after the nested
+# modal message loop before applying any draft mutation.
+function Get-ManageResetPlan {
+    param($Capabilities)
+    if (-not $script:IsManageEntriesMode -or $script:ManageAliasEditGuid -or
+        $script:ManageActiveDragGuid -or $script:ManageResetConfirmationActive -or
+        ($script:SettingsLoadState -and $script:SettingsLoadState.PersistenceBlocked) -or
+        $script:SystemStatusLastRefresh -ne 'success') { return }
+    if ($script:BackgroundRefreshState -and (Test-BackgroundRefreshActive -State $script:BackgroundRefreshState)) { return }
+    if (-not $Capabilities) { $Capabilities = Get-CurrentSystemFunctionsCapabilities }
+    if (-not $Capabilities.CanManageEntries) { return }
+    $inventory = @($script:CurrentEntries | ForEach-Object { [string]$_.Guid })
+    if ($inventory.Count -eq 0 -or @($inventory | Where-Object { -not $_ }).Count -gt 0 -or
+        @($inventory | Sort-Object -Unique).Count -ne $inventory.Count) { return }
+    return (New-ManageResetPlanCore -Source @($script:CurrentEntries) -Draft (Get-ManageDraftSnapshot))
+}
+
+function Update-ManageResetButtonState {
+    param($Capabilities)
+    if (-not $script:Popup -or $script:Popup.IsDisposed) { return }
+    $button = $script:Popup.Controls.Find('ManageResetButton',$true) | Select-Object -First 1
+    if (-not $button) { return }
+    $plan = Get-ManageResetPlan -Capabilities $Capabilities
+    $enabled = [bool]($plan -and $plan.HasChanges)
+    if ($button.Enabled -ne $enabled) {
+        if ($enabled) {
+            $button.ForeColor = [LenovoInteractionPalette]::Normal
+            $button.Enabled = $true
+        } else {
+            $button.Enabled = $false
+            $button.ForeColor = [LenovoInteractionPalette]::Disabled
+        }
+    }
+    $button.AccessibleName = $button.Text
+    $button.Cursor = if ($enabled) { [Windows.Forms.Cursors]::Hand } else { [Windows.Forms.Cursors]::Default }
+}
+
+function Reset-ManageEntryDraft {
+    $plan = Get-ManageResetPlan
+    if (-not $plan -or -not $plan.HasChanges) { return }
+    $session = $script:ManageUndoHistory
+    $script:ManageResetConfirmationActive = $true
+    try {
+        $decision = Show-LenovoManageResetDialog -Plan $plan
+    } finally { $script:ManageResetConfirmationActive = $false }
+    if ($decision -ne [Windows.Forms.DialogResult]::Yes) {
+        Update-ManageResetButtonState
+        return
+    }
+    $current = Get-ManageResetPlan
+    if (-not $current -or -not [object]::ReferenceEquals($session,$script:ManageUndoHistory) -or
+        -not (Test-StringSequenceEqual -Left $plan.Inventory -Right $current.Inventory) -or
+        -not (Test-ManageDraftSnapshotEqualCore -Left $plan.Before -Right $current.Before)) {
+        # No reset/Undo checkpoint from an obsolete confirmation.
+        if ($script:IsManageEntriesMode) {
+            $script:LastStatusText = Get-LocalizedString -Key 'Manage.ResetStale'
+            Update-PopupRows -Reason 'manage-reset-stale'
+        }
+        return
+    }
+    $visualCommit = Start-PopupVisualCommit -Reason 'manage-reset'
+    try {
+        $before = Get-ManageUndoBefore
+        $script:ManageEntryOrder = @()
+        $script:ManageHiddenEntryGuids = @()
+        $script:ManageEntryAliases = @{}
+        Add-ManageUndoCheckpoint -Before $before
+        $script:LastStatusText = Get-LocalizedString -Key 'Manage.ResetPending'
+        Update-PopupRows -Reason 'manage-reset'
+        if ($script:Popup -and -not $script:Popup.IsDisposed) {
+            $reset = $script:Popup.Controls.Find('ManageResetButton',$true) | Select-Object -First 1
+            if ($reset -and -not $reset.Enabled) {
+                $target = $script:Popup.Controls.Find('ManageUndoButton',$true) | Select-Object -First 1
+                if (-not $target -or -not $target.CanFocus) {
+                    $target = $script:Popup.Controls.Find('ManageCancelButton',$true) | Select-Object -First 1
+                }
+                if ($target -and $target.CanFocus) { [void]$target.Focus() }
+            }
+        }
+    }
+    finally { Stop-PopupVisualCommit -Commit $visualCommit }
 }
 
 function Undo-ManageEntryDraft {
@@ -251,7 +336,7 @@ function Update-ManageEntriesUiState {
     if ($script:ManageEntriesMenuItem) {
         $script:ManageEntriesMenuItem.Enabled = (-not $script:IsManageEntriesMode -and [bool]$capabilities.CanManageEntries)
     }
-    Update-ManageUndoButtonState
+    Update-ManageUndoButtonState -Capabilities $capabilities
 }
 
 function Start-ManageEntriesMode {
@@ -262,7 +347,9 @@ function Start-ManageEntriesMode {
 
     $visualCommit = Start-PopupVisualCommit -Reason 'manage-enter'
     try {
-        $script:ManageEntryOrder = @((Get-OrderedEntriesForUi -IncludeHidden) | ForEach-Object { $_.Guid })
+        # Preserve the actual preference, including unavailable identities. Empty
+        # means follow the live firmware order; only a deliberate move materializes it.
+        $script:ManageEntryOrder = @($script:EntryOrder)
         $script:ManageHiddenEntryGuids = @($script:HiddenEntryGuids)
         $script:ManageEntryAliases = Copy-EntryAliasMap $script:EntryAliases
         $script:ManageBaselineEntryOrder = @($script:ManageEntryOrder)
@@ -299,10 +386,21 @@ function Stop-ManageEntriesMode {
 
     if ($Save) {
         if (-not (Commit-ActiveManageAliasEditor)) { return }
-        $script:EntryOrder = @($script:ManageEntryOrder)
-        $script:HiddenEntryGuids = @($script:ManageHiddenEntryGuids | Select-Object -Unique)
-        $script:EntryAliases = Copy-EntryAliasMap $script:ManageEntryAliases
-        Save-AppSettings
+        if (Test-ManageEntriesDirty) {
+            # Save through the existing guarded settings owner; retain the
+            # persisted presentation and the editable draft on write failure.
+            $prior = New-ManageDraftSnapshotCore -Order $script:EntryOrder -Hidden $script:HiddenEntryGuids -Aliases $script:EntryAliases
+            $script:EntryOrder = @($script:ManageEntryOrder)
+            $script:HiddenEntryGuids = @($script:ManageHiddenEntryGuids | Select-Object -Unique)
+            $script:EntryAliases = Copy-EntryAliasMap $script:ManageEntryAliases
+            try { Save-AppSettings }
+            catch {
+                $script:EntryOrder = @($prior.Order)
+                $script:HiddenEntryGuids = @($prior.Hidden)
+                $script:EntryAliases = $prior.Aliases
+                throw
+            }
+        }
         $script:LastStatusText = Get-LocalizedString -Key 'Manage.StatusSaved'
     }
     else {

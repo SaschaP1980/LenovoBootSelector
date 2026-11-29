@@ -1,5 +1,13 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v1.10.8.0 - Reset boot-target presentation preferences together (LBS-181)
+
+- Add a subdued footer reset action with localized confirmation, affected counts and explicit disclosure of unavailable targets.
+- Reset aliases, visibility and explicit display order as one undoable draft edit; save only on explicit confirmation of the settings changes, preserving firmware and other preferences.
+- Preserve unavailable order identifiers until a deliberate reset; an empty order follows current firmware inventory order, including later changes.
+- Reject stale confirmation, unavailable inventory and active interactions; retain the draft and restore in-memory persisted metadata if saving fails.
+- Add 275 native assertions across English and German at synthetic 100%/250% DPI, including real isolated settings writes and corrupt-file protection. Physical visual acceptance remains separate.
+
 ## v1.10.7.1 - Restricted native Issue status automation (LBS-293)
 
 - Provide a repository-owner-only Issue comment command workflow for verified native Backlog and In progress transitions using the ephemeral repository token.

@@ -259,3 +259,32 @@ function Test-ManageDraftSnapshotEqualCore {
         (Test-StringSequenceEqual -Left $Left.Hidden -Right $Right.Hidden -Sort) -and
         (Test-EntryAliasMapsEqual -Left $Left.Aliases -Right $Right.Aliases))
 }
+
+# LBS-181: a reset removes the stored explicit order, not a snapshot of today's
+# firmware order. The current source sequence remains the canonical fallback.
+function New-ManageResetPlanCore {
+    param([object[]]$Source,$Draft)
+    $inventory = @(Get-OrderedEntriesCore -Source $Source -Order @() -Hidden @() -IncludeHidden | ForEach-Object { [string]$_.Guid })
+    $displayed = @(Get-OrderedEntriesCore -Source $Source -Order $Draft.Order -Hidden @() -IncludeHidden | ForEach-Object { [string]$_.Guid })
+    $moved = 0
+    for ($i=0; $i -lt $inventory.Count; $i++) {
+        if ($inventory[$i] -ne $displayed[$i]) { $moved++ }
+    }
+    $before = New-ManageDraftSnapshotCore -Order $Draft.Order -Hidden $Draft.Hidden -Aliases $Draft.Aliases
+    $orderIds = @($before.Order | Where-Object { $_ } | Sort-Object -Unique)
+    $hiddenIds = @($before.Hidden | Where-Object { $_ } | Sort-Object -Unique)
+    $aliasIds = @($before.Aliases.Keys)
+    $unavailable = @(($orderIds + $hiddenIds + $aliasIds) | Where-Object {
+        -not (Test-GuidInList -Guid ([string]$_) -List $inventory)
+    } | Sort-Object -Unique)
+    return [pscustomobject]@{
+        Inventory = $inventory
+        Before = $before
+        OrderCount = $orderIds.Count
+        MovedCount = $moved
+        HiddenCount = $hiddenIds.Count
+        AliasCount = $aliasIds.Count
+        UnavailableCount = $unavailable.Count
+        HasChanges = [bool]($orderIds.Count -or $hiddenIds.Count -or $aliasIds.Count)
+    }
+}
