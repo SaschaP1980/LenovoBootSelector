@@ -517,6 +517,18 @@ From v0.6.7.0 onward, `RELEASE_VERIFICATION_SUMMARY` verifies items 2–11 and 1
 
 GitHub Issues are the backlog and the canonical implementation/audit trail for planned product work.
 
+### Native GitHub Issue planning status — mandatory
+
+Use the native GitHub Issue planning status (the dropdown beneath the Issue title), not an additional status label, a Project-only field, or the open/closed state as a substitute. The status is a lifecycle indicator, not implementation authorization or release evidence.
+
+- **Backlog:** new, unapproved or planning-only work, including discussion, analysis, design proposals, acceptance-criteria refinement and Issue/comment updates. Do not advance it merely because an agent reads, discusses or edits the specification. If an Issue is already in active implementation, a subsequent discussion does not return it to Backlog.
+- **In progress:** immediately when the owner explicitly authorizes implementation of that Issue (for example, "Implementiere Issue #181"), before substantive implementation work, irrespective of Fast-Path, Work-Path or documentation-only Issue classification. Reconcile this status on resume. A pause, failed test, running GitHub gate or interrupted chat does not itself return authorized work to Backlog.
+- Respect GitHub's automatic lifecycle transitions, including In review for a linked PR ready for review, without treating them as proof of owner acceptance. Keep the Issue open until the existing release/documentation completion and applicable acceptance gates are satisfied. Closing as completed sets Done; do not choose Done early. Reopening for authorized corrective implementation requires In progress again. Do not use Not planned or Duplicate without the corresponding established disposition.
+- Set and independently re-read the actual persisted native status after each required transition. When creating a planning-only Issue, verify Backlog alongside the mandatory title/metadata gate. Do not use assignment, dummy PRs, labels, or speculative status values to simulate a missing native status-write capability.
+- The GitHub REST API supports the `status` field on Issue creation/update; an authorized status-capable client can use `PATCH /repos/{owner}/{repo}/issues/{issue_number}` with `{"status":"In progress"}` or `{"status":"Backlog"}`, followed by an independent GET checking `status.name`. The current ChatGPT GitHub connector can read the raw status through its GET resource fetch but its Issue update action does not yet expose the status field (verified 2026-11-29). If the required status is already correct, no write is needed. If a necessary transition cannot be performed through an authorized supported interface, explicitly identify the Issue, current and required status, request the owner to set it using the native dropdown, then verify the read-back before starting substantive implementation. Never report a status mutation that was not verified. Do not introduce a workflow, permission change or substitute label solely to work around this connector limitation.
+
+See [GitHub's Issue status documentation](https://docs.github.com/en/issues/tracking-your-work-with-issues/learning-about-issues/about-issue-statuses). The feature is in public preview; re-check the available API/client capabilities when executing this contract.
+
 ### Issue requirement by version level
 
 The version level determines whether an Issue is mandatory **before implementation starts**:
