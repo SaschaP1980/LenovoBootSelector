@@ -98,6 +98,10 @@ Clean Code/SOLID/DRY refactoring must not weaken the project's explicit safety b
 
 ## 2. Work branch
 
+### Mandatory native Issue planning status
+
+Apply the [native GitHub Issue planning-status contract](GITHUB_HOWTO.md#native-github-issue-planning-status--mandatory) before any substantive Issue-backed implementation, including documentation-only work. Planning/discussion/specification updates alone remain Backlog; explicit implementation authorization requires In progress with independent read-back. Do not confuse this status with the development-path label or the rolling recovery Agent-State. If direct connector status writes are unavailable, follow the restricted LBS-293 owner-comment workflow and independent read-back in that contract once qualified, otherwise the manual fallback, before starting implementation.
+
 ### Selection gate
 
 This gate applies only after the scope has been classified as executable/product release work. Documentation-only changes use the documentation policy above and never enter this selection gate.
