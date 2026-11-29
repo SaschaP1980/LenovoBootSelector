@@ -56,6 +56,20 @@ def main():
     ap=argparse.ArgumentParser(); ap.add_argument('--root',type=Path,default=ROOT_DEFAULT); ap.add_argument('--self-test-lbs37',action='store_true'); a=ap.parse_args()
     if a.self_test_lbs37: return self_test_lbs37()
     root=a.root.resolve(); s=S()
+    status_test=root/'tests/test_issue_status.py'
+    status_cp=subprocess.run([sys.executable,'-B',str(status_test)],capture_output=True,text=True) if status_test.is_file() else None
+    s.c('LBS-293 restricted native Issue status handler tests pass',status_cp is not None and status_cp.returncode==0,
+        (status_cp.stderr if status_cp and status_cp.returncode else ''))
+    status_workflow=root/'.github/workflows/issue-status.yml'
+    sw=txt(status_workflow) if status_workflow.is_file() else ''
+    s.c('LBS-293 status workflow only accepts owner-created Issue comments with minimal scoped permissions',
+        all(marker in sw for marker in ('issue_comment:', 'types: [created]', 'permissions: {}',
+            "github.repository == 'SaschaP1980/LenovoBootSelector'", "github.actor_id == '75809108'",
+            "github.event.comment.author_association == 'OWNER'", '!github.event.issue.pull_request',
+            "github.event.comment.body == '/lbs-status start'", "github.event.comment.body == '/lbs-status backlog'",
+            'contents: read', 'issues: write', 'persist-credentials: false', 'tools/issue_status.py --event "$GITHUB_EVENT_PATH"'))
+        and sw.count('issues: write')==1 and 'contents: write' not in sw
+        and 'pull_request_target:' not in sw and 'workflow_dispatch:' not in sw)
     markdown_gate=root/'tools/validate_markdown_language.py'
     s.c('LBS-18 Markdown language validator exists',markdown_gate.is_file())
     markdown_cp=subprocess.run([sys.executable,'-B',str(markdown_gate),'--root',str(root)],capture_output=True,text=True) if markdown_gate.is_file() else None

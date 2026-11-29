@@ -1,0 +1,30 @@
+name: Native Issue status command
+on:
+  issue_comment:
+    types: [created]
+permissions: {}
+jobs:
+  status:
+    if: >-
+      github.repository == 'SaschaP1980/LenovoBootSelector' &&
+      github.actor_id == '75809108' &&
+      github.event.comment.author_association == 'OWNER' &&
+      !github.event.issue.pull_request &&
+      (github.event.comment.body == '/lbs-status start' || github.event.comment.body == '/lbs-status backlog')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+    concurrency:
+      group: lbs-native-status-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate owner command, apply and independently verify status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B tools/issue_status.py --event "$GITHUB_EVENT_PATH"
