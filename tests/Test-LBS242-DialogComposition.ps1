@@ -1,4 +1,5 @@
 ﻿#requires -version 5.1
+param([switch]$Lbs290ProbeOnly)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -128,8 +129,154 @@ function Test-Lbs274FeedbackRaster([LenovoActionButton]$Button,[LenovoStatusKind
     } finally { $bmp.Dispose() }
 }
 # Real controls and mocked side effects. Actual modal lifecycle is covered by LBS202/229.
+
+# LBS-290: real production constructors and modal result handling, with no
+# restart, maintenance, update, clipboard or filesystem side effects.
+$script:Lbs290Failures=New-Object 'System.Collections.Generic.List[string]'
+$script:Lbs290Checks=0
+$script:Lbs290Mode=$false
+$script:Lbs290SecondaryCalls=0
+function Assert-Lbs290([string]$Name,[bool]$Pass) {
+    $script:Lbs290Checks++
+    $tag="$script:Locale/$script:Scale/$script:Lbs290Case/$script:Lbs290Method $Name"
+    if ($Pass) { Write-Host "PASS LBS290 $tag" }
+    else { $script:Lbs290Failures.Add($tag); Write-Host "FAIL LBS290 $tag" }
+}
+function Test-Lbs290InformationBlock($Form,[string]$Name,[string]$CaptionName,[string]$ValueName,[bool]$Accent) {
+    $panels=@($Form.Controls.Find($Name,$true))
+    $captions=@($Form.Controls.Find($CaptionName,$true))
+    $values=@($Form.Controls.Find($ValueName,$true))
+    if ($panels.Count -ne 1 -or $captions.Count -ne 1 -or $values.Count -ne 1) { return $false }
+    $p=$panels[0];$c=$captions[0];$v=$values[0]
+    $ok=($p -is [Windows.Forms.Panel] -and $c.Parent -eq $p -and $v.Parent -eq $p -and
+        $p.ClientRectangle.Contains($c.Bounds) -and $p.ClientRectangle.Contains($v.Bounds) -and
+        $c.Left -gt 0 -and $c.Top -gt 0 -and $c.Bottom -le $v.Top -and $v.Bottom -lt $p.Height -and
+        $c.BackColor -eq $p.BackColor -and $v.BackColor -eq $p.BackColor -and -not $v.AutoEllipsis)
+    if ($Accent) {
+        $lines=@($p.Controls.Find('DialogBlockAccent',$false))
+        $ok=$ok -and $lines.Count -eq 1
+        if ($lines.Count -eq 1) {
+            $line=$lines[0]
+            $ok=$ok -and $line.Left -eq 0 -and $line.Top -eq 0 -and $line.Height -eq $p.Height -and
+                $line.Width -gt 0 -and $line.Width -lt $c.Left -and $line.BackColor -eq $c.ForeColor
+        }
+    }
+    return $ok
+}
+function Invoke-Lbs290Modal($Form) {
+    $s=$Form.Controls[0].Tag
+    $close=@($Form.Controls.Find('DialogClose',$true)) | Select-Object -First 1
+    $script:Lbs290ActionOk=$false
+    $Form.Add_Shown({
+        param($sender,$eventArgs)
+        try {
+            $sh=$sender.Controls[0].Tag
+            $x=@($sender.Controls.Find('DialogClose',$true)) | Select-Object -First 1
+            $safe=if ($script:Lbs290Case -eq 'migration') {$x} else {$sender.CancelButton}
+            $geometry=($x -and $x.Visible -and $x.Enabled -and $x.TabStop -and
+                $x.AccessibleName -eq (Get-LocalizedString -Key 'Common.Close') -and
+                $x.Parent -eq $sh.Header -and $sh.Header.ClientRectangle.Contains($x.Bounds) -and
+                $x.Left -ge $sh.Title.Right -and $x.Bottom -le $sh.Divider.Top -and
+                $safe -and $x.DialogResult -eq $safe.DialogResult)
+            if ($x) {
+                [void]$x.Focus()
+                $x.Refresh()
+                $focusOk=$x.Focused -and -not $x.SuppressNativeFocusOutline
+                $flags=[Reflection.BindingFlags]'Instance,NonPublic'
+                $enter=[Windows.Forms.Control].GetMethod('OnMouseEnter',$flags)
+                $leave=[Windows.Forms.Control].GetMethod('OnMouseLeave',$flags)
+                $idle=$x.ForeColor
+                [void]$enter.Invoke($x,@([EventArgs]::Empty))
+                $hoverOk=if ([Windows.Forms.SystemInformation]::HighContrast) {$x.ForeColor -eq $idle} else {$x.ForeColor -eq [LenovoInteractionPalette]::Hover}
+                [void]$leave.Invoke($x,@([EventArgs]::Empty))
+                $geometry=$geometry -and $focusOk -and $hoverOk -and $x.ForeColor -eq $idle
+            }
+            Assert-Lbs290 'visible keyboard-accessible safe top-right X with focus and hover' $geometry
+            $layout=$true
+            if ($script:Lbs290Case -in @('saved','copy','restart')) {
+                $layout=Test-Lbs290InformationBlock $sender 'DialogValueBlock' 'DialogValueCaption' 'DialogValue' ($script:Lbs290Case -eq 'restart')
+                $value=@($sender.Controls.Find('DialogValue',$true)) | Select-Object -First 1
+                $caption=@($sender.Controls.Find('DialogValueCaption',$true)) | Select-Object -First 1
+                $layout=$layout -and $value -and $value.Text -ceq $script:Value -and $caption -and $caption.Text -cne $caption.Text.ToUpperInvariant()
+                if ($script:Lbs290Case -ne 'restart') {
+                    $msg=@($sender.Controls.Find('DialogMessage',$true)) | Select-Object -First 1
+                    $panel=@($sender.Controls.Find('DialogValueBlock',$true)) | Select-Object -First 1
+                    $layout=$layout -and $msg -and $panel -and $msg.Bottom -le $panel.Top -and
+                        -not $value.Font.Bold -and $msg.Text -notmatch 'ChatGPT'
+                    if ($script:Lbs290Case -eq 'copy') {
+                        $legacy=Get-LocalizedString -Key 'Diagnostics.UploadedWithId' -Values @{DiagnosisId='test-id'}
+                        $layout=$layout -and $legacy -notmatch 'ChatGPT' -and $legacy.Contains('test-id')
+                    }
+                }
+            } elseif ($script:Lbs290Case -eq 'Remove') {
+                $layout=(Test-Lbs290InformationBlock $sender 'DialogChangesBlock' 'DialogChangesCaption' 'DialogMessage' $true) -and
+                    (Test-Lbs290InformationBlock $sender 'DialogRetainedBlock' 'DialogRetainedCaption' 'DialogRetainedBody' $true)
+            }
+            Assert-Lbs290 'continuous measured information layout and unchanged full text' $layout
+            # Exercise the native dialog-key path from a focused child, not a
+            # replacement cancellation handler. Never send input globally.
+            $focused=$sh.Buttons[-1]
+            [void]$focused.Focus()
+            if ($script:Lbs290Method -eq 'X') {
+                if ($x) { $x.PerformClick(); $script:Lbs290ActionOk=$true }
+            } else {
+                $method=[Windows.Forms.Control].GetMethod('ProcessDialogKey',[Reflection.BindingFlags]'Instance,NonPublic')
+                $script:Lbs290ActionOk=([bool]$method.Invoke($focused,@([Windows.Forms.Keys]::Escape)))
+            }
+        } catch {
+            $script:Lbs290Failures.Add("modal probe error: $_")
+        } finally {
+            if ($sender.DialogResult -eq [Windows.Forms.DialogResult]::None) {
+                $script:Lbs290ActionOk=$false
+                $sender.DialogResult=[Windows.Forms.DialogResult]::Cancel
+            }
+        }
+    })
+    $result=$Form.ShowDialog()
+    Assert-Lbs290 'dismissal returns safe result without secondary action' ($script:Lbs290ActionOk -and $result -eq $script:Lbs290Expected -and $script:Lbs290SecondaryCalls -eq 0 -and ($script:Lbs290Case -ne 'migration' -or -not $Form.Tag))
+    return $result
+}
+function Invoke-Lbs290RegularProbe {
+    $script:Lbs290Mode=$true
+    try {
+        foreach ($locale in @('de-DE','en-US')) {
+            $script:Locale=$locale
+            foreach ($scale in @(1.0,2.5)) {
+                $script:Scale=$scale
+                $script:Area=[Drawing.Rectangle]::new(0,0,800,600)
+                $script:Value=('long-target-or-path-'*15)
+                foreach ($method in @('X','Escape')) {
+                    $script:Lbs290Method=$method
+                    foreach ($case in @('notice','saved','copy','available','restart','Remove','migration')) {
+                        $script:Lbs290Case=$case
+                        $script:Lbs290SecondaryCalls=0
+                        $script:Lbs290Expected=switch ($case) {
+                            {$_ -in @('restart','Remove')} {[Windows.Forms.DialogResult]::No}
+                            {$_ -in @('available','migration')} {[Windows.Forms.DialogResult]::Cancel}
+                            default {[Windows.Forms.DialogResult]::OK}
+                        }
+                        switch ($case) {
+                            'notice' { Show-LenovoNoticeDialog -Title 'Notice' -Heading 'Information' -Message 'Example' -Kind Info }
+                            'saved' { Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Diagnostics.SavedTitle') -Heading (Get-LocalizedString -Key 'Diagnostics.SavedHeading') -Message (Get-LocalizedString -Key 'Diagnostics.PathHint') -Kind Success -ValueCaption (Get-LocalizedString -Key 'Diagnostics.PathCaption') -ValueText $script:Value -SecondaryButtonText 'Folder' -SecondaryAction {$script:Lbs290SecondaryCalls++} }
+                            'copy' { Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Diagnostics.UploadedTitle') -Heading (Get-LocalizedString -Key 'Diagnostics.UploadedHeading') -Message (Get-LocalizedString -Key 'Diagnostics.IdHint') -Kind Success -ValueCaption (Get-LocalizedString -Key 'Diagnostics.IdCaption') -ValueText $script:Value -SecondaryButtonText 'Copy' -SecondaryAction {$script:Lbs290SecondaryCalls++;return $true} -KeepOpenAfterSecondary }
+                            'available' { Show-LenovoNoticeDialog -Title 'Update' -Heading 'Update' -Message 'New version' -Kind Info -SecondaryButtonText 'Install' -SecondaryAction {$script:Lbs290SecondaryCalls++} -PromoteSecondaryAction -DismissButtonText 'Later' }
+                            'restart' { [void](Show-LenovoRestartDialog -TargetName $script:Value) }
+                            'Remove' { [void](Show-LenovoSystemFunctionsDialog -Mode Remove) }
+                            'migration' { [void](Show-LocaleMigrationDialog) }
+                        }
+                    }
+                }
+            }
+        }
+    } finally { $script:Lbs290Mode=$false }
+    $passed=$script:Lbs290Checks-$script:Lbs290Failures.Count
+    Write-Host "LBS290 REGULAR TOTAL $passed/168"
+    if ($script:Lbs290Failures.Count -or $script:Lbs290Checks -ne 168) { throw ('LBS290_REGULAR_FAIL: '+($script:Lbs290Failures -join '; ')) }
+}
+
 function Show-LenovoOwnedDialog {
     param([Windows.Forms.Form]$Form,$Owner)
+    if ($script:Lbs290Mode) { return (Invoke-Lbs290Modal $Form) }
     $Form.Show()
     try {
         $s=$Form.Controls[0].Tag
@@ -142,7 +289,7 @@ function Show-LenovoOwnedDialog {
             $b=$s.Buttons[0]
             $handle=$Form.Handle
             $idleText=$b.Text; $idleInk=$b.ForeColor; $idlePadding=$b.Padding
-            Assert-Dialog 'verified success icon and full value' ($s.Glyph -is [LenovoStatusIcon] -and $s.Glyph.Kind -eq [LenovoStatusKind]::Success -and $s.Glyph.DesignSize -eq 24 -and $s.Glyph.ForeColor -eq [LenovoStatusIconRenderer]::Ink([LenovoStatusKind]::Success,[Windows.Forms.SystemInformation]::HighContrast) -and $s.Glyph.AccessibleName -eq $s.Body.Controls['DialogHeading'].Text -and $s.Body.Controls['DialogValue'].Text -eq $script:Value)
+            Assert-Dialog 'verified success icon and full value' ($s.Glyph -is [LenovoStatusIcon] -and $s.Glyph.Kind -eq [LenovoStatusKind]::Success -and $s.Glyph.DesignSize -eq 24 -and $s.Glyph.ForeColor -eq [LenovoStatusIconRenderer]::Ink([LenovoStatusKind]::Success,[Windows.Forms.SystemInformation]::HighContrast) -and $s.Glyph.AccessibleName -eq $s.Body.Controls['DialogHeading'].Text -and $Form.Controls.Find('DialogValue',$true)[0].Text -eq $script:Value)
             Assert-Dialog 'copy notice preserves OK accept and cancel' ($Form.AcceptButton -eq $s.Buttons[1] -and $Form.CancelButton -eq $s.Buttons[1])
             $b.PerformClick()
             Assert-Dialog 'copy success stays open with localized feedback' ($Form.Visible -and $Form.Handle -eq $handle -and $Form.DialogResult -eq [Windows.Forms.DialogResult]::None -and $b.Text -eq (Get-LocalizedString -Key 'Diagnostics.Copied') -and (Test-Lbs274FeedbackRaster $b ([LenovoStatusKind]::Success)) -and $script:Copies -eq 1)
@@ -167,14 +314,14 @@ function Show-LenovoOwnedDialog {
             $expected=[LenovoStatusKind]$script:Case
             Assert-Dialog 'semantic notice glyph and single OK default' ($s.Glyph -is [LenovoStatusIcon] -and $s.Glyph.Kind -eq $expected -and $s.Glyph.AccessibleName -eq $s.Body.Controls['DialogHeading'].Text -and $s.Buttons.Count -eq 1 -and $Form.AcceptButton -eq $s.Buttons[0] -and $Form.CancelButton -eq $s.Buttons[0])
         } elseif ($script:Case -eq 'restart') {
-            Assert-Dialog 'restart shows complete target and preserves Yes/No' ($s.Glyph -is [LenovoStatusIcon] -and $s.Glyph.Kind -eq [LenovoStatusKind]::Warning -and $s.Body.Controls['DialogValue'].Text -eq $script:Value -and -not $s.Body.Controls['DialogValue'].AutoEllipsis -and $Form.AcceptButton.DialogResult -eq [Windows.Forms.DialogResult]::Yes -and $Form.CancelButton.DialogResult -eq [Windows.Forms.DialogResult]::No)
+            Assert-Dialog 'restart shows complete target and preserves Yes/No' ($s.Glyph -is [LenovoStatusIcon] -and $s.Glyph.Kind -eq [LenovoStatusKind]::Warning -and $Form.Controls.Find('DialogValue',$true)[0].Text -eq $script:Value -and -not $Form.Controls.Find('DialogValue',$true)[0].AutoEllipsis -and $Form.AcceptButton.DialogResult -eq [Windows.Forms.DialogResult]::Yes -and $Form.CancelButton.DialogResult -eq [Windows.Forms.DialogResult]::No)
         } elseif ($script:Case -eq 'migration') {
-            Assert-Dialog 'migration preserves English default and no new cancel action' ($Form.AcceptButton -eq $s.Buttons[1] -and -not $Form.CancelButton)
+            Assert-Dialog 'migration preserves English default and adds safe cancellation' ($Form.AcceptButton -eq $s.Buttons[1] -and $Form.CancelButton -eq $s.Close -and $s.Close.DialogResult -eq [Windows.Forms.DialogResult]::Cancel)
         } else {
             $expected=if ($script:Case -eq 'Remove') { [LenovoStatusKind]::Warning } else { [LenovoStatusKind]::Info }
             Assert-Dialog 'maintenance preserves primary Yes and Cancel No' ($s.Glyph -is [LenovoStatusIcon] -and $s.Glyph.Kind -eq $expected -and $s.Glyph.AccessibleName -and $Form.AcceptButton -eq $s.Buttons[1] -and $Form.AcceptButton.DialogResult -eq [Windows.Forms.DialogResult]::Yes -and $Form.CancelButton -eq $s.Buttons[0] -and $Form.CancelButton.DialogResult -eq [Windows.Forms.DialogResult]::No)
             if ($script:Case -eq 'Remove') {
-                $all=($s.Content | ForEach-Object Text) -join ' '
+                $all=(@($s.Content | ForEach-Object { if ($_ -is [Windows.Forms.Panel]) { $_.Controls | Where-Object {$_ -is [Windows.Forms.Label]} } else { $_ } }) | ForEach-Object Text) -join ' '
                 $paragraphs=(Get-LocalizedString -Key 'Maintenance.Dialog.RemoveBody') -split '\r?\n\r?\n'
                 Assert-Dialog 'removal includes all original facts and group headings' ($paragraphs.Count -eq 3 -and $all.Contains($paragraphs[0]) -and $all.Contains($paragraphs[1]) -and $all.Contains($paragraphs[2]) -and $all.Contains((Get-LocalizedString -Key 'Maintenance.Dialog.Changes')) -and $all.Contains((Get-LocalizedString -Key 'Maintenance.Dialog.Retained')))
             }
@@ -182,6 +329,7 @@ function Show-LenovoOwnedDialog {
         return [Windows.Forms.DialogResult]::Cancel
     } finally { $Form.Hide() }
 }
+if ($Lbs290ProbeOnly) { Invoke-Lbs290RegularProbe; return }
 foreach ($locale in @('de-DE','en-US')) {
     $script:Locale=$locale
     foreach ($scale in @(1.0,2.5)) {
@@ -208,3 +356,5 @@ foreach ($locale in @('de-DE','en-US')) {
 }
 Write-Host "LBS242 DIALOG COMPOSITION TOTAL $script:Checks"
 if ($script:Checks -ne 204) { throw "Expected 204 native dialog checks, got $script:Checks" }
+
+Invoke-Lbs290RegularProbe

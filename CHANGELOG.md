@@ -1,5 +1,13 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v1.10.7.0 - Consistent modal dialog presentation and safe dismissal (LBS-290)
+
+- Unify diagnostics success and restart target information into continuous, measured value blocks, with the explanatory message before the diagnostics value. Remove the ChatGPT-specific diagnostic ID instruction from both supported locales while retaining private-storage information and existing actions.
+- Use continuous amber and green semantic panels with narrow matching full-height left accents in the remove-system-functions confirmation. Apply restrained sentence-case captions and consistent spacing.
+- Center settings-transfer icons against their measured corresponding text rows in export and import, retaining the already correct privacy lock alignment.
+- Reuse the native close glyph in the shared regular dialog header; Escape and the visible close control safely dismiss informational dialogs or cancel confirmations. Preserve all affirmative action and restart-verification semantics.
+- Extend the native dialog and preferences suites with localized synthetic-DPI information-block geometry, safe modal results, hover/focus, long-value and settings-transfer alignment checks. Physical visual acceptance remains separate.
+
 ## v1.10.6.2 - Accept native German OEM firmware snapshots (LBS-287)
 
 - Decode protected firmware snapshots using explicit Unicode BOMs, strict UTF-8 and, for BOM-less invalid UTF-8, the fixed Windows OEM codepage. Keep observation hashing consistent across the existing worker and parent readback paths.
