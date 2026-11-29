@@ -1,4 +1,5 @@
 ﻿#requires -version 5.1
+param([switch]$Lbs290ProbeOnly)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -61,6 +62,55 @@ try {
     Assert-True (($segments -join '').Contains(('x'*60000)) -and @($segments | Where-Object Length -gt 600).Count -eq 0) 'Long legacy detail not truncated; bounded segments'
 } finally {$large.Dispose()}
 $exportContext=[pscustomobject]@{Settings=(New-DefaultAppSettingsCore);Entries=$local}
+$exportBefore=ConvertTo-Json -InputObject $exportContext -Depth 8 -Compress
+
+# LBS-290: inspect the production text/icon relationship in both modes.
+function Test-Lbs290PreferenceIconGeometry($Form,[string]$Name,[string]$TextName) {
+    $icon=@($Form.Controls.Find(($Name+'Icon'),$true)) | Select-Object -First 1
+    $label=@($Form.Controls.Find($TextName,$true)) | Select-Object -First 1
+    if (-not $icon -or -not $label) { return $false }
+    $center=$label.Parent.Top+$label.Top+$label.Height/2.0
+    return ($label.TextAlign -eq [Drawing.ContentAlignment]::MiddleLeft -and
+        [Math]::Abs(($icon.Top+$icon.Height/2.0)-$center) -le 1.0)
+}
+$script:Lbs290PreferenceChecks=0
+$script:Lbs290PreferenceFailures=New-Object 'System.Collections.Generic.List[string]'
+function Assert-Lbs290Preference([string]$Name,[bool]$Ok) {
+    $script:Lbs290PreferenceChecks++
+    if ($Ok) { Write-Host "PASS LBS290 preferences $Name" }
+    else { $script:Lbs290PreferenceFailures.Add($Name); Write-Host "FAIL LBS290 preferences $Name" }
+}
+function Invoke-Lbs290PreferencesProbe {
+    foreach ($locale in @('en-US','de-DE')) {
+        $script:Locale=$locale
+        foreach ($scale in @(1.0,2.5)) {
+            foreach ($mode in @('Import','Export')) {
+                $area=[Drawing.Rectangle]::new(0,0,1920,1080)
+                $form=if ($mode -eq 'Import') {New-PreferencesConfirmationForm -Title 'Preview' -Plan $plan -ConfirmText 'Apply'} else {New-PreferencesConfirmationForm -Title 'Export' -ExportContext $exportContext -ConfirmText 'Export'}
+                try {
+                    Set-PreferencesConfirmationLayout -Form $form -Scale $scale -WorkingArea $area
+                    $sh=$form.Tag.Shell;$x=@($form.Controls.Find('DialogClose',$true)) | Select-Object -First 1
+                    Assert-Lbs290Preference "$locale/$scale/$mode safe close header geometry" ($x -and $x.TabStop -and $x.AccessibleName -eq (Get-LocalizedString -Key 'Common.Close') -and $x.Parent -eq $sh.Header -and $x.Left -ge $sh.Title.Right -and $x.Bottom -le $sh.Divider.Top -and $x.DialogResult -eq [Windows.Forms.DialogResult]::Cancel -and $form.CancelButton -eq $form.Tag.Cancel)
+                    $aligned=Test-Lbs290PreferenceIconGeometry $form 'Excluded' 'ExcludedScope'
+                    if ($mode -eq 'Export') {
+                        foreach ($key in @('Language','Aliases','Visibility','Order')) {
+                            $aligned=$aligned -and (Test-Lbs290PreferenceIconGeometry $form ('Included'+$key) ('Included'+$key))
+                        }
+                    } else { $aligned=$aligned -and (Test-Lbs290PreferenceIconGeometry $form 'Reconcile' 'ReconcileWarning') }
+                    Assert-Lbs290Preference "$locale/$scale/$mode corresponding icon and rendered text centered" $aligned
+                    $lock=$form.Controls.Find('PrivacyIcon',$true)[0]
+                    $content=$lock.Parent.Tag.Items[1]
+                    Assert-Lbs290Preference "$locale/$scale/$mode lock alignment retained" ([Math]::Abs(($lock.Top+$lock.Height/2.0)-($content.Top+$content.Height/2.0)) -le 1.0)
+                } finally {$form.Dispose()}
+            }
+        }
+    }
+    $passed=$script:Lbs290PreferenceChecks-$script:Lbs290PreferenceFailures.Count
+    Write-Host "LBS290 PREFERENCES TOTAL $passed/24"
+    if ($script:Lbs290PreferenceFailures.Count -or $script:Lbs290PreferenceChecks -ne 24) {throw ('LBS290_PREFERENCES_FAIL: '+($script:Lbs290PreferenceFailures -join '; '))}
+}
+
+if ($Lbs290ProbeOnly) { Invoke-Lbs290PreferencesProbe; return }
 foreach ($locale in @('en-US','de-DE')) {
     $script:Locale=$locale
     foreach ($scale in @(1.0,2.5)) {
@@ -117,7 +167,7 @@ $script:ActiveAuxiliaryPopup=$null
 $script:ActiveOwnedDialog=$null
 try {
     $owner.Show();[void]$owner.Activate();[void]$button.Focus();[Windows.Forms.Application]::DoEvents()
-    foreach ($mode in @('SafeEnter','Apply','Escape','Filters')) {
+    foreach ($mode in @('SafeEnter','Apply','Escape','CloseX','ExportCloseX','Filters')) {
         $script:probeMode=$mode
         $script:probeObserved=$false
         $script:probeError=$null
@@ -146,6 +196,21 @@ try {
                     $focused=$f.Controls.Find('FilterAll',$true)[0]
                     $script:probeObserved=$initial -and $focused.Focused
                     [Windows.Forms.SendKeys]::SendWait('{ESC}')
+                } elseif ($script:probeMode -in @('CloseX','ExportCloseX')) {
+                    $x=$f.Tag.Shell.Close
+                    if ($script:probeMode -eq 'CloseX') {
+                        [Windows.Forms.SendKeys]::SendWait('{TAB}')
+                        [Windows.Forms.SendKeys]::SendWait('{TAB}')
+                        $initial=$initial -and $f.Controls.Find('FilterAll',$true)[0].Focused
+                    }
+                    # Show-PreferencesConfirmation has a local Plan parameter that
+                    # is null in export mode; reference the fixture explicitly.
+                    $samePlan=(ConvertTo-Json -InputObject $script:plan -Depth 8 -Compress) -ceq $script:planBefore
+                    $sameExport=(ConvertTo-Json -InputObject $script:exportContext -Depth 8 -Compress) -ceq $script:exportBefore
+                    Write-Host ('LBS290_X_PROBE mode={0} formMode={1} initial={2} focus={3} cancel={4} ownerEnabled={5} xCanFocus={6} xResult={7} planParity={8}' -f $script:probeMode,$f.Tag.Mode,$initial,[Lbs180Native]::GetFocus(),$f.Tag.Cancel.Handle,[Lbs180Native]::IsWindowEnabled($owner.Handle),$x.CanFocus,$x.DialogResult,$samePlan)
+                    Write-Host ('LBS290_X_EXPORT_PARITY='+$sameExport)
+                    $script:probeObserved=$initial -and $x.CanFocus -and $x.DialogResult -eq [Windows.Forms.DialogResult]::Cancel -and $samePlan -and $sameExport
+                    $x.PerformClick()
                 } else {
                     $ok=$initial
                     foreach ($key in @('Changed','Skipped','LocalOnly','Unavailable','All')) {
@@ -163,9 +228,12 @@ try {
             finally { if ($f.Visible -and $f.DialogResult -eq [Windows.Forms.DialogResult]::None) { $f.DialogResult=[Windows.Forms.DialogResult]::Cancel } }
         })
         $timer.Start()
-        try { $result=Show-PreferencesConfirmation -Title 'Preview' -Plan $plan -ConfirmText 'Apply' }
+        try {
+            $result=if ($mode -eq 'ExportCloseX') {Show-PreferencesConfirmation -Title 'Export' -ExportContext $exportContext -ConfirmText 'Export'} else {Show-PreferencesConfirmation -Title 'Preview' -Plan $plan -ConfirmText 'Apply'}
+        }
         finally { $timer.Stop();$timer.Dispose() }
         if ($script:probeError) {throw $script:probeError}
+        Write-Host ("LBS290_LIFECYCLE mode=$mode observed=$script:probeObserved result=$result")
         Assert-True ($script:probeObserved -and $result -eq ($mode -eq 'Apply')) "Real native $mode confirmation"
     }
     Assert-True ([Lbs180Native]::IsWindowEnabled($owner.Handle) -and -not $script:ActiveOwnedDialog -and $owner.Visible) 'Owner restored after modal preview'
@@ -196,5 +264,6 @@ try {
     }
     Assert-True ([Lbs180Native]::IsWindowEnabled($owner.Handle) -and $owner.Visible) 'Owner restored after native file chooser'
 } finally {$owner.Dispose()}
-Write-Host "LBS180 UI TOTAL $script:passed/31"
-if ($script:passed -ne 31) { exit 1 }
+Invoke-Lbs290PreferencesProbe
+Write-Host "LBS180 UI TOTAL $script:passed/33"
+if ($script:passed -ne 33) { exit 1 }
