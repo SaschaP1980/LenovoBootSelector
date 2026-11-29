@@ -184,7 +184,7 @@ if ($LASTEXITCODE -ne 0) { throw 'LBS-270 native UI presentation regression fail
 & (Join-Path $root 'tests\Test-UpdateController.ps1')
 # LBS-144: Renderer raster probe compiles the canonical embedded C# types and
 # must run in an isolated PS5.1 process (this aggregate already loaded them).
-# The first-click HWND and four regular-dialog DPI contract is real WinForms.
+# The first-click HWND and five regular-dialog DPI contract is real WinForms.
 & (Join-Path $root 'tests\Test-LBS144-TrayStartupAndDialogs.ps1')
 $menuInkProbe = Join-Path $root 'tests\Test-LBS144-MenuInkRaster.ps1'
 & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $menuInkProbe
@@ -220,6 +220,11 @@ if ($LASTEXITCODE -ne 0) { throw 'LBS-157 Manage Entries viewport regression fai
 $manageUndoProbe = Join-Path $root 'tests\Test-LBS179-ManageUndo.ps1'
 & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File $manageUndoProbe
 if ($LASTEXITCODE -ne 0) { throw 'LBS-179 Manage Undo regression failed' }
+
+# LBS-181: combined reset draft, real isolated persistence and native modal/DPI interaction.
+$manageResetProbe = Join-Path $root 'tests\Test-LBS181-ManageReset.ps1'
+& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File $manageResetProbe
+if ($LASTEXITCODE -ne 0) { throw 'LBS-181 combined Manage reset regression failed' }
 
 # LBS-178: focused Manage row keyboard commands and draft integration.
 $manageKeyboardProbe = Join-Path $root 'tests\Test-LBS178-ManageKeyboard.ps1'
