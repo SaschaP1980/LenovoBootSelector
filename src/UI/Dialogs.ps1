@@ -49,6 +49,83 @@ function Get-LenovoDialogScaledSize {
         [Math]::Max(1,[int][Math]::Round($DesignSize.Height * $Scale,[MidpointRounding]::AwayFromZero)))
 }
 
+# LBS-290: share the existing native close glyph and the safe modal result.
+# The close control is not a primary action and never invokes secondary work.
+function New-LenovoRegularDialogClose {
+    param([Windows.Forms.Form]$Form,[Windows.Forms.Panel]$Header,[Windows.Forms.Button]$SafeButton)
+    $close=New-Object LenovoAuxiliaryCloseButton
+    $close.Name='DialogClose'
+    $close.Text=[string][char]0x00D7
+    $close.AccessibleName=Get-LocalizedString -Key 'Common.Close'
+    $close.Font=[Drawing.Font]::new('Segoe UI Symbol',14)
+    $close.BackColor=$Header.BackColor
+    $close.ForeColor=$script:ColorPrimary
+    $close.FlatStyle=[Windows.Forms.FlatStyle]::Flat
+    $close.FlatAppearance.BorderSize=0
+    $close.FlatAppearance.MouseOverBackColor=$Header.BackColor
+    $close.FlatAppearance.MouseDownBackColor=$Header.BackColor
+    $close.UseVisualStyleBackColor=$false
+    $close.UseMnemonic=$false
+    $close.Cursor=[Windows.Forms.Cursors]::Hand
+    $close.TabStop=$true
+    $close.DialogResult=if ($SafeButton -and $SafeButton.DialogResult -ne [Windows.Forms.DialogResult]::None) {
+        $SafeButton.DialogResult
+    } else { [Windows.Forms.DialogResult]::Cancel }
+    $close.Add_Paint({
+        param($sender,$eventArgs)
+        $sender.SuppressNativeFocusOutline=-not $sender.Focused
+    })
+    $close.Add_GotFocus({$this.Invalidate()})
+    $close.Add_LostFocus({$this.Invalidate()})
+    $close.Add_MouseEnter({
+        param($sender,$eventArgs)
+        if ($sender.Enabled -and -not [Windows.Forms.SystemInformation]::HighContrast) {
+            $sender.ForeColor=[LenovoInteractionPalette]::Hover
+        }
+    })
+    $close.Add_MouseLeave({param($sender,$eventArgs) $sender.ForeColor=$script:ColorPrimary})
+    $Header.Controls.Add($close)
+    $closeFont=$close.Font
+    $Form.Add_Disposed({$closeFont.Dispose()}.GetNewClosure())
+    return $close
+}
+
+function Set-LenovoRegularDialogCloseLayout {
+    param($Shell,[int]$Width,[int]$HeaderHeight,[int]$Pad,[double]$Scale)
+    $side=[Math]::Max(1,[int][Math]::Round(30*$Scale))
+    $divider=[Math]::Max(1,[int][Math]::Round(2*$Scale))
+    $y=[Math]::Max(0,[int][Math]::Floor(($HeaderHeight-$divider-$side)/2.0))
+    $Shell.Close.Bounds=[Drawing.Rectangle]::new(($Width-$Pad-$side),$y,$side,$side)
+}
+
+# One actual container owns the caption, readable value and optional semantic
+# accent. It stays contiguous when the text wraps or the body scrolls.
+function New-LenovoDialogInformationBlock {
+    param([string]$Name,[Windows.Forms.Label]$Caption,[Windows.Forms.Label]$Value,
+        [Drawing.Color]$Surface,[Drawing.Color]$Accent=[Drawing.Color]::Empty)
+    $panel=[Windows.Forms.Panel]::new()
+    $panel.Name=$Name
+    $panel.TabStop=$false
+    $panel.BackColor=$Surface
+    $line=$null
+    if (-not $Accent.IsEmpty) {
+        $line=[Windows.Forms.Panel]::new()
+        $line.Name='DialogBlockAccent'
+        $line.TabStop=$false
+        $line.BackColor=$Accent
+        $Caption.ForeColor=$Accent
+        $panel.Controls.Add($line)
+    }
+    foreach ($label in @($Caption,$Value)) {
+        $label.BackColor=$Surface
+        $label.UseMnemonic=$false
+        $label.TextAlign=[Drawing.ContentAlignment]::TopLeft
+        $panel.Controls.Add($label)
+    }
+    $panel.Tag=[pscustomobject]@{Kind='LenovoDialogInformationBlock';Caption=$Caption;Value=$Value;Accent=$line}
+    return $panel
+}
+
 # Shared regular modal presentation; the form's Tag still belongs to its caller.
 function Initialize-LenovoRegularDialog {
     param([Windows.Forms.Form]$Form,[Windows.Forms.Panel]$Root,
@@ -91,8 +168,12 @@ function Initialize-LenovoRegularDialog {
     $Root.Controls.Add($header)
     $Root.Controls.Add($viewport)
     $Root.Controls.Add($footer)
+    # Keep the existing footer/viewport traversal before the new header action.
+    $header.TabIndex=[Math]::Max($viewport.TabIndex,$footer.TabIndex)+1
+    $close=New-LenovoRegularDialogClose -Form $Form -Header $header -SafeButton $cancel
     $Form.AcceptButton=$accept
-    $Form.CancelButton=$cancel
+    $Form.CancelButton=if ($cancel) {$cancel} else {$close}
+    $Form.KeyPreview=$true
     $scroll=$null
     # Production reuses the main/auxiliary red/dark scrollbar. Isolated hosts
     # without that control type retain a content-only native scroll fallback.
@@ -128,10 +209,15 @@ function Initialize-LenovoRegularDialog {
             $eventArgs.SuppressKeyPress=$true
         }.GetNewClosure())
         foreach ($control in (@($viewport,$body,$Glyph)+@($Content))) {
-            if ($control) { $control.Add_MouseWheel($wheel) }
+            if ($control) {
+                $control.Add_MouseWheel($wheel)
+                if ($control.Tag -and $control.Tag.Kind -eq 'LenovoDialogInformationBlock') {
+                    foreach ($child in $control.Controls) { $child.Add_MouseWheel($wheel) }
+                }
+            }
         }
     }
-    $Root.Tag=[pscustomobject]@{Kind='LenovoRegularDialog';Header=$header;Title=$Title;Divider=$Divider;Viewport=$viewport;Body=$body;Glyph=$Glyph;Content=$Content;Footer=$footer;Buttons=$Buttons;Scroll=$scroll}
+    $Root.Tag=[pscustomobject]@{Kind='LenovoRegularDialog';Header=$header;Title=$Title;Divider=$Divider;Viewport=$viewport;Body=$body;Glyph=$Glyph;Content=$Content;Footer=$footer;Buttons=$Buttons;Scroll=$scroll;Close=$close}
 }
 
 function Set-LenovoRegularDialogDpiLayout {
@@ -157,7 +243,8 @@ function Set-LenovoRegularDialogDpiLayout {
                 $measured=$graphics.MeasureString([string]$label.Text,$label.Font,[Math]::Max(1,$w))
                 return [Math]::Max((Px 22),[int][Math]::Ceiling($measured.Height)+(Px 6))
             }
-            $headerHeight=[Math]::Max((Px 49),((LabelHeight $s.Title ($width-2*$pad))+(Px 20)))
+            $titleWidth=[Math]::Max(1,$width-2*$pad-(Px 30)-(Px 8))
+            $headerHeight=[Math]::Max((Px 49),((LabelHeight $s.Title $titleWidth)+(Px 20)))
             $buttonHeight=Px 34
             $buttonWidths=@()
             foreach ($button in $s.Buttons) {
@@ -185,7 +272,21 @@ function Set-LenovoRegularDialogDpiLayout {
                     $left=$pad
                     if ($first -and $s.Glyph) { $left+=(Px 40) }
                     $cw=[Math]::Max(1,$bodyWidth-$left-$pad)
-                    $ch=LabelHeight $control $cw
+                    if ($control.Tag -and $control.Tag.Kind -eq 'LenovoDialogInformationBlock') {
+                        $group=$control.Tag
+                        $innerPad=Px 10
+                        $verticalPad=Px 8
+                        $accentWidth=if ($group.Accent) {Px 3} else {0}
+                        $innerLeft=$innerPad+$accentWidth
+                        $innerWidth=[Math]::Max(1,$cw-$innerLeft-$innerPad)
+                        $captionHeight=LabelHeight $group.Caption $innerWidth
+                        $valueHeight=LabelHeight $group.Value $innerWidth
+                        $valueTop=$verticalPad+$captionHeight+(Px 2)
+                        $ch=$valueTop+$valueHeight+$verticalPad
+                        $group.Caption.Bounds=[Drawing.Rectangle]::new($innerLeft,$verticalPad,$innerWidth,$captionHeight)
+                        $group.Value.Bounds=[Drawing.Rectangle]::new($innerLeft,$valueTop,$innerWidth,$valueHeight)
+                        if ($group.Accent) { $group.Accent.Bounds=[Drawing.Rectangle]::new(0,0,$accentWidth,$ch) }
+                    } else { $ch=LabelHeight $control $cw }
                     $control.Bounds=[Drawing.Rectangle]::new($left,$y,$cw,$ch)
                     if ($first -and $s.Glyph) {
                         $s.Glyph.Bounds=[Drawing.Rectangle]::new($pad,$y,(Px 30),(Px 34))
@@ -201,7 +302,8 @@ function Set-LenovoRegularDialogDpiLayout {
             $viewportHeight=[Math]::Min($available,$contentHeight)
             $Form.ClientSize=[Drawing.Size]::new($width,($headerHeight+$viewportHeight+$footerHeight))
             $s.Header.Bounds=[Drawing.Rectangle]::new(0,0,$width,$headerHeight)
-            $s.Title.Bounds=[Drawing.Rectangle]::new($pad,(Px 9),($width-2*$pad),($headerHeight-(Px 19)))
+            $s.Title.Bounds=[Drawing.Rectangle]::new($pad,(Px 9),$titleWidth,($headerHeight-(Px 19)))
+            Set-LenovoRegularDialogCloseLayout -Shell $s -Width $width -HeaderHeight $headerHeight -Pad $pad -Scale $Scale
             $s.Divider.Bounds=[Drawing.Rectangle]::new(0,($headerHeight-(Px 2)),$width,(Px 2))
             $s.Viewport.Bounds=[Drawing.Rectangle]::new(0,$headerHeight,$width,$viewportHeight)
             $s.Body.Bounds=[Drawing.Rectangle]::new(0,0,$bodyWidth,$contentHeight)
@@ -440,19 +542,16 @@ function Show-LenovoNoticeDialog {
     $root.Controls.Add($messageLabel)
     $headingLabel.Name='DialogHeading'
     $messageLabel.Name='DialogMessage'
-    $content=@($headingLabel)
+    $content=@($headingLabel,$messageLabel)
     if ($ValueCaption -and $ValueText) {
-        $caption=New-Label -Text $ValueCaption -Font (New-Object Drawing.Font('Segoe UI',9,[Drawing.FontStyle]::Bold)) -ForeColor $script:ColorSecondary -X 20 -Y 0 -Width 460 -Height 24
+        $caption=New-Label -Text $ValueCaption -Font (New-Object Drawing.Font('Segoe UI',9,[Drawing.FontStyle]::Regular)) -ForeColor $script:ColorSecondary -X 20 -Y 0 -Width 460 -Height 24
         $caption.Name='DialogValueCaption'
-        $caption.BackColor=[Drawing.Color]::FromArgb(21,21,21)
-        $value=New-Label -Text $ValueText -Font (New-Object Drawing.Font('Segoe UI',11,[Drawing.FontStyle]::Bold)) -ForeColor $script:ColorPrimary -X 20 -Y 0 -Width 460 -Height 24
+        $value=New-Label -Text $ValueText -Font (New-Object Drawing.Font('Segoe UI',10,[Drawing.FontStyle]::Regular)) -ForeColor $script:ColorPrimary -X 20 -Y 0 -Width 460 -Height 24
         $value.Name='DialogValue'
         $value.AccessibleName=$ValueCaption
         $value.AccessibleDescription=$ValueText
-        $value.BackColor=$caption.BackColor
-        $content+=@($caption,$value)
+        $content+=,(New-LenovoDialogInformationBlock -Name 'DialogValueBlock' -Caption $caption -Value $value -Surface ([Drawing.Color]::FromArgb(21,21,21)))
     }
-    $content+=@($messageLabel)
     $secondary=$null
 
     if (-not [string]::IsNullOrWhiteSpace($SecondaryButtonText) -and $SecondaryAction) {
@@ -747,20 +846,20 @@ function Show-LenovoSystemFunctionsDialog {
         $paragraphs=$bodyText -split '\r?\n\r?\n'
         if ($paragraphs.Count -eq 3) {
             $changes=New-Label -Text (Get-LocalizedString -Key 'Maintenance.Dialog.Changes') -Font (New-Object Drawing.Font('Segoe UI',9,[Drawing.FontStyle]::Bold)) -ForeColor $script:ColorWarning -X 20 -Y 0 -Width 460 -Height 24
-            $changes.BackColor=[Drawing.Color]::FromArgb(48,40,29)
+            $changes.Name='DialogChangesCaption'
             $body.Text=$paragraphs[0]+[Environment]::NewLine+$paragraphs[1]
-            $body.BackColor=$changes.BackColor
             $retained=New-Label -Text (Get-LocalizedString -Key 'Maintenance.Dialog.Retained') -Font (New-Object Drawing.Font('Segoe UI',9,[Drawing.FontStyle]::Bold)) -ForeColor ([Drawing.Color]::FromArgb(104,206,141)) -X 20 -Y 0 -Width 460 -Height 24
-            $retained.BackColor=[Drawing.Color]::FromArgb(32,44,36)
+            $retained.Name='DialogRetainedCaption'
             $retainedBody=New-Label -Text $paragraphs[2] -Font (New-Object Drawing.Font('Segoe UI',9.5)) -ForeColor $script:ColorSecondary -X 20 -Y 0 -Width 460 -Height 24
-            $retainedBody.BackColor=$retained.BackColor
-            $content=@($heading,$changes,$body,$retained,$retainedBody)
+            $retainedBody.Name='DialogRetainedBody'
+            $changesBlock=New-LenovoDialogInformationBlock -Name 'DialogChangesBlock' -Caption $changes -Value $body -Surface ([Drawing.Color]::FromArgb(48,40,29)) -Accent $script:ColorWarning
+            $retainedBlock=New-LenovoDialogInformationBlock -Name 'DialogRetainedBlock' -Caption $retained -Value $retainedBody -Surface ([Drawing.Color]::FromArgb(32,44,36)) -Accent ([Drawing.Color]::FromArgb(104,206,141))
+            $content=@($heading,$changesBlock,$retainedBlock)
         }
     }
     $form.AcceptButton = $primary
     $form.CancelButton = $cancel
     Initialize-LenovoRegularDialog -Form $form -Root $root -Title $title -Divider $divider -Glyph $glyph -Content $content -Buttons @($cancel,$primary)
-    $form.Add_KeyDown({ param($sender,$eventArgs) if ($eventArgs.KeyCode -eq [System.Windows.Forms.Keys]::Escape) { $sender.DialogResult = [System.Windows.Forms.DialogResult]::No; $sender.Close() } })
 
     try {
         $owner = Get-LenovoDialogOwner
@@ -855,12 +954,10 @@ function Show-LenovoRestartDialog {
     $target.Name='DialogValue'
     $target.AccessibleDescription=$TargetName
     $target.AutoEllipsis=$false
-    $targetCaption.BackColor=[Drawing.Color]::FromArgb(21,21,21)
-    $target.BackColor=$targetCaption.BackColor
+    $targetBlock=New-LenovoDialogInformationBlock -Name 'DialogValueBlock' -Caption $targetCaption -Value $target -Surface ([Drawing.Color]::FromArgb(48,40,29)) -Accent $script:ColorWarning
     $form.AcceptButton = $restart
     $form.CancelButton = $cancel
-    Initialize-LenovoRegularDialog -Form $form -Root $root -Title $title -Divider $divider -Glyph $glyph -Content @($question,$targetCaption,$target) -Buttons @($cancel,$restart)
-    $form.Add_KeyDown({ param($sender, $eventArgs) if ($eventArgs.KeyCode -eq [System.Windows.Forms.Keys]::Escape) { $sender.DialogResult = [System.Windows.Forms.DialogResult]::No; $sender.Close() } })
+    Initialize-LenovoRegularDialog -Form $form -Root $root -Title $title -Divider $divider -Glyph $glyph -Content @($question,$targetBlock) -Buttons @($cancel,$restart)
 
     try {
         $owner = Get-LenovoDialogOwner

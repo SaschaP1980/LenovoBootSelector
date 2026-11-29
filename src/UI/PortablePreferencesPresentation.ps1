@@ -484,7 +484,7 @@ function New-PreferencesConfirmationForm {
         [LenovoSettingsInk]::DrawIcon($eventArgs.Graphics,[string]$sender.Tag,$sender.ClientRectangle,[Drawing.Color]::FromArgb(225,37,27))
     })
     $root.Tag.Header.Controls.Add($icon)
-    $root.Tag.Footer.TabIndex=0;$root.Tag.Viewport.TabIndex=1;$root.Tag.Header.TabStop=$false
+    $root.Tag.Footer.TabIndex=0;$root.Tag.Viewport.TabIndex=1;$root.Tag.Header.TabIndex=2;$root.Tag.Header.TabStop=$false
     $root.Tag.Body.TabIndex=0
     $mode=if ($Plan) {'Import'} else {'Export'}
     $view=if ($Plan) {New-PreferencesPreviewView $Plan} else {
@@ -536,8 +536,31 @@ function Set-PreferencesBlockLayout {
         $cw=[Math]::Max(1,$available-$side-$gap-$right)
         $ch=Set-PreferencesBlockLayout $content $cw $Graphics $Scale
         $h=[Math]::Max($side,$ch)
-        $icon.Bounds=[Drawing.Rectangle]::new($pad,($y+[int](($h-$side)/2)),$side,$side)
-        $content.Bounds=[Drawing.Rectangle]::new(($pad+$side+$gap),$y,$cw,$ch)
+        $contentTop=$y
+        $iconTop=$y+[int](($h-$side)/2)
+        # Match the actual measured text row, not a heading/description
+        # stack's geometric center. Keep the existing privacy lock and
+        # summary icons centered on their complete semantic groups.
+        if (-not $summary -and $icon.Tag -ne 'preferences-lock') {
+            $anchor=$null
+            if ($content.Tag.Items.Count -eq 1 -and $content.Tag.Items[0] -is [Windows.Forms.Label]) {
+                $anchor=$content.Tag.Items[0]
+                $contentTop=$y+[int](($h-$ch)/2)
+            } elseif ($icon.Tag -eq 'preferences-shield') {
+                $anchor=$content.Tag.Items | Where-Object {$_.Name -in @('ExcludedScope','ReconcileWarning')} | Select-Object -First 1
+            }
+            if ($anchor) {
+                $anchor.TextAlign=[Drawing.ContentAlignment]::MiddleLeft
+                $iconTop=$contentTop+$anchor.Top+[int](($anchor.Height-$side)/2)
+                if ($iconTop -lt $y) {
+                    $contentTop+=$y-$iconTop
+                    $iconTop=$y
+                }
+                $h=[Math]::Max(($contentTop+$ch-$y),($iconTop+$side-$y))
+            }
+        }
+        $icon.Bounds=[Drawing.Rectangle]::new($pad,$iconTop,$side,$side)
+        $content.Bounds=[Drawing.Rectangle]::new(($pad+$side+$gap),$contentTop,$cw,$ch)
         if ($summary) {
             $Block.Tag.Items[2].Bounds=[Drawing.Rectangle]::new(($pad+$available-$side),($y+[int](($h-$side)/2)),$side,$side)
         }
@@ -605,7 +628,7 @@ function Set-PreferencesConfirmationLayout {
             if ($titleWidth -lt (Px 80)) {throw 'InvalidPreviewLayout'}
             $shell.Title.UseCompatibleTextRendering=$true;$shell.Title.AutoSize=$false;$shell.Title.AutoEllipsis=$false
             $iconSize=Px 23
-            $headingWidth=$titleWidth-$iconSize-$gap
+            $headingWidth=$titleWidth-$iconSize-$gap-(Px 30)-(Px 8)
             if ($headingWidth -lt (Px 40)) {throw 'InvalidPreviewLayout'}
             $headerHeight=[Math]::Max((Px 49),[int][Math]::Ceiling($g.MeasureString($shell.Title.Text,$shell.Title.Font,$headingWidth).Height)+(Px 20))
             $buttonWidths=@();$buttonHeight=Px 36
@@ -639,6 +662,7 @@ function Set-PreferencesConfirmationLayout {
             $shell.Header.Bounds=[Drawing.Rectangle]::new(0,0,$width,$headerHeight)
             $s.HeaderIcon.Bounds=[Drawing.Rectangle]::new($pad,[int](($headerHeight-$iconSize)/2),$iconSize,$iconSize)
             $shell.Title.Bounds=[Drawing.Rectangle]::new(($pad+$iconSize+$gap),(Px 8),$headingWidth,($headerHeight-(Px 18)))
+            Set-LenovoRegularDialogCloseLayout -Shell $shell -Width $width -HeaderHeight $headerHeight -Pad $pad -Scale $Scale
             $shell.Divider.Bounds=[Drawing.Rectangle]::new(0,($headerHeight-(Px 2)),$width,(Px 2))
             $shell.Viewport.Bounds=[Drawing.Rectangle]::new(0,$headerHeight,$width,$viewportHeight)
             $shell.Body.Bounds=[Drawing.Rectangle]::new(0,0,$bodyWidth,$height)
