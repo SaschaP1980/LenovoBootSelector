@@ -18,7 +18,7 @@ Lenovo Boot Selector consists of a user-controlled **unelevated Windows tray app
 
 Repository executable code/workflows have primary authority. Normative procedural owners are [Initial Prompt](INITIAL_PROMPT.md), [GitHub How-To](GITHUB_HOWTO.md), [Release Process](RELEASE_PROCESS.md), [Development Guidelines](DEVELOPMENT_GUIDELINES.md) and [Security Boundary](SECURITY_BOUNDARY.md). This file does **not** change the precedence between them.
 
-## 2. Six GitHub Actions workflows and hand-offs
+## 2. Seven GitHub Actions workflows and hand-offs
 
 | Workflow | Actual trigger and responsibility | Explicit boundary |
 | --- | --- | --- |
@@ -28,6 +28,7 @@ Repository executable code/workflows have primary authority. Normative procedura
 | [Release](../.github/workflows/release.yml) | Declares both `push` on `release/**` and `workflow_dispatch`; normal Candidate promotion **explicitly dispatches** the qualified release because `GITHUB_TOKEN`-generated pushes do not recursively start workflows | Publication authority; either trigger still enforces same-SHA Candidate authorization and release gates, verified single PR/merge and source tag |
 | [Diagnostics Worker CI](../.github/workflows/diagnostics-worker-ci.yml) | Relevant `work/LBS-*` pushes, Node/Wrangler and hosted Windows checks | No general `pull_request` trigger, no production deployment |
 | [Deploy Diagnostics Worker](../.github/workflows/deploy-diagnostics-worker.yml) | Validated `workflow_dispatch` on trusted `main` | Health-only versus actual Cloudflare production deployment |
+| [Native Issue status command](../.github/workflows/issue-status.yml) | Exact owner-authored Issue comment on trusted default branch | Restricted Backlog / In progress mutation, read-back and structured result; no source publication or Worker deployment |
 
 ### Release pipeline in order
 
@@ -41,6 +42,10 @@ Repository executable code/workflows have primary authority. Normative procedura
 The **three** Candidate contexts are `preflight/linux`, `preflight/windows-powershell51` and `preflight/candidate`. The **eight** Release contexts are `release/source-integrity`, `release/core`, `release/boundary`, `release/regression`, `release/package`, `release/reproducibility`, `release/history` and `release/tag`. One group cannot substitute for the other.
 
 **Documentation-only changes** take one atomic Markdown/documentation commit directly on freshly verified `main`. They do not create product versions, Work-Branches, Candidates, Release PRs or release ZIPs. See [documentation-only scope](RELEASE_PROCESS.md#documentation-only-scope).
+
+### Issue planning-status automation (LBS-293)
+
+See the normative [native status contract](GITHUB_HOWTO.md#native-github-issue-planning-status--mandatory). The command workflow is separate from build, release and Worker deployment. It uses only ephemeral repository-token permissions to read source and write Issue status. The operator verifies the actual Issue status and correlated workflow result; a green product release does not establish that the connector comment event was delivered. Initial live-token qualification uses an isolated fixture; the actual default-branch trigger is qualified separately after publication. If the automation cannot prove the status, use the manual fallback. Never use a dummy PR, assignment, or closure to manipulate the status.
 
 ## 3. Environments and observability boundaries
 

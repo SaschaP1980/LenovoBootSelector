@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v1.10.7.1 - Restricted native Issue status automation (LBS-293)
+
+- Provide a repository-owner-only Issue comment command workflow for verified native Backlog and In progress transitions using the ephemeral repository token.
+- Validate live command identity, scope, source status, freshness and independent status read-back; reject unsupported or uncertain requests without replaying mutations.
+- Add permanent dependency-free handler tests and document the separate live-token and post-publication comment-trigger qualification. Preserve all product behavior, release gates and acceptance rules.
+
 ## v1.10.7.0 - Consistent modal dialog presentation and safe dismissal (LBS-290)
 
 - Unify diagnostics success and restart target information into continuous, measured value blocks, with the explanatory message before the diagnostics value. Remove the ChatGPT-specific diagnostic ID instruction from both supported locales while retaining private-storage information and existing actions.

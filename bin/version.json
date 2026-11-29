@@ -1,9 +1,7 @@
 {
   "schemaVersion": 2,
-  "version": "1.10.7.0",
-  "releaseProfile": "patch",
-  "protectedFragmentIntent": [
-    "ps:Show-LenovoNoticeDialog"
-  ],
+  "version": "1.10.7.1",
+  "releaseProfile": "version-only",
+  "protectedFragmentIntent": [],
   "repositoryDeleteIntent": []
 }

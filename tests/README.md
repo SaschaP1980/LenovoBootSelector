@@ -95,6 +95,10 @@ The new `tools/validate_test_contracts.py` P3 extension has **16 independently n
 
 **Expected checks:** Contract Propagation **61 → 101** (24 ownership exclusions plus 16 security conditions), Core **261 → 252**, Regression **145 → 130**, Release **436**, Boundary **170**. Native PowerShell parser **67/67**, functional **610/610**, TaskBroker Boundary **25/25** and Migration **42/42** remain unchanged. Candidate **3/3**, Release **8/8**, deterministic ZIP and historical integrity are mandatory. Exact P3 test-first RED and GREEN GitHub runs, any corrections, final SHA and native acceptance belong in [Issue #130](https://github.com/SaschaP1980/LenovoBootSelector/issues/130).
 
+## Native Issue status automation (LBS-293)
+
+Run `python3 -B tests/test_issue_status.py` for the dependency-free positive and negative handler tests. Release invokes this suite and checks the owner-command workflow boundary. Tests use an injected API, validate the actual handler and CLI event binding, and cover wrong repository, author, command, source state, comment freshness and identity, replay, closed Issue/PR, transport failures, read-back drift and idempotence. The permanent suite never writes GitHub metadata. A separate disposable fixture qualifies the live repository token and, after publication, real connector-originated comment event delivery. These are distinct from product/native Windows tests and release publication.
+
 ## Permanent Python gates
 
 | File | Category | Purpose |
