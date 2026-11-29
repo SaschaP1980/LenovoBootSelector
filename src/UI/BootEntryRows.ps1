@@ -7,7 +7,14 @@ function Get-ManageDropDecision {
     param($Control,[Drawing.Point]$ScreenPoint,[string]$MovedGuid)
     if (-not $script:IsManageEntriesMode -or -not $MovedGuid) { return $null }
     $moved = $MovedGuid.ToLowerInvariant()
-    $order = @($script:ManageEntryOrder | ForEach-Object { ([string]$_).ToLowerInvariant() })
+    # Drag geometry and indices belong to the displayed inventory, not the
+    # raw saved order (which can be empty, partial or contain unavailable IDs).
+    $order = if ($script:ManageDragLayout) {
+        @($script:ManageDragLayout | ForEach-Object { ([string]$_.Guid).ToLowerInvariant() })
+    } else {
+        @(Get-OrderedEntriesForUi -IncludeHidden -UseManageDraft | ForEach-Object { ([string]$_.Guid).ToLowerInvariant() })
+    }
+    $order = @($order)
     $originalIndex = [array]::IndexOf($order,$moved)
     if ($originalIndex -lt 0) { return $null }
 
@@ -1753,7 +1760,7 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
             if (ManageKeyboardMode && (keyData & Keys.Modifiers) == Keys.None) {
                 Form form = FindForm();
                 if (form != null) {
-                    foreach (string name in new string[] { "ManageUndoButton", "ManageCancelButton", "ManageSaveButton" }) {
+                    foreach (string name in new string[] { "ManageUndoButton", "ManageCancelButton", "ManageSaveButton", "ManageResetButton" }) {
                         Control[] targets = form.Controls.Find(name, true);
                         if (targets.Length > 0 && targets[0].CanSelect && targets[0].CanFocus && targets[0].Focus()) return true;
                     }

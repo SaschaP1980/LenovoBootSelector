@@ -11,6 +11,7 @@ $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 . (Join-Path $root 'src\Infrastructure\SettingsRepository.ps1')
 . (Join-Path $root 'src\Application\SettingsService.ps1')
 . (Join-Path $root 'src\UI\BootEntryList.ps1')
+. (Join-Path $root 'src\UI\ManageEntriesState.ps1')
 . (Join-Path $root 'src\UI\ManageEntries.ps1')
 . (Join-Path $root 'src\UI\BootEntryRows.ps1')
 Add-Type -TypeDefinition @'
@@ -57,7 +58,9 @@ function Begin-TestManage {
     $script:ManageEntryAliases=Copy-EntryAliasMap $script:EntryAliases
     $script:ManageBaselineEntryAliases=Copy-EntryAliasMap $script:EntryAliases
     $script:ManageEntryOrder=@($script:EntryOrder)
+    $script:ManageBaselineEntryOrder=@($script:EntryOrder)
     $script:ManageHiddenEntryGuids=@($script:HiddenEntryGuids)
+    $script:ManageBaselineHiddenEntryGuids=@($script:HiddenEntryGuids)
     $script:ManageAliasEditGuid=$null
 }
 function Open-TestEditor([string]$Guid) {

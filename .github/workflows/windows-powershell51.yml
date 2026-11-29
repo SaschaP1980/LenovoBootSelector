@@ -188,6 +188,7 @@ jobs:
               manageGrip = Get-TestTotal $logText '^LBS166 GRIP TOTAL\s+(\d+)/(\d+)\s*$'
               manageViewport = Get-TestTotal $logText '^LBS157 VIEWPORT TOTAL\s+(\d+)/(\d+)\s*$'
               manageUndo = Get-TestTotal $logText '^LBS179 UNDO TOTAL\s+(\d+)/(\d+)\s*$'
+              manageReset = Get-TestTotal $logText '^LBS181 RESET TOTAL\s+(\d+)/(\d+)\s*$'
               manageKeyboard = Get-TestTotal $logText '^LBS178 KEYBOARD TOTAL\s+(\d+)/(\d+)\s*$'
               manageMixedFocus = Get-TestTotal $logText '^LBS262 MIXED FOCUS TOTAL\s+(\d+)/(\d+)\s*$'
               manageEntryFocus = Get-TestTotal $logText '^LBS262 ENTRY FOCUS TOTAL\s+(\d+)/(\d+)\s*$'
@@ -238,6 +239,7 @@ jobs:
               'manageGrip',
               'manageViewport',
               'manageUndo',
+              'manageReset',
               'manageKeyboard',
               'manageMixedFocus',
               'manageEntryFocus',
@@ -294,6 +296,7 @@ jobs:
               $totals.manageGrip.passed +
               $totals.manageViewport.passed +
               $totals.manageUndo.passed +
+              $totals.manageReset.passed +
               $totals.manageKeyboard.passed +
               $totals.manageMixedFocus.passed +
               $totals.manageEntryFocus.passed +
@@ -341,6 +344,7 @@ jobs:
               $totals.manageGrip.expected +
               $totals.manageViewport.expected +
               $totals.manageUndo.expected +
+              $totals.manageReset.expected +
               $totals.manageKeyboard.expected +
               $totals.manageMixedFocus.expected +
               $totals.manageEntryFocus.expected +

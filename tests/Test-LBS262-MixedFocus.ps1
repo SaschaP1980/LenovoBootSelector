@@ -242,11 +242,14 @@ foreach ($locale in @('de-DE','en-US')) {
             Start-ManageEntriesMode
             $shortFirst=Get-Row 'boot-0';[void]$shortFirst.Focus()
             Press-Key $shortFirst $ctrlPageDown
-            Check "$locale/$scale short list page reorder clamps to last" ($script:ManageEntryOrder[-1] -eq 'boot-0' -and (Get-Row 'boot-0').Focused -and $script:ManageUndoHistory.Count -eq 1 -and -not $bar.Visible)
+            Check "$locale/$scale short list page reorder clamps to last" (((@(Get-OrderedEntriesForUi -IncludeHidden -UseManageDraft).Guid) -join ',') -ceq 'boot-1,boot-0' -and
+                ($script:ManageEntryOrder -join ',') -ceq 'boot-1,boot-0,boot-2,boot-3,boot-4,boot-5,boot-6,boot-7,boot-8,boot-9' -and
+                (Get-Row 'boot-0').Focused -and $script:ManageUndoHistory.Count -eq 1 -and -not $bar.Visible)
             Press-Key (Get-Row 'boot-0') $ctrlPageDown
             Check "$locale/$scale short list boundary no-op" ($script:ManageUndoHistory.Count -eq 1)
             Press-Key (Get-Row 'boot-0') $ctrlPageUp
-            Check "$locale/$scale short list page reorder clamps to first" ($script:ManageEntryOrder[0] -eq 'boot-0' -and $script:ManageUndoHistory.Count -eq 2)
+            Check "$locale/$scale short list page reorder clamps to first" (((@(Get-OrderedEntriesForUi -IncludeHidden -UseManageDraft).Guid) -join ',') -ceq 'boot-0,boot-1' -and
+                ($script:ManageEntryOrder -join ',') -ceq $originalOrder -and $script:ManageUndoHistory.Count -eq 2)
             $cancel.PerformClick()
 
 

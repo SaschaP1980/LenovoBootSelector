@@ -16,6 +16,7 @@ function Set-HeaderUpdateInteractionState {
 function Update-HeaderRefreshStatus {
     $capabilities = Get-CurrentSystemFunctionsCapabilities
     $script:SystemStatusCapabilities = $capabilities
+    if ($script:IsManageEntriesMode) { Update-ManageResetButtonState -Capabilities $capabilities }
     if ([string]$capabilities.State -eq 'Busy') {
         if ($script:HeaderStatusLabel -and -not $script:HeaderStatusLabel.IsDisposed) {
             $script:HeaderStatusLabel.Text = Get-MaintenanceBusyStatusText
