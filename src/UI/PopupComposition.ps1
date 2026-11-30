@@ -402,6 +402,7 @@ function Show-PowerActionMenu {
     if (-not $script:PowerActionMenu -or $script:PowerActionMenu.IsDisposed) {
         $menu = New-Object LenovoContextMenuStrip
         $menu.Name = 'LenovoPowerActionMenu'
+        $menu.SelectFirstActionOnOpen = $true
         $menu.TargetWidth = 216
         $menu.AutoClose = $true
         $item = New-Object Windows.Forms.ToolStripMenuItem
@@ -502,12 +503,12 @@ function Add-PopupRestartSection {
 
     $menuButton = New-Object LenovoActionButton
     $menuButton.Name = 'RestartMenuButton'
-    $menuButton.Text = [string][char]0x2304
-    $menuButton.Font = New-Object Drawing.Font('Segoe UI Symbol', 11.0, [Drawing.FontStyle]::Regular)
+    $menuButton.Text = ''
+    $menuButton.DrawDropdownTriangle = $true
     $menuButton.ForeColor = $restartButton.ForeColor
-    $menuButton.BackColor = $restartButton.BackColor
+    $menuButton.BackColor = [Drawing.Color]::FromArgb(43,43,43)
     $menuButton.FlatStyle = [Windows.Forms.FlatStyle]::Flat
-    $menuButton.FlatAppearance.BorderColor = $restartButton.FlatAppearance.BorderColor
+    $menuButton.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(95,95,95)
     $menuButton.FlatAppearance.BorderSize = 1
     $menuButton.FlatAppearance.MouseOverBackColor = $restartButton.FlatAppearance.MouseOverBackColor
     $menuButton.FlatAppearance.MouseDownBackColor = $restartButton.FlatAppearance.MouseDownBackColor
@@ -518,7 +519,6 @@ function Add-PopupRestartSection {
     $menuButton.AccessibleRole = [Windows.Forms.AccessibleRole]::ButtonMenu
     $menuButton.Cursor = [Windows.Forms.Cursors]::Hand
     $menuButton.TabIndex = 2
-    $menuButton.Add_Paint($pendingDisabledInkPainter)
     $menuButton.Add_Click({ param($sender,$eventArgs) Show-PowerActionMenu -Owner $sender })
     $menuButton.Add_Disposed({
         if ([object]::ReferenceEquals($script:RestartMenuButton,$this)) {

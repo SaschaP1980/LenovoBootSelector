@@ -95,8 +95,9 @@ function Initialize-LenovoMenuAppearance {
     if ($Menu.Tag -eq '__LenovoFlatMenu') { return }
     $Menu.Tag = '__LenovoFlatMenu'
     $isSubmenu = ($null -ne $Menu.OwnerItem)
-    $Menu.BackColor = if ($isSubmenu) { [Drawing.Color]::FromArgb(32, 32, 32) } else { [Drawing.Color]::FromArgb(22, 22, 22) }
-    $Menu.ForeColor = $script:ColorPrimary
+    $isPowerMenu = $Menu.Name -eq 'LenovoPowerActionMenu'
+    $Menu.BackColor = if ($isPowerMenu) { [Drawing.Color]::FromArgb(42,42,42) } elseif ($isSubmenu) { [Drawing.Color]::FromArgb(32, 32, 32) } else { [Drawing.Color]::FromArgb(22, 22, 22) }
+    $Menu.ForeColor = if ($isPowerMenu -and [Windows.Forms.SystemInformation]::HighContrast) { [Drawing.SystemColors]::WindowText } else { $script:ColorPrimary }
     $Menu.Renderer = $script:MenuRenderer
     # v0.2.32: square, borderless root menu with no native check/image gutter.
     # Submenus use a lighter panel plus neutral edge. Selection, separators,
@@ -106,7 +107,9 @@ function Initialize-LenovoMenuAppearance {
         $Menu.ShowCheckMargin = $false
         $Menu.ShowImageMargin = $false
     }
-    $Menu.Padding = if ($isSubmenu) {
+    $Menu.Padding = if ($isPowerMenu) {
+        [Windows.Forms.Padding]::new(2,3,2,3)
+    } elseif ($isSubmenu) {
         New-Object System.Windows.Forms.Padding(1, 2, 1, 2)
     }
     else {
