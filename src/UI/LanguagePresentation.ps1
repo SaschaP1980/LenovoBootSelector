@@ -74,6 +74,11 @@ function Update-PopupLocalePresentation {
         if ($script:RefreshButton) { $script:RefreshButton.AccessibleName = Get-LocalizedString -Key 'Action.RefreshBootTargets' }
         if ($script:HeaderStatusLabel) { $script:HeaderStatusLabel.AccessibleDescription = Get-LocalizedString -Key 'Popup.HeaderUpdateAccessible' }
         if ($script:RestartUseDefaultButton) { $script:RestartUseDefaultButton.AccessibleName = $script:RestartUseDefaultButton.Text }
+        if ($script:RestartMenuButton -and -not $script:RestartMenuButton.IsDisposed) {
+            $script:RestartMenuButton.AccessibleName = Get-LocalizedString -Key 'Action.PowerOptions'
+            $script:RestartMenuButton.AccessibleDescription = Get-LocalizedString -Key 'Tooltip.PowerOptions'
+            if ($script:BootTypeToolTip) { $script:BootTypeToolTip.SetToolTip($script:RestartMenuButton,$script:RestartMenuButton.AccessibleDescription) }
+        }
         if ($script:BootTypeToolTip) {
             if ($script:RefreshButton) { $script:BootTypeToolTip.SetToolTip($script:RefreshButton,(Get-LocalizedString -Key 'Action.RefreshBootTargets')) }
             foreach ($name in @('ManageEntriesButton','RestartActionButton','SettingsPanel','DefaultPanel')) {

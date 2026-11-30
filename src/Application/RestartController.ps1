@@ -1,4 +1,4 @@
-# LBS-287: one explicit, unelevated restart admission owner. Two independent
+# LBS-287/LBS-297: one explicit, unelevated power-action admission owner. Two independent
 # protected readbacks; never use the observed selection as the expected intent.
 # Existing background worker/timer infrastructure is reused only while active.
 
@@ -34,10 +34,18 @@ function Get-RestartIntentDisplayName {
     return (Get-LocalizedString -Key 'Settings.DefaultTargetUnavailable')
 }
 
+# Restart and shutdown share the same reservation, readbacks and cancellation.
+# Only the fixed action identity controls wording and final command dispatch.
+function Get-PowerActionLocalizedString {
+    param($Context,[string]$Suffix,$Values)
+    $prefix=if ($Context.Action -eq 'Shutdown') { 'Shutdown' } else { 'Restart' }
+    return (Get-LocalizedString -Key ($prefix+'.'+$Suffix) -Values $Values)
+}
+
 function Write-RestartVerificationEvent {
     param($Context,[string]$Outcome,[bool]$Success,$Evidence,[bool]$Dispatched=$false,$Failure=$null)
-    Write-RuntimeDiagnosticEvent -Event 'RESTART_VERIFICATION' -Stage ([string]$Context.Stage) -Success $Success -ErrorRecord $Failure -Level $(if ($Success) { 'info' } else { 'warning' }) -Data (New-RuntimeDiagnosticData @{
-        requestId=[string]$Context.Id; expectedGuid=[string]$Context.ExpectedGuid
+    Write-RuntimeDiagnosticEvent -Event $(if ($Context.Action -eq 'Shutdown') { 'SHUTDOWN_VERIFICATION' } else { 'RESTART_VERIFICATION' }) -Stage ([string]$Context.Stage) -Success $Success -ErrorRecord $Failure -Level $(if ($Success) { 'info' } else { 'warning' }) -Data (New-RuntimeDiagnosticData @{
+        requestId=[string]$Context.Id; action=[string]$Context.Action; expectedGuid=[string]$Context.ExpectedGuid
         observedGuid=if ($Evidence) { [string]$Evidence.Guid } else { $null }
         observedUtc=if ($Evidence) { $Evidence.ObservedUtc } else { $null }
         outcome=$Outcome; blocker=[string]$Context.Blocker; confirmed=[bool]$Context.Confirmed; dispatched=$Dispatched
@@ -102,22 +110,22 @@ function Set-RestartObservedState {
 function Fail-RestartVerification {
     param($Context,[string]$Outcome,$Evidence=$null,$Failure=$null)
     Write-RestartVerificationEvent -Context $Context -Outcome $Outcome -Success $false -Evidence $Evidence -Failure $Failure
-    $message=Get-LocalizedString -Key 'Restart.VerificationFailed'
+    $message=Get-PowerActionLocalizedString -Context $Context -Suffix 'VerificationFailed'
     if ($Outcome -in @('mismatch','refresh-intent-changed') -and $Evidence -and [string]$Context.ExpectedGuid -ne [string]$Evidence.Guid) {
-        $message=Get-LocalizedString -Key 'Restart.TargetChanged' -Values @{
+        $message=Get-PowerActionLocalizedString -Context $Context -Suffix 'TargetChanged' -Values @{
             Expected=$Context.TargetName; Observed=(Get-RestartIntentDisplayName -Guid $Evidence.Guid)
         }
     } elseif ($Outcome -eq 'admission-changed') {
-        $message=Get-LocalizedString -Key 'Restart.Busy'
+        $message=Get-PowerActionLocalizedString -Context $Context -Suffix 'Busy'
     } elseif ($Outcome -in @('refresh-failed','refresh-timeout')) {
-        $message=Get-LocalizedString -Key 'Restart.RefreshNotCompleted'
+        $message=Get-PowerActionLocalizedString -Context $Context -Suffix 'RefreshNotCompleted'
     }
     if ($Outcome -eq 'mismatch') { Set-RestartObservedState -Evidence $Evidence }
     elseif ($Outcome -notin @('admission-changed','refresh-intent-changed','refresh-timeout')) { Set-RestartObservedState -Evidence $null }
-    $script:LastStatusText=Get-LocalizedString -Key 'Restart.BlockedStatus'
+    $script:LastStatusText=Get-PowerActionLocalizedString -Context $Context -Suffix 'BlockedStatus'
     Stop-RestartVerification
     if (-not $script:ExitRequested -and -not $script:ActiveOwnedDialog -and -not $script:ActiveAuxiliaryPopup -and -not $script:PreferencesUiActive) {
-        Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Restart.FailedTitle') -Heading (Get-LocalizedString -Key 'Restart.BlockedStatus') -Message $message -Kind Warning
+        Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'BlockedStatus') -Message $message -Kind Warning
     }
 }
 
@@ -136,10 +144,10 @@ function Start-RestartVerificationPhase {
 }
 
 function Start-VerifiedRestart {
-    param([AllowNull()][string]$ExpectedGuid,[bool]$ExpectedVerified)
+    param([AllowNull()][string]$ExpectedGuid,[bool]$ExpectedVerified,[ValidateSet('Restart','Shutdown')][string]$Action='Restart')
     if ($script:RestartVerification) { return }
     $context=[pscustomobject]@{
-        Id=[guid]::NewGuid().ToString('N');ExpectedGuid=$ExpectedGuid;TargetName=''
+        Id=[guid]::NewGuid().ToString('N');Action=$Action;ExpectedGuid=$ExpectedGuid;TargetName=''
         Stage='admission';Confirmed=$false;Baseline=$null;ConfirmedOrder=$null;StartedUtc=[datetime]::MinValue
         Process=$null;Timer=$null;ResultPath=$null;DispatchUtc=$null;WaitingProcess=$null;Blocker=''
     }
@@ -147,7 +155,7 @@ function Start-VerifiedRestart {
     if ($context.Blocker) {
         Write-RestartVerificationEvent -Context $context -Outcome 'admission-changed' -Success $false
         if (-not $script:ActiveOwnedDialog -and -not $script:ActiveAuxiliaryPopup -and -not $script:PreferencesUiActive) {
-            Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Restart.FailedTitle') -Heading (Get-LocalizedString -Key 'Restart.BlockedStatus') -Message (Get-LocalizedString -Key 'Restart.Busy') -Kind Warning
+            Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'BlockedStatus') -Message (Get-PowerActionLocalizedString -Context $Context -Suffix 'Busy') -Kind Warning
         }
         return
     }
@@ -158,7 +166,7 @@ function Start-VerifiedRestart {
         [string]$ExpectedGuid -ne [string]$script:SelectedGuid -or
         ($ExpectedGuid -and (-not $normalized -or -not (Get-EntryByGuid $normalized) -or -not (Get-TaskBrokerTarget -Guid $normalized)))) {
         Write-RestartVerificationEvent -Context $context -Outcome 'unknown-intent' -Success $false
-        Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Restart.FailedTitle') -Heading (Get-LocalizedString -Key 'Restart.BlockedStatus') -Message (Get-LocalizedString -Key 'Restart.VerificationFailed') -Kind Warning
+        Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'BlockedStatus') -Message (Get-PowerActionLocalizedString -Context $Context -Suffix 'VerificationFailed') -Kind Warning
         return
     }
     $context.ExpectedGuid=$normalized
@@ -230,15 +238,26 @@ function Complete-RestartRefreshWait {
     } catch { Fail-RestartVerification -Context $context -Outcome 'read-failed' -Failure $_ }
 }
 
-function Invoke-RestartDispatch {
-    # Fixed existing unelevated route; no caller-controlled command or options.
+function New-PowerActionStartInfo {
+    param([Parameter(Mandatory=$true)][ValidateSet('Restart','Shutdown')][string]$Action)
+    # Fixed unelevated routes; no caller-controlled command, flags or timeout.
     $psi=New-Object Diagnostics.ProcessStartInfo
     $psi.FileName=Join-Path $env:SystemRoot 'System32\shutdown.exe'
-    $psi.Arguments='/r /t 0'
+    $psi.Arguments=if ($Action -eq 'Shutdown') { '/s /t 0' } else { '/r /t 0' }
     $psi.UseShellExecute=$false
     $psi.CreateNoWindow=$true
-    $process=[Diagnostics.Process]::Start($psi)
+    return $psi
+}
+
+function Invoke-RestartDispatch {
+    $process=[Diagnostics.Process]::Start((New-PowerActionStartInfo -Action Restart))
     if (-not $process) { throw 'Windows restart process could not start.' }
+    return $process
+}
+
+function Invoke-ShutdownDispatch {
+    $process=[Diagnostics.Process]::Start((New-PowerActionStartInfo -Action Shutdown))
+    if (-not $process) { throw 'Windows shutdown process could not start.' }
     return $process
 }
 
@@ -252,21 +271,21 @@ function Complete-RestartDispatch {
             $code=$Context.Process.ExitCode
             $Context.Process.Dispose()
             $Context.Process=$null
-            Write-RuntimeDiagnosticEvent -Event 'RESTART_REQUEST' -Stage 'dispatch' -Success ($code -eq 0) -Data (New-RuntimeDiagnosticData @{
-                confirmed=$true; targetGuid=$Context.ExpectedGuid; requestId=$Context.Id; dispatched=$true; exitCode=$code
+            Write-RuntimeDiagnosticEvent -Event $(if ($Context.Action -eq 'Shutdown') { 'SHUTDOWN_REQUEST' } else { 'RESTART_REQUEST' }) -Stage 'dispatch' -Success ($code -eq 0) -Data (New-RuntimeDiagnosticData @{
+                confirmed=$true; action=$Context.Action; targetGuid=$Context.ExpectedGuid; requestId=$Context.Id; dispatched=$true; exitCode=$code
             }) -Level $(if ($code -eq 0) { 'info' } else { 'error' })
-            if ($code -ne 0) { throw 'Windows restart command returned failure.' }
+            if ($code -ne 0) { throw 'Windows power-action command returned failure.' }
             $Context.Stage='requested'
         }
         if (([datetime]::UtcNow-$Context.DispatchUtc).TotalSeconds -ge 30) {
-            Write-RestartVerificationEvent -Context $Context -Outcome 'restart-outcome-unconfirmed' -Success $false -Dispatched $true
+            Write-RestartVerificationEvent -Context $Context -Outcome $(if ($Context.Action -eq 'Shutdown') { 'shutdown-outcome-unconfirmed' } else { 'restart-outcome-unconfirmed' }) -Success $false -Dispatched $true
             Stop-RestartVerification
-            Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Restart.FailedTitle') -Heading (Get-LocalizedString -Key 'Restart.OutcomeUnknown') -Message (Get-LocalizedString -Key 'Restart.OutcomeMessage') -Kind Warning
+            Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'OutcomeUnknown') -Message (Get-PowerActionLocalizedString -Context $Context -Suffix 'OutcomeMessage') -Kind Warning
         }
     } catch {
         Write-RestartVerificationEvent -Context $Context -Outcome 'dispatch-failed' -Success $false -Dispatched $true -Failure $_
         Stop-RestartVerification
-        Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Restart.FailedTitle') -Heading (Get-LocalizedString -Key 'Restart.FailedHeading') -Message (Get-LocalizedString -Key 'Restart.DispatchFailed') -Kind Error
+        Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedHeading') -Message (Get-PowerActionLocalizedString -Context $Context -Suffix 'DispatchFailed') -Kind Error
     }
 }
 
@@ -310,10 +329,12 @@ function Complete-RestartVerification {
             Set-RestartObservedState -Evidence $evidence
             $context.ConfirmedOrder=$evidence.DisplayOrder -join '|'
             $context.Stage='confirming'
-            $choice=Show-LenovoRestartDialog -TargetName $context.TargetName
+            $choice=if ($context.Action -eq 'Shutdown') {
+                Show-LenovoRestartDialog -TargetName $context.TargetName -Action Shutdown
+            } else { Show-LenovoRestartDialog -TargetName $context.TargetName }
             if ($choice -ne [Windows.Forms.DialogResult]::Yes) {
                 Write-RestartVerificationEvent -Context $context -Outcome 'cancelled' -Success $true -Evidence $evidence
-                Write-RuntimeDiagnosticEvent -Event 'RESTART_REQUEST' -Stage 'restart' -Success $true -Data (New-RuntimeDiagnosticData @{confirmed=$false;targetGuid=$context.ExpectedGuid;dispatched=$false;requestId=$context.Id})
+                Write-RuntimeDiagnosticEvent -Event $(if ($context.Action -eq 'Shutdown') { 'SHUTDOWN_REQUEST' } else { 'RESTART_REQUEST' }) -Stage ($context.Action.ToLowerInvariant()) -Success $true -Data (New-RuntimeDiagnosticData @{confirmed=$false;action=$context.Action;targetGuid=$context.ExpectedGuid;dispatched=$false;requestId=$context.Id})
                 Stop-RestartVerification
                 return
             }
@@ -334,14 +355,18 @@ function Complete-RestartVerification {
         $context.Stage='dispatching'
         $context.DispatchUtc=[datetime]::UtcNow
         try {
-            $context.Process=Invoke-RestartDispatch
+            $context.Process=switch ($context.Action) {
+                'Restart' { Invoke-RestartDispatch }
+                'Shutdown' { Invoke-ShutdownDispatch }
+                default { throw 'Invalid power-action identity.' }
+            }
         } catch {
             Write-RestartVerificationEvent -Context $context -Outcome 'dispatch-not-started' -Success $false -Evidence $evidence -Failure $_
             Stop-RestartVerification
-            Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Restart.FailedTitle') -Heading (Get-LocalizedString -Key 'Restart.FailedHeading') -Message (Get-LocalizedString -Key 'Restart.DispatchFailed') -Kind Error
+            Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedHeading') -Message (Get-PowerActionLocalizedString -Context $Context -Suffix 'DispatchFailed') -Kind Error
             return
         }
-        Write-RestartVerificationEvent -Context $context -Outcome 'restart-requested' -Success $true -Evidence $evidence -Dispatched $true
+        Write-RestartVerificationEvent -Context $context -Outcome $(if ($context.Action -eq 'Shutdown') { 'shutdown-requested' } else { 'restart-requested' }) -Success $true -Evidence $evidence -Dispatched $true
         $context.Timer=New-BackgroundRefreshCompletionTimer -TickAction { Complete-RestartVerification }
         $context.Timer.Start()
         Update-RestartTargetUi
@@ -350,7 +375,7 @@ function Complete-RestartVerification {
             if ($context.Stage -eq 'dispatching') {
                 Write-RestartVerificationEvent -Context $context -Outcome 'dispatch-observation-failed' -Success $false -Dispatched $true -Failure $_
                 Stop-RestartVerification
-                Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Restart.FailedTitle') -Heading (Get-LocalizedString -Key 'Restart.OutcomeUnknown') -Message (Get-LocalizedString -Key 'Restart.OutcomeMessage') -Kind Warning
+                Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'OutcomeUnknown') -Message (Get-PowerActionLocalizedString -Context $Context -Suffix 'OutcomeMessage') -Kind Warning
             } else { Fail-RestartVerification -Context $context -Outcome 'read-failed' -Failure $_ }
         }
     }
