@@ -277,6 +277,7 @@ function Invoke-Lbs290RegularProbe {
 function Show-LenovoOwnedDialog {
     param([Windows.Forms.Form]$Form,$Owner)
     if ($script:Lbs290Mode) { return (Invoke-Lbs290Modal $Form) }
+    if ($script:Lbs297Mode) { return (Invoke-Lbs297ShutdownModal $Form) }
     $Form.Show()
     try {
         $s=$Form.Controls[0].Tag
@@ -358,3 +359,59 @@ Write-Host "LBS242 DIALOG COMPOSITION TOTAL $script:Checks"
 if ($script:Checks -ne 204) { throw "Expected 204 native dialog checks, got $script:Checks" }
 
 Invoke-Lbs290RegularProbe
+
+# LBS-297 uses the real shared dialog constructor and native modal results.
+$script:Lbs297Checks=0
+function Assert-Lbs297Dialog([string]$Name,[bool]$Condition) {
+    if (-not $Condition) { throw "LBS297 DIALOG FAIL: $Name" }
+    $script:Lbs297Checks++
+    Write-Host "PASS LBS297 $Name"
+}
+function Invoke-Lbs297ShutdownModal($Form) {
+    $script:Lbs297ModalError=$null
+    $Form.Add_Shown({
+        param($sender,$eventArgs)
+        try {
+            $sh=$sender.Controls[0].Tag
+            $note=$sender.Controls.Find('DialogShutdownNote',$true)[0]
+            $value=$sender.Controls.Find('DialogValue',$true)[0]
+            $caption=$sender.Controls.Find('DialogValueCaption',$true)[0]
+            Assert-Lbs297Dialog 'shutdown content contains localized question, target, save-work hint and warning' ($sh.Title.Text -ceq (Get-LocalizedString -Key 'Shutdown.DialogTitle') -and $sh.Body.Controls['DialogHeading'].Text -ceq (Get-LocalizedString -Key 'Shutdown.Question') -and $value.Text -ceq $script:Value -and $caption.Text -ceq (Get-LocalizedString -Key 'Shutdown.NextTarget') -and $note.Text -ceq (Get-LocalizedString -Key 'Shutdown.Note') -and $sh.Glyph.Kind -eq [LenovoStatusKind]::Warning)
+            Assert-Lbs297Dialog 'target and note measured without overlap; action bar bounded' ((Test-Lbs290InformationBlock $sender 'DialogValueBlock' 'DialogValueCaption' 'DialogValue' $true) -and $note.Top -ge $value.Parent.Bottom -and $sh.Footer.Bottom -le $sender.ClientSize.Height -and $sh.Buttons[-1].Right -le $sh.Footer.Width)
+            Assert-Lbs297Dialog 'cancel is default and explicit red shutdown is separate' ($sender.AcceptButton -eq $sender.CancelButton -and $sender.CancelButton.DialogResult -eq [Windows.Forms.DialogResult]::No -and $sh.Buttons[-1].DialogResult -eq [Windows.Forms.DialogResult]::Yes -and $sh.Buttons[-1].Text -ceq (Get-LocalizedString -Key 'Shutdown.Action') -and $sh.Buttons[-1].BackColor -eq $script:ColorAccent)
+            switch ($script:Lbs297Method) {
+                'X' { $sh.Close.PerformClick() }
+                'Escape' {
+                    $focused=$sh.Buttons[-1];[void]$focused.Focus()
+                    $method=[Windows.Forms.Control].GetMethod('ProcessDialogKey',[Reflection.BindingFlags]'Instance,NonPublic')
+                    [void]$method.Invoke($focused,@([Windows.Forms.Keys]::Escape))
+                }
+                'Cancel' { $sender.CancelButton.PerformClick() }
+                'Confirm' { $sh.Buttons[-1].PerformClick() }
+            }
+        } catch { $script:Lbs297ModalError=$_ }
+        finally { if ($sender.DialogResult -eq [Windows.Forms.DialogResult]::None) { $sender.DialogResult=[Windows.Forms.DialogResult]::Cancel } }
+    })
+    $result=$Form.ShowDialog()
+    if ($script:Lbs297ModalError) { throw $script:Lbs297ModalError }
+    $expected=if ($script:Lbs297Method -eq 'Confirm') { [Windows.Forms.DialogResult]::Yes } else { [Windows.Forms.DialogResult]::No }
+    Assert-Lbs297Dialog "$script:Locale/$script:Scale/$script:Lbs297Method returns expected native result" ($result -eq $expected)
+    return $result
+}
+$script:Lbs297Mode=$true
+try {
+    foreach ($locale in @('de-DE','en-US')) {
+        $script:Locale=$locale
+        foreach ($scale in @(1.0,2.5)) {
+            $script:Scale=$scale
+            $script:Area=[Drawing.Rectangle]::new(0,0,800,600)
+            $script:Value=('long-target-'*15)
+            foreach ($method in @('X','Escape','Cancel','Confirm')) {
+                $script:Lbs297Method=$method
+                [void](Show-LenovoRestartDialog -Action Shutdown -TargetName $script:Value)
+            }
+        }
+    }
+} finally { $script:Lbs297Mode=$false }
+Write-Host "LBS297 DIALOG TOTAL $script:Lbs297Checks/64"
+if ($script:Lbs297Checks -ne 64) { throw "Unexpected LBS297 dialog total: $script:Lbs297Checks" }

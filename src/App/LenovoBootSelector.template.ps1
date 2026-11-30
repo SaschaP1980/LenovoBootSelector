@@ -2138,6 +2138,9 @@ $script:BootNextSelectionResultPath = $null
 $script:BootNextSelectionProcess = $null
 $script:BootNextSelectionTimer = $null
 $script:RestartButton = $null
+$script:RestartMenuButton = $null
+$script:PowerActionMenu = $null
+$script:PowerActionMenuActive = $false
 $script:RestartVerification = $null
 $script:NextBootFirmwareReadVerified = $false
 $script:LastStatusText = ''
@@ -2511,7 +2514,9 @@ function Update-RestartTargetUi {
     # may be presented as newly confirmed until both readbacks complete.
     if (-not $script:RestartTargetLabel -or $script:RestartTargetLabel.IsDisposed) { return }
     if ($script:RestartVerification) {
-        $label=Get-LocalizedString -Key $(if ($script:RestartVerification.Stage -eq 'waiting-refresh') { 'Restart.WaitingRefreshStatus' } elseif ($script:RestartVerification.Stage -in @('dispatching','requested')) { 'Restart.RequestedStatus' } else { 'Restart.VerifyingStatus' })
+        $prefix=if ($script:RestartVerification.Action -eq 'Shutdown') { 'Shutdown' } else { 'Restart' }
+        $suffix=if ($script:RestartVerification.Stage -eq 'waiting-refresh') { 'WaitingRefreshStatus' } elseif ($script:RestartVerification.Stage -in @('dispatching','requested')) { 'RequestedStatus' } else { 'VerifyingStatus' }
+        $label=Get-LocalizedString -Key ($prefix+'.'+$suffix)
         $script:RestartTargetLabel.Text=$label
         $script:RestartTargetLabel.ForeColor=$script:ColorSecondary
         $script:RestartTargetLabel.AccessibleName=$label
@@ -2589,12 +2594,19 @@ function Update-RestartTargetUi {
         # never from a second DPI conversion. This reapplies after rescaling.
         $scale = [double]$script:RestartButton.Parent.Width / 390.0
         $x = if ($canApply) { 229 } else { 16 }
-        $w = if ($canApply) { 145 } else { 358 }
-        $script:RestartButton.Bounds = [Drawing.Rectangle]::new(
-            [int][Math]::Round($x*$scale),
-            [int][Math]::Round(30*$scale),
-            [Math]::Max(1,[int][Math]::Round($w*$scale)),
-            [Math]::Max(1,[int][Math]::Round(31*$scale)))
+        $left = [int][Math]::Round($x*$scale)
+        $split = [int][Math]::Round(342*$scale)
+        $right = [int][Math]::Round(374*$scale)
+        $top = [int][Math]::Round(30*$scale)
+        $height = [Math]::Max(1,[int][Math]::Round(31*$scale))
+        $hasMenu = $script:RestartMenuButton -and -not $script:RestartMenuButton.IsDisposed -and $script:RestartMenuButton.Parent -eq $script:RestartButton.Parent
+        $edge = if ($hasMenu) { $split } else { $right }
+        $script:RestartButton.Bounds = [Drawing.Rectangle]::new($left,$top,([Math]::Max(1,$edge-$left)),$height)
+        $script:RestartButton.Text = Get-LocalizedString -Key $(if ($canApply -and $hasMenu) { 'Restart.Action' } else { 'Action.RestartWindows' })
+        $script:RestartButton.AccessibleName = Get-LocalizedString -Key 'Action.RestartWindows'
+        if ($hasMenu) {
+            $script:RestartMenuButton.Bounds = [Drawing.Rectangle]::new($split,$top,([Math]::Max(1,$right-$split)),$height)
+        }
     }
     Update-BootNextRestartInterlock
 }
@@ -2603,6 +2615,12 @@ function Restart-Windows {
     if ($script:BootNextPendingGuid) { return }
     if ($script:DefaultTargetChangePending) { return }
     Start-VerifiedRestart -ExpectedGuid $script:SelectedGuid -ExpectedVerified ([bool]$script:NextBootFirmwareReadVerified)
+}
+
+function Shutdown-Windows {
+    if ($script:BootNextPendingGuid) { return }
+    if ($script:DefaultTargetChangePending) { return }
+    Start-VerifiedRestart -ExpectedGuid $script:SelectedGuid -ExpectedVerified ([bool]$script:NextBootFirmwareReadVerified) -Action Shutdown
 }
 
 # @include src/Application/RestartController.ps1

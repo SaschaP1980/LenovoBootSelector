@@ -119,13 +119,15 @@ function Initialize-LenovoMenuAppearance {
     $Menu.Add_Opening({
         try {
             $script:LenovoDpiMenuPaintRecorded[$this] = $false
-            $screen = [System.Windows.Forms.Screen]::FromPoint([System.Windows.Forms.Cursor]::Position)
+            $screen = if ($this.Name -eq 'LenovoPowerActionMenu' -and $script:RestartMenuButton) {
+                [System.Windows.Forms.Screen]::FromControl($script:RestartMenuButton)
+            } else { [System.Windows.Forms.Screen]::FromPoint([System.Windows.Forms.Cursor]::Position) }
             $factor = (Get-LenovoUiCoordinateScale -Screen $screen).Factor
             [void](Set-LenovoMenuDpiLayout -Menu $this -Scale ([double]$factor))
             $this.Region = $null
             [LenovoMenuLayout]::PrepareItems($this)
             [LenovoMenuChrome]::Apply($this)
-            Write-LenovoDpiWindowEvent -Control $this -Role $(if ($this.OwnerItem) { 'submenu' } else { 'tray-root' }) -Phase 'opening' -Screen $screen -RequestedScale ([double]$factor)
+            Write-LenovoDpiWindowEvent -Control $this -Role $(if ($this.Name -eq 'LenovoPowerActionMenu') { 'power-menu' } elseif ($this.OwnerItem) { 'submenu' } else { 'tray-root' }) -Phase 'opening' -Screen $screen -RequestedScale ([double]$factor)
         } catch { }
     })
     $Menu.Add_Opened({
@@ -133,7 +135,7 @@ function Initialize-LenovoMenuAppearance {
             $this.Region = $null
             [LenovoMenuChrome]::Apply($this)
             [LenovoMenuLayout]::PrepareItems($this)
-            Write-LenovoDpiWindowEvent -Control $this -Role $(if ($this.OwnerItem) { 'submenu' } else { 'tray-root' }) -Phase 'opened'
+            Write-LenovoDpiWindowEvent -Control $this -Role $(if ($this.Name -eq 'LenovoPowerActionMenu') { 'power-menu' } elseif ($this.OwnerItem) { 'submenu' } else { 'tray-root' }) -Phase 'opened'
         } catch { }
     })
     $Menu.Add_Paint({
@@ -141,7 +143,7 @@ function Initialize-LenovoMenuAppearance {
         try {
             if ($sender.Visible -and -not $script:LenovoDpiMenuPaintRecorded[$sender]) {
                 $script:LenovoDpiMenuPaintRecorded[$sender] = $true
-                Write-LenovoDpiWindowEvent -Control $sender -Role $(if ($sender.OwnerItem) { 'submenu' } else { 'tray-root' }) -Phase 'paint' -PaintDpiX $paintArgs.Graphics.DpiX -PaintDpiY $paintArgs.Graphics.DpiY
+                Write-LenovoDpiWindowEvent -Control $sender -Role $(if ($sender.Name -eq 'LenovoPowerActionMenu') { 'power-menu' } elseif ($sender.OwnerItem) { 'submenu' } else { 'tray-root' }) -Phase 'paint' -PaintDpiX $paintArgs.Graphics.DpiX -PaintDpiY $paintArgs.Graphics.DpiY
             }
         } catch { }
     })

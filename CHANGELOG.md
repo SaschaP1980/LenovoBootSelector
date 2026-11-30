@@ -1,5 +1,12 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v1.10.9.0 - Verified Windows shutdown from the restart split-button (LBS-297)
+
+- Keep restart primary and expose shutdown through a localized secondary menu in both existing popup layouts, including the compact reset-to-default layout.
+- Share the exclusive two-phase firmware readback and immutable-target confirmation with restart; use a fixed full shutdown command without hybrid or force options.
+- Add a localized shutdown confirmation with the verified next power-on target, save-work hint and safe cancel default. Preserve firmware writers, persistent defaults and privilege boundaries.
+- Add mandatory native shutdown, split/menu and modal checks; physical shutdown and subsequent power-on remain separate owner acceptance.
+
 ## v1.10.8.0 - Reset boot-target presentation preferences together (LBS-181)
 
 - Add a subdued footer reset action with localized confirmation, affected counts and explicit disclosure of unavailable targets.

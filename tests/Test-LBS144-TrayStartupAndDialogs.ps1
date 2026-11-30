@@ -1,5 +1,5 @@
 #requires -version 5.1
-# LBS-144: pre-first-tray click HWND DPI lifecycle and all five regular dialog layouts.
+# LBS-144: pre-first-tray click HWND DPI lifecycle and all six regular dialog layouts.
 # Tests actual WinForms controls, no shell/firmware actions.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -81,8 +81,8 @@ finally { $f.Dispose() }
 $dialogSource = [IO.File]::ReadAllText((Join-Path $root 'src\UI\Dialogs.ps1'))
 $injections = [regex]::Matches($dialogSource, 'Prepare-LenovoDialogDpiLayout -Form \$form -Owner \$owner -Role ''([^'']+)''')
 $roles = @($injections | ForEach-Object { $_.Groups[1].Value } | Sort-Object)
-$expectedRoles = @('language-migration','manage-reset','notice','restart-confirmation','system-functions')
-Assert-Lbs144Startup 'All five regular modal roles use shared DPI preparation exactly once' ($injections.Count -eq 5 -and ($roles -join '|') -ceq ($expectedRoles -join '|'))
+$expectedRoles = @('language-migration','manage-reset','notice','restart-confirmation','shutdown-confirmation','system-functions')
+Assert-Lbs144Startup 'All six regular modal roles use shared DPI preparation exactly once' ($injections.Count -eq 6 -and ($roles -join '|') -ceq ($expectedRoles -join '|'))
 $appSource = [IO.File]::ReadAllText((Join-Path $root 'src\App\LenovoBootSelector.template.ps1'))
 $popupInit = $appSource.IndexOf('$script:Popup = New-PopupForm', [StringComparison]::Ordinal)
 $trayInit = $appSource.IndexOf('Initialize-LenovoTrayDpiContext -Popup $script:Popup', [StringComparison]::Ordinal)

@@ -5,7 +5,12 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $root=Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
-. (Join-Path $PSScriptRoot 'Import-LenovoInteractionTestTypes.ps1')
+$src=[IO.File]::ReadAllText((Join-Path $root 'src\App\LenovoBootSelector.template.ps1'))
+$prefix='Add-Type -TypeDefinition @"'
+$begin=$src.IndexOf($prefix,[StringComparison]::Ordinal)+$prefix.Length
+$end=$src.IndexOf('"@ -ReferencedAssemblies System.Windows.Forms,System.Drawing',$begin,[StringComparison]::Ordinal)
+Add-Type -TypeDefinition ($src.Substring($begin,$end-$begin)) -ReferencedAssemblies System.Windows.Forms,System.Drawing,Accessibility
+. (Join-Path $root 'src\UI\MenuAppearance.ps1')
 . (Join-Path $root 'src\Core\Localization.ps1')
 . (Join-Path $root 'src\Core\BootNextOwnership.ps1')
 . (Join-Path $root 'src\UI\BootEntryList.ps1')
@@ -35,6 +40,30 @@ $script:CanSetBootNext=$true
 $script:checks=0
 $script:DefaultCalls=0
 $script:RestartCalls=0
+$script:ShutdownCalls=0
+$script:SplitChecks=0
+$script:MenuRenderer=New-Object LenovoMenuRenderer
+function Get-LenovoUiCoordinateScale { param($Screen) [pscustomobject]@{Factor=$script:Scale;Source='test'} }
+function Write-LenovoDpiWindowEvent { param($Event,$Stage,$Data,$Level) }
+function Write-RuntimeDiagnosticEvent { param($Event,$Stage,$Success,$ErrorRecord,$Level) throw "Menu opening failed: $ErrorRecord" }
+function Shutdown-Windows { $script:ShutdownCalls++ }
+function Assert-Lbs297Split([string]$Name,[bool]$Condition) {
+    if (-not $Condition) { throw "LBS297 SPLIT FAIL: $Name" }
+    $script:SplitChecks++
+    Write-Host "PASS LBS297 $Name"
+}
+function Test-Lbs297Menu($Arrow,[string]$Tag) {
+    $before=$script:ShutdownCalls
+    $restartBefore=$script:RestartCalls
+    $Arrow.PerformClick()
+    $menu=$script:PowerActionMenu
+    Assert-Lbs297Split "$Tag arrow opens localized shutdown-only menu without dispatch" ($menu.Visible -and $script:PowerActionMenuActive -and $menu.Items.Count -eq 1 -and $menu.Items[0].Text -ceq (Get-LocalizedString -Key 'Action.ShutdownWindows') -and $script:ShutdownCalls -eq $before -and $script:RestartCalls -eq $restartBefore)
+    $menu.Close([Windows.Forms.ToolStripDropDownCloseReason]::Keyboard)
+    Assert-Lbs297Split "$Tag keyboard dismissal is non-destructive" (-not $menu.Visible -and -not $script:PowerActionMenuActive -and $script:ShutdownCalls -eq $before)
+    $Arrow.PerformClick()
+    $menu.Items[0].PerformClick()
+    Assert-Lbs297Split "$Tag menu invokes only shutdown exactly once" ($script:ShutdownCalls -eq ($before+1) -and $script:RestartCalls -eq $restartBefore -and -not $menu.Visible -and -not $script:PowerActionMenuActive)
+}
 function Assert-Lbs206([string]$Name,[bool]$Condition) {
     if (-not $Condition) { throw "LBS206 RED: $Name" }
     $script:checks++
@@ -66,6 +95,7 @@ function Restart-Windows { $script:RestartCalls++ }
 foreach ($locale in @('en-US','de-DE')) {
     foreach ($scale in @(1.0,2.5)) {
         $script:Locale=$locale
+        $script:Scale=$scale
         $form=New-Object System.Windows.Forms.Form
         $rootPanel=New-Object System.Windows.Forms.Panel
         $rootPanel.Name='PopupRoot'
@@ -83,6 +113,7 @@ foreach ($locale in @('en-US','de-DE')) {
             $status=$form.Controls.Find('RestartTargetLabel',$true) | Select-Object -First 1
             $action=$form.Controls.Find('RestartUseDefaultButton',$true) | Select-Object -First 1
             $restart=$script:RestartButton
+            $arrow=$script:RestartMenuButton
             Assert-Lbs206 "$tag separate static status and explicit one-time action exist" (
                 $status -is [Windows.Forms.Label] -and
                 $action -is [Windows.Forms.Button] -and
@@ -106,6 +137,9 @@ foreach ($locale in @('en-US','de-DE')) {
                 $action.Text -eq $expectedAction -and
                 $status.Text -notmatch '[(](change|ändern)[)]' -and
                 $status.Text -match '(?i)(differ|abweich|standard|default)')
+            Assert-Lbs297Split "$tag compact split fits beside reset" ($arrow.Visible -and $arrow.Enabled -and $arrow.TabStop -and $arrow.Left -eq $restart.Right -and $arrow.Right -eq [int][Math]::Round(374*$scale) -and $restart.Text -ceq (Get-LocalizedString -Key 'Restart.Action') -and $action.Right -le $restart.Left)
+            Assert-Lbs297Split "$tag arrow has its own accessible localized name and hint" ($arrow.AccessibleName -ceq (Get-LocalizedString -Key 'Action.PowerOptions') -and $arrow.AccessibleRole -eq [Windows.Forms.AccessibleRole]::ButtonMenu -and $script:BootTypeToolTip.GetToolTip($arrow) -ceq (Get-LocalizedString -Key 'Tooltip.PowerOptions'))
+            Test-Lbs297Menu $arrow "$tag compact"
             $bitmap=[Drawing.Bitmap]::new(1,1)
             $bitmap.SetResolution([single](96*$scale),[single](96*$scale))
             $g=[Drawing.Graphics]::FromImage($bitmap)
@@ -138,6 +172,8 @@ foreach ($locale in @('en-US','de-DE')) {
             Update-RestartTargetUi
             Assert-Lbs206 "$tag aligned readback needs no apply action" (
                 (-not $action.Enabled -or -not $action.Visible) -and $status.Text -match '(?i)(match|standard)')
+            Assert-Lbs297Split "$tag full width split preserves normal restart label and footprint" ($restart.Left -eq [int][Math]::Round(16*$scale) -and $restart.Right -eq $arrow.Left -and $arrow.Right -eq [int][Math]::Round(374*$scale) -and $restart.Text -ceq (Get-LocalizedString -Key 'Action.RestartWindows'))
+            Test-Lbs297Menu $arrow "$tag normal"
             $script:NextBootFirmwareReadVerified=$false
             Update-RestartTargetUi
             Assert-Lbs206 "$tag unknown readback never shows verified target or active action" (
@@ -160,6 +196,7 @@ foreach ($locale in @('en-US','de-DE')) {
                 $status.Text -match '(?i)(verif|bestät|pending|setting|wird|setze)' -and
                 -not $restart.Enabled -and
                 (-not $action.Enabled -or -not $action.Visible))
+            Assert-Lbs297Split "$tag pending operation disables arrow and removes tab stop" (-not $arrow.Enabled -and -not $arrow.TabStop)
             $script:BootNextPendingGuid=$null
             $script:NextTitle=('Very long boot target alias ' * 12)
             Update-RestartTargetUi
@@ -189,3 +226,6 @@ foreach ($locale in @('en-US','de-DE')) {
 }
 $script:BootTypeToolTip.Dispose()
 Write-Host "LBS206 LAYOUT C TOTAL $script:checks"
+
+Write-Host "LBS297 SPLIT TOTAL $script:SplitChecks/40"
+if ($script:SplitChecks -ne 40) { throw "Unexpected LBS297 split total: $script:SplitChecks" }
