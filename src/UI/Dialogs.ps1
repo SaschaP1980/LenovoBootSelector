@@ -947,7 +947,8 @@ function Show-LenovoManageResetDialog {
 }
 
 function Show-LenovoRestartDialog {
-    param([Parameter(Mandatory=$true)][string]$TargetName)
+    param([Parameter(Mandatory=$true)][string]$TargetName,[ValidateSet('Restart','Shutdown')][string]$Action='Restart')
+    $isShutdown = $Action -eq 'Shutdown'
 
     $form = New-Object System.Windows.Forms.Form
     $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
@@ -965,7 +966,7 @@ function Show-LenovoRestartDialog {
     $root.BackColor = [Drawing.Color]::FromArgb(22, 22, 22)
     $form.Controls.Add($root)
 
-    $title = New-Label -Text (Get-LocalizedString -Key 'Restart.DialogTitle') -Font (New-Object Drawing.Font('Segoe UI', 11, [Drawing.FontStyle]::Bold)) `
+    $title = New-Label -Text $(if ($isShutdown) { Get-LocalizedString -Key 'Shutdown.DialogTitle' } else { Get-LocalizedString -Key 'Restart.DialogTitle' }) -Font (New-Object Drawing.Font('Segoe UI', 11, [Drawing.FontStyle]::Bold)) `
         -ForeColor $script:ColorPrimary -X 18 -Y 12 -Width 330 -Height 24
     $root.Controls.Add($title)
 
@@ -977,15 +978,15 @@ function Show-LenovoRestartDialog {
 
     $glyph = [LenovoStatusIcon]::new([LenovoStatusKind]::Warning,24,30)
     $glyph.Bounds = [Drawing.Rectangle]::new(18,58,30,34)
-    $glyph.AccessibleName = Get-LocalizedString -Key 'Restart.Question'
+    $glyph.AccessibleName = if ($isShutdown) { Get-LocalizedString -Key 'Shutdown.Question' } else { Get-LocalizedString -Key 'Restart.Question' }
     $glyph.AccessibleDescription = $TargetName
     $root.Controls.Add($glyph)
 
-    $question = New-Label -Text (Get-LocalizedString -Key 'Restart.Question') -Font (New-Object Drawing.Font('Segoe UI', 10.0, [Drawing.FontStyle]::Bold)) `
+    $question = New-Label -Text $(if ($isShutdown) { Get-LocalizedString -Key 'Shutdown.Question' } else { Get-LocalizedString -Key 'Restart.Question' }) -Font (New-Object Drawing.Font('Segoe UI', 10.0, [Drawing.FontStyle]::Bold)) `
         -ForeColor $script:ColorPrimary -X 54 -Y 58 -Width 340 -Height 24
     $root.Controls.Add($question)
 
-    $targetCaption = New-Label -Text (Get-LocalizedString -Key 'Restart.NextTarget') -Font (New-Object Drawing.Font('Segoe UI', 9.0, [Drawing.FontStyle]::Bold)) `
+    $targetCaption = New-Label -Text $(if ($isShutdown) { Get-LocalizedString -Key 'Shutdown.NextTarget' } else { Get-LocalizedString -Key 'Restart.NextTarget' }) -Font (New-Object Drawing.Font('Segoe UI', 9.0, [Drawing.FontStyle]::Bold)) `
         -ForeColor ([Drawing.Color]::FromArgb(145,145,145)) -X 54 -Y 92 -Width 330 -Height 18
     $root.Controls.Add($targetCaption)
 
@@ -1011,7 +1012,7 @@ function Show-LenovoRestartDialog {
     $root.Controls.Add($cancel)
 
     $restart = New-Object LenovoActionButton
-    $restart.Text = Get-LocalizedString -Key 'Restart.Action'
+    $restart.Text = if ($isShutdown) { Get-LocalizedString -Key 'Shutdown.Action' } else { Get-LocalizedString -Key 'Restart.Action' }
     $restart.Font = New-Object Drawing.Font('Segoe UI', 9.5, [Drawing.FontStyle]::Bold)
     $restart.ForeColor = [Drawing.Color]::White
     $restart.BackColor = $script:ColorAccent
@@ -1032,13 +1033,21 @@ function Show-LenovoRestartDialog {
     $target.AccessibleDescription=$TargetName
     $target.AutoEllipsis=$false
     $targetBlock=New-LenovoDialogInformationBlock -Name 'DialogValueBlock' -Caption $targetCaption -Value $target -Surface ([Drawing.Color]::FromArgb(48,40,29)) -Accent $script:ColorWarning
-    $form.AcceptButton = $restart
+    $content = @($question,$targetBlock)
+    if ($isShutdown) {
+        $note = New-Label -Text (Get-LocalizedString -Key 'Shutdown.Note') -Font (New-Object Drawing.Font('Segoe UI', 9.0, [Drawing.FontStyle]::Regular)) -ForeColor $script:ColorSecondary -X 18 -Y 140 -Width 390 -Height 38
+        $note.Name = 'DialogShutdownNote'
+        $content += $note
+    }
+    $form.AcceptButton = if ($isShutdown) { $cancel } else { $restart }
     $form.CancelButton = $cancel
-    Initialize-LenovoRegularDialog -Form $form -Root $root -Title $title -Divider $divider -Glyph $glyph -Content @($question,$targetBlock) -Buttons @($cancel,$restart)
+    Initialize-LenovoRegularDialog -Form $form -Root $root -Title $title -Divider $divider -Glyph $glyph -Content $content -Buttons @($cancel,$restart)
+    if ($isShutdown) { $form.ActiveControl = $cancel }
 
     try {
         $owner = Get-LenovoDialogOwner
-        Prepare-LenovoDialogDpiLayout -Form $form -Owner $owner -Role 'restart-confirmation'
+        if ($isShutdown) { Prepare-LenovoDialogDpiLayout -Form $form -Owner $owner -Role 'shutdown-confirmation' }
+        else { Prepare-LenovoDialogDpiLayout -Form $form -Owner $owner -Role 'restart-confirmation' }
         return (Show-LenovoOwnedDialog -Form $form -Owner $owner)
     }
     finally {

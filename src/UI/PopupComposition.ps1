@@ -388,6 +388,68 @@ function Add-PopupSettingsSection {
     $Root.Controls.Add($settingsDivider)
 }
 
+# LBS-297: a native, owner-anchored one-action menu; opening and dismissal
+# never request a power action. The existing restart admission owns execution.
+function Show-PowerActionMenu {
+    param([Windows.Forms.Control]$Owner)
+    if (-not $Owner -or $Owner.IsDisposed -or -not $Owner.Visible -or -not $Owner.Enabled -or
+        $script:RestartVerification -or $script:BootNextPendingGuid -or $script:DefaultTargetChangePending -or
+        $script:ActiveOwnedDialog -or $script:ActiveAuxiliaryPopup -or $script:IsManageEntriesMode) { return }
+    if ($script:PowerActionMenu -and -not $script:PowerActionMenu.IsDisposed -and $script:PowerActionMenu.Visible) {
+        $script:PowerActionMenu.Close([Windows.Forms.ToolStripDropDownCloseReason]::Keyboard)
+        return
+    }
+    if (-not $script:PowerActionMenu -or $script:PowerActionMenu.IsDisposed) {
+        $menu = New-Object LenovoContextMenuStrip
+        $menu.Name = 'LenovoPowerActionMenu'
+        $menu.TargetWidth = 216
+        $menu.AutoClose = $true
+        $item = New-Object Windows.Forms.ToolStripMenuItem
+        $item.Name = 'ShutdownWindowsMenuItem'
+        $item.Padding = New-LenovoSubmenuActionPadding
+        [void]$menu.Items.Add($item)
+        Initialize-LenovoMenuAppearance -Menu $menu
+        $menu.Add_Closed({
+            param($sender,$eventArgs)
+            $script:PowerActionMenuActive = $false
+            $button = $script:RestartMenuButton
+            if (-not $button -or $button.IsDisposed -or -not $button.Visible) { return }
+            $form = $button.FindForm()
+            if (-not $form -or $form.IsDisposed -or -not $form.Visible) { return }
+            if ($eventArgs.CloseReason -in @([Windows.Forms.ToolStripDropDownCloseReason]::Keyboard,[Windows.Forms.ToolStripDropDownCloseReason]::ItemClicked)) {
+                $form.Activate()
+                if ($button.CanFocus) { [void]$button.Focus() }
+            } elseif ($eventArgs.CloseReason -eq [Windows.Forms.ToolStripDropDownCloseReason]::AppFocusChange -or
+                ($eventArgs.CloseReason -eq [Windows.Forms.ToolStripDropDownCloseReason]::AppClicked -and -not $form.Bounds.Contains([Windows.Forms.Cursor]::Position))) {
+                if (-not $form.ContainsFocus) { $form.Hide() }
+            }
+        })
+        $item.Add_Click({
+            $button = $script:RestartMenuButton
+            if (-not $button -or $button.IsDisposed -or -not $button.Enabled -or -not $button.Visible) { return }
+            if ($script:PowerActionMenu -and $script:PowerActionMenu.Visible) {
+                $script:PowerActionMenu.Close([Windows.Forms.ToolStripDropDownCloseReason]::ItemClicked)
+            }
+            Shutdown-Windows
+        })
+        $script:PowerActionMenu = $menu
+    }
+    $menu = $script:PowerActionMenu
+    $menu.Items[0].Text = Get-LocalizedString -Key 'Action.ShutdownWindows'
+    $menu.Items[0].AccessibleName = $menu.Items[0].Text
+    $script:PowerActionMenuActive = $true
+    try {
+        $screen = [Windows.Forms.Screen]::FromControl($Owner)
+        $scale = (Get-LenovoUiCoordinateScale -Screen $screen).Factor
+        [void](Set-LenovoMenuDpiLayout -Menu $menu -Scale ([double]$scale))
+        $menu.Show($Owner,[Drawing.Point]::new($Owner.Width,0),[Windows.Forms.ToolStripDropDownDirection]::AboveLeft)
+    }
+    catch {
+        Write-RuntimeDiagnosticEvent -Event 'POWER_ACTION_MENU' -Stage 'opening' -Success $false -ErrorRecord $_ -Level warning
+    }
+    finally { if (-not $menu.Visible) { $script:PowerActionMenuActive = $false } }
+}
+
 function Add-PopupRestartSection {
     param([Parameter(Mandatory=$true)]$Root)
 
@@ -409,7 +471,7 @@ function Add-PopupRestartSection {
     $restartButton.FlatAppearance.MouseOverBackColor = $script:ColorSelectedRow
     $restartButton.FlatAppearance.MouseDownBackColor = [Drawing.Color]::FromArgb(58, 27, 25)
     $restartButton.Location = New-Object Drawing.Point(16, 30)
-    $restartButton.Size = New-Object Drawing.Size(358, 31)
+    $restartButton.Size = New-Object Drawing.Size(326, 31)
     $restartButton.Cursor = [System.Windows.Forms.Cursors]::Hand
     # The native Flat adapter paints disabled text nearly black on dark surfaces.
     # Only replace disabled foreground ink, leaving the real WinForms gates,
@@ -437,6 +499,37 @@ function Add-PopupRestartSection {
     $script:RestartButton = $restartButton
     $restartPanel.Controls.Add($restartButton)
     if ($script:BootTypeToolTip) { $script:BootTypeToolTip.SetToolTip($restartButton,(Get-LocalizedString -Key 'Tooltip.Restart')) }
+
+    $menuButton = New-Object LenovoActionButton
+    $menuButton.Name = 'RestartMenuButton'
+    $menuButton.Text = [string][char]0x2304
+    $menuButton.Font = New-Object Drawing.Font('Segoe UI Symbol', 11.0, [Drawing.FontStyle]::Regular)
+    $menuButton.ForeColor = $restartButton.ForeColor
+    $menuButton.BackColor = $restartButton.BackColor
+    $menuButton.FlatStyle = [Windows.Forms.FlatStyle]::Flat
+    $menuButton.FlatAppearance.BorderColor = $restartButton.FlatAppearance.BorderColor
+    $menuButton.FlatAppearance.BorderSize = 1
+    $menuButton.FlatAppearance.MouseOverBackColor = $restartButton.FlatAppearance.MouseOverBackColor
+    $menuButton.FlatAppearance.MouseDownBackColor = $restartButton.FlatAppearance.MouseDownBackColor
+    $menuButton.Location = [Drawing.Point]::new(342,30)
+    $menuButton.Size = [Drawing.Size]::new(32,31)
+    $menuButton.AccessibleName = Get-LocalizedString -Key 'Action.PowerOptions'
+    $menuButton.AccessibleDescription = Get-LocalizedString -Key 'Tooltip.PowerOptions'
+    $menuButton.AccessibleRole = [Windows.Forms.AccessibleRole]::ButtonMenu
+    $menuButton.Cursor = [Windows.Forms.Cursors]::Hand
+    $menuButton.TabIndex = 2
+    $menuButton.Add_Paint($pendingDisabledInkPainter)
+    $menuButton.Add_Click({ param($sender,$eventArgs) Show-PowerActionMenu -Owner $sender })
+    $menuButton.Add_Disposed({
+        if ([object]::ReferenceEquals($script:RestartMenuButton,$this)) {
+            if ($script:PowerActionMenu) { $script:PowerActionMenu.Dispose(); $script:PowerActionMenu=$null }
+            $script:PowerActionMenuActive=$false
+            $script:RestartMenuButton=$null
+        }
+    })
+    $restartPanel.Controls.Add($menuButton)
+    $script:RestartMenuButton = $menuButton
+    if ($script:BootTypeToolTip) { $script:BootTypeToolTip.SetToolTip($menuButton,$menuButton.AccessibleDescription) }
 
     # LBS-206 Layout C: the firmware-readback state is always passive and
     # precedes the explicit restart action. The one-time default control is

@@ -176,6 +176,9 @@ jobs:
               tooltipCoverage = Get-TestTotal $logText '^LBS244 COVERAGE TOTAL\s+(\d+)/(\d+)\s*$'
               tooltipAction = Get-TestTotal $logText '^LBS244 ACTION TOTAL\s+(\d+)/(\d+)\s*$'
               restartVerification = Get-TestTotal $logText '^LBS287 RESTART TOTAL\s+(\d+)/(\d+)\s*$'
+              shutdownDialog = Get-TestTotal $logText '^LBS297 DIALOG TOTAL\s+(\d+)/(\d+)\s*$'
+              shutdownSplit = Get-TestTotal $logText '^LBS297 SPLIT TOTAL\s+(\d+)/(\d+)\s*$'
+              shutdownVerification = Get-TestTotal $logText '^LBS297 SHUTDOWN TOTAL\s+(\d+)/(\d+)\s*$'
               statusIcons = Get-TestTotal $logText '^LBS274 STATUS ICONS TOTAL\s+(\d+)/(\d+)\s*$'
               settingsPolish = Get-TestTotal $logText '^LBS247 SETTINGS TOTAL\s+(\d+)/(\d+)\s*$'
               ownerDismiss = Get-TestTotal $logText '^LBS267 OWNER DISMISS TOTAL\s+(\d+)/(\d+)\s*$'
@@ -227,6 +230,9 @@ jobs:
               'tooltipCoverage',
               'tooltipAction',
               'restartVerification',
+              'shutdownDialog',
+              'shutdownSplit',
+              'shutdownVerification',
               'statusIcons',
               'settingsPolish',
               'ownerDismiss',
@@ -284,6 +290,9 @@ jobs:
               $totals.tooltipCoverage.passed +
               $totals.tooltipAction.passed +
               $totals.restartVerification.passed +
+              $totals.shutdownDialog.passed +
+              $totals.shutdownSplit.passed +
+              $totals.shutdownVerification.passed +
               $totals.statusIcons.passed +
               $totals.settingsPolish.passed +
               $totals.ownerDismiss.passed +
@@ -332,6 +341,9 @@ jobs:
               $totals.tooltipCoverage.expected +
               $totals.tooltipAction.expected +
               $totals.restartVerification.expected +
+              $totals.shutdownDialog.expected +
+              $totals.shutdownSplit.expected +
+              $totals.shutdownVerification.expected +
               $totals.statusIcons.expected +
               $totals.settingsPolish.expected +
               $totals.ownerDismiss.expected +

@@ -6,6 +6,13 @@ function Update-BootNextRestartInterlock {
     if ($script:RestartButton -and -not $script:RestartButton.IsDisposed) {
         $script:RestartButton.Enabled = -not $pending
     }
+    if ($script:RestartMenuButton -and -not $script:RestartMenuButton.IsDisposed) {
+        $script:RestartMenuButton.Enabled = -not $pending
+        $script:RestartMenuButton.TabStop = -not $pending
+        if ($pending -and $script:PowerActionMenu -and -not $script:PowerActionMenu.IsDisposed -and $script:PowerActionMenu.Visible) {
+            $script:PowerActionMenu.Close()
+        }
+    }
     if ($script:RestartUseDefaultButton -and -not $script:RestartUseDefaultButton.IsDisposed -and $pending) {
         # The separate one-time action is never available during readback.
         $script:RestartUseDefaultButton.Enabled = $false

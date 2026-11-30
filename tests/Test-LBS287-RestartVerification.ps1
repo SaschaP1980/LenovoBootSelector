@@ -1,7 +1,7 @@
 #requires -version 5.1
 # LBS-287: actual restart entry, controller, read-only worker and native
 # completion timers. Every task call and shutdown dispatch is intercepted.
-param([switch]$MismatchProbeOnly,[switch]$PopupRefreshProbeOnly,[switch]$OemSnapshotProbeOnly)
+param([switch]$MismatchProbeOnly,[switch]$PopupRefreshProbeOnly,[switch]$OemSnapshotProbeOnly,[switch]$ShutdownProbeOnly)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -23,6 +23,9 @@ $ast=[Management.Automation.Language.Parser]::ParseInput($template,[ref]$tokens,
 $entry=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Restart-Windows'},$true)
 if (-not $entry -or @($errors).Count) { throw 'Canonical restart entry point unavailable.' }
 . ([scriptblock]::Create($entry.Extent.Text))
+$shutdownEntry=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Shutdown-Windows'},$true)
+if (-not $shutdownEntry) { throw 'Canonical shutdown entry point unavailable.' }
+. ([scriptblock]::Create($shutdownEntry.Extent.Text))
 $footer=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Update-RestartTargetUi'},$true)
 if (-not $footer) { throw 'Canonical restart footer unavailable.' }
 . ([scriptblock]::Create($footer.Extent.Text.Replace('function Update-RestartTargetUi','function Update-Lbs287ProductionRestartTargetUi')))
@@ -39,6 +42,7 @@ $script:Meta=[pscustomobject]@{
     targets=@([pscustomobject]@{guid=$script:A},[pscustomobject]@{guid=$script:B})
 }
 $script:RestartButton=New-Object Windows.Forms.Button
+$script:RestartMenuButton=New-Object Windows.Forms.Button
 $script:RestartButton.Add_Click({ Restart-Windows })
 $script:RestartUseDefaultButton=New-Object Windows.Forms.Button
 $script:RestartTargetLabel=New-Object Windows.Forms.Label
@@ -75,11 +79,12 @@ function Get-LocalizedString {
 function Refresh-EffectiveNextBootState { $script:SelectedGuid=$script:Observed; return $script:SelectedGuid }
 function Get-NextBootTargetDisplayName { return $script:SelectedGuid }
 function Show-LenovoRestartDialog {
-    param($TargetName)
+    param($TargetName,[string]$Action='Restart')
+    $script:ConfirmedAction=$Action
     $script:ConfirmationCalls++
     $script:ConfirmedName=$TargetName
     if ($script:ChangeDuringDialog) { $script:SelectedGuid=$script:B }
-    if ($script:DuplicateDuringDialog) { Restart-Windows }
+    if ($script:DuplicateDuringDialog) { Restart-Windows; Shutdown-Windows }
     return $script:Choice
 }
 function Show-LenovoNoticeDialog { param($Title,$Heading,$Message,$Kind) $script:NoticeCalls++;$script:NoticeMessage=$Message }
@@ -115,6 +120,11 @@ function Start-BackgroundRefreshWorkerProcess {
 function Invoke-RestartDispatch {
     if ($script:DispatchThrows) { throw 'Mock dispatch failed.' }
     $script:DispatchCalls++
+    return (New-Lbs287Process)
+}
+function Invoke-ShutdownDispatch {
+    if ($script:DispatchThrows) { throw 'Mock shutdown dispatch failed.' }
+    $script:ShutdownCalls++
     return (New-Lbs287Process)
 }
 function Get-RestartWriterFingerprint {
@@ -211,6 +221,8 @@ function Reset-Lbs287 {
     $script:ConfirmationCalls=0
     $script:NoticeCalls=0
     $script:DispatchCalls=0
+    $script:ShutdownCalls=0
+    $script:ConfirmedAction=''
     $script:WorkerStarts=0
     $script:OrdinaryWorkerStarts=0
     $script:RefreshResultSuccess=$true
@@ -236,6 +248,7 @@ function Reset-Lbs287 {
     $script:DuplicateDuringDialog=$false
     $script:DispatchThrows=$false
     $script:RestartButton.Enabled=$true
+    $script:RestartMenuButton.Enabled=$true
     $script:RestartMenuItem.Enabled=$true
     [IO.File]::WriteAllText($script:Meta.managerFile,(New-Lbs287ManagerText -Guid $script:A))
     [IO.File]::WriteAllText($script:Meta.firmwareFile,(New-Lbs287EntriesText))
@@ -398,8 +411,90 @@ function Invoke-Lbs287OemSnapshotProbe {
     Write-Host 'PASS LBS287 OEM owner snapshot'
 }
 
+function Invoke-Lbs297ShutdownProbe {
+    $script:checks=0
+    $shutdown=New-PowerActionStartInfo -Action Shutdown
+    $restart=New-PowerActionStartInfo -Action Restart
+    Assert-Lbs287 'shutdown command is fixed full shutdown without force or hybrid' ($shutdown.Arguments -ceq '/s /t 0' -and $shutdown.FileName -eq (Join-Path $env:SystemRoot 'System32\shutdown.exe') -and -not $shutdown.UseShellExecute)
+    Assert-Lbs287 'restart command remains unchanged' ($restart.Arguments -ceq '/r /t 0')
+    $rejected=$false;try { [void](New-PowerActionStartInfo -Action Invalid) } catch { $rejected=$true }
+    Assert-Lbs287 'unknown dispatch action rejected' $rejected
+    foreach ($locale in @('de-DE','en-US')) {
+        $script:Locale=$locale
+        Reset-Lbs287
+        $script:Choice=[Windows.Forms.DialogResult]::Yes
+        $script:DuplicateDuringDialog=$true
+        Shutdown-Windows
+        $ctx=$script:RestartVerification
+        Assert-Lbs287 "$locale shared reservation disables both segments and tray restart" ($ctx.Action -eq 'Shutdown' -and $ctx.Timer.Enabled -and -not $script:RestartButton.Enabled -and -not $script:RestartMenuButton.Enabled -and -not $script:RestartMenuItem.Enabled)
+        Restart-Windows;Shutdown-Windows;Start-BootNextSelection -Guid $script:B;Start-DefaultTargetChange -Guid $script:B
+        Assert-Lbs287 "$locale competing actions cannot replace shutdown intent" ($script:RestartVerification.Id -eq $ctx.Id -and $script:WorkerStarts -eq 1 -and -not $script:BootNextPendingGuid -and -not $script:DefaultTargetChangePending)
+        Complete-Lbs287Readback
+        Assert-Lbs287 "$locale first readback confirms shutdown and immutable target, no dispatch" ($script:ConfirmedAction -eq 'Shutdown' -and $script:ConfirmedName -eq $script:A -and $script:ConfirmationCalls -eq 1 -and $script:WorkerStarts -eq 2 -and $script:ShutdownCalls -eq 0 -and $script:DispatchCalls -eq 0)
+        Complete-Lbs287Readback
+        Assert-Lbs287 "$locale only shutdown dispatched after two fresh reads" ($script:ShutdownCalls -eq 1 -and $script:DispatchCalls -eq 0 -and ($script:ReadOrder -join ',') -eq 'entries,manager,entries,manager' -and $script:DefaultGuid -eq $script:B)
+        $matches=@($script:Events | Where-Object { $_.Event -eq 'SHUTDOWN_VERIFICATION' -and $_.Data.outcome -eq 'match' })
+        Assert-Lbs287 "$locale shutdown evidence correlated across both phases" ($matches.Count -eq 2 -and $matches[0].Data.requestId -eq $matches[1].Data.requestId -and $matches[1].Data.expectedGuid -eq $script:A -and $matches[1].Data.observedGuid -eq $script:A)
+        $script:RestartVerification.Process.HasExited=$true;Complete-RestartVerification
+        Restart-Windows;Shutdown-Windows
+        Assert-Lbs287 "$locale accepted shutdown keeps exclusive admission" ($script:RestartVerification.Stage -eq 'requested' -and $script:ShutdownCalls -eq 1 -and $script:DispatchCalls -eq 0)
+        $script:RestartVerification.DispatchUtc=[datetime]::UtcNow.AddSeconds(-31);Complete-RestartVerification
+        Assert-Lbs287 "$locale uncertain shutdown outcome releases both segments" (-not $script:RestartVerification -and $script:NoticeCalls -eq 1 -and $script:RestartButton.Enabled -and $script:RestartMenuButton.Enabled)
+        Reset-Lbs287;Shutdown-Windows;Complete-Lbs287Readback
+        Assert-Lbs287 "$locale cancel does not start second read or dispatch" ($script:ConfirmedAction -eq 'Shutdown' -and $script:WorkerStarts -eq 1 -and $script:ShutdownCalls -eq 0 -and -not $script:RestartVerification)
+        Reset-Lbs287;$script:Observed=$script:B;Shutdown-Windows;Complete-Lbs287Readback
+        Assert-Lbs287 "$locale pre-confirmation mismatch blocks without retargeting" ($script:ConfirmationCalls -eq 0 -and $script:ShutdownCalls -eq 0 -and $script:NoticeCalls -eq 1 -and -not $script:RestartVerification)
+        foreach ($case in @('mismatch','absent','stale','malformed','worker-error','writer-busy','writer-changed','snapshot-changed','origin-changed','missing-entry')) {
+            Reset-Lbs287;$script:Choice=[Windows.Forms.DialogResult]::Yes;Shutdown-Windows;Complete-Lbs287Readback
+            switch ($case) {
+                'mismatch' { $script:Observed=$script:B }
+                'absent' { $script:Observed=$null }
+                'stale' { $script:Stale=$true }
+                'malformed' { $script:RawManager='Access denied' }
+                'worker-error' { $script:ReadThrows=$true }
+                'writer-busy' { $script:WriterMode='busy' }
+                'writer-changed' { $script:WriterMode='changed' }
+                'snapshot-changed' { $script:TamperSnapshot=$true }
+                'origin-changed' { $script:TamperOrigin=$true }
+                'missing-entry' { $script:Observed=$script:B;$script:MissingEntry=$true }
+            }
+            Complete-Lbs287Readback
+            Assert-Lbs287 "$locale shutdown final $case fails closed" ($script:ConfirmationCalls -eq 1 -and $script:ShutdownCalls -eq 0 -and $script:DispatchCalls -eq 0 -and $script:NoticeCalls -eq 1 -and -not $script:RestartVerification)
+        }
+        Reset-Lbs287;$script:SelectedGuid=$null;$script:Observed=$null;$script:Choice=[Windows.Forms.DialogResult]::Yes
+        Shutdown-Windows;Complete-Lbs287Readback;Complete-Lbs287Readback
+        Assert-Lbs287 "$locale verified absence permits deliberate firmware-order shutdown" ($script:ShutdownCalls -eq 1 -and $script:ConfirmedName -eq (Get-LocalizedString -Key 'Boot.DefaultOrder'))
+        Reset-Lbs287;$script:SelectedGuid=$null;$script:Observed=$null;$script:Choice=[Windows.Forms.DialogResult]::Yes
+        Shutdown-Windows;Complete-Lbs287Readback;$script:FirstOrder=$script:B;Complete-Lbs287Readback
+        Assert-Lbs287 "$locale changed firmware order blocks shutdown" ($script:ShutdownCalls -eq 0 -and $script:NoticeCalls -eq 1 -and -not $script:RestartVerification)
+        Reset-Lbs287;$script:NextBootFirmwareReadVerified=$false;Shutdown-Windows
+        Assert-Lbs287 "$locale unknown intent blocks shutdown admission" ($script:WorkerStarts -eq 0 -and $script:NoticeCalls -eq 1 -and $script:ShutdownCalls -eq 0)
+        Reset-Lbs287;$script:MockMaintenance=$true;Shutdown-Windows
+        Assert-Lbs287 "$locale maintenance blocks shutdown admission" ($script:WorkerStarts -eq 0 -and $script:NoticeCalls -eq 1 -and $script:ShutdownCalls -eq 0)
+        Reset-Lbs287;$script:BootNextPendingGuid=$script:B;Shutdown-Windows
+        $script:BootNextPendingGuid=$null;$script:DefaultTargetChangePending=$true;Shutdown-Windows
+        Assert-Lbs287 "$locale pending writes block both shutdown attempts" ($script:WorkerStarts -eq 0 -and $script:ShutdownCalls -eq 0)
+        Reset-Lbs287;Shutdown-Windows;$p=$script:RestartVerification.Process;$script:RestartVerification.StartedUtc=[datetime]::UtcNow.AddSeconds(-46);Complete-RestartVerification
+        Assert-Lbs287 "$locale shutdown read timeout retires child without dispatch" ($p.Killed -and $p.Disposed -and -not $script:RestartVerification -and $script:ShutdownCalls -eq 0)
+        Reset-Lbs287;$script:Choice=[Windows.Forms.DialogResult]::Yes;$script:DispatchThrows=$true
+        Shutdown-Windows;Complete-Lbs287Readback;Complete-Lbs287Readback
+        Assert-Lbs287 "$locale shutdown launch error does not retry or restart" ($script:ShutdownCalls -eq 0 -and $script:DispatchCalls -eq 0 -and $script:NoticeCalls -eq 1 -and -not $script:RestartVerification)
+        Reset-Lbs287;$script:Choice=[Windows.Forms.DialogResult]::Yes
+        Shutdown-Windows;Complete-Lbs287Readback;Complete-Lbs287Readback
+        $script:RestartVerification.Process.ExitCode=5;$script:RestartVerification.Process.HasExited=$true;Complete-RestartVerification
+        Assert-Lbs287 "$locale nonzero shutdown exit is reported as failure" ($script:ShutdownCalls -eq 1 -and $script:NoticeCalls -eq 1 -and -not $script:RestartVerification -and @($script:Events | Where-Object {$_.Event -eq 'SHUTDOWN_REQUEST' -and $_.Success -eq $false}).Count -eq 1)
+        Reset-Lbs287;Start-Lbs287PopupRefresh;Shutdown-Windows
+        Assert-Lbs287 "$locale shutdown waits for ordinary popup refresh" ($script:RestartVerification.Stage -eq 'waiting-refresh' -and $script:WorkerStarts -eq 0)
+        Complete-Lbs287PopupRefresh;Complete-Lbs287Readback
+        Assert-Lbs287 "$locale refresh hands off to independent shutdown read and cancel" ($script:ConfirmedAction -eq 'Shutdown' -and $script:WorkerStarts -eq 1 -and $script:ShutdownCalls -eq 0 -and -not $script:RestartVerification)
+    }
+    Write-Host "LBS297 SHUTDOWN TOTAL $script:checks/61"
+    if ($script:checks -ne 61) { throw "Unexpected LBS297 shutdown total: $script:checks" }
+}
+
 try {
     $script:Locale='en-US'
+    if ($ShutdownProbeOnly) { Invoke-Lbs297ShutdownProbe; return }
     if ($OemSnapshotProbeOnly) { Invoke-Lbs287OemSnapshotProbe; Write-Host "LBS287 OEM TOTAL $script:checks/10"; return }
     if ($PopupRefreshProbeOnly) { Invoke-Lbs287PopupRefreshProbe; Write-Host 'LBS287 POPUP REFRESH TOTAL 3/3'; return }
     Invoke-Lbs287MismatchProbe
@@ -522,10 +617,11 @@ try {
     }
     Write-Host "LBS287 RESTART TOTAL $script:checks/136"
     if ($script:checks -ne 136) { throw "Unexpected LBS287 total: $script:checks" }
+    Invoke-Lbs297ShutdownProbe
 }
 finally {
     if ($script:RestartVerification) { Stop-RestartVerification -Shutdown }
-    $script:RestartButton.Dispose();$script:RestartUseDefaultButton.Dispose()
+    $script:RestartButton.Dispose();$script:RestartMenuButton.Dispose();$script:RestartUseDefaultButton.Dispose()
     $script:RestartTargetLabel.Dispose();$script:RestartMenuItem.Dispose()
     Remove-Item -LiteralPath $script:TaskBrokerLocalDir -Recurse -Force -ErrorAction SilentlyContinue
 }

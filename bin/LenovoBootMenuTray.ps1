@@ -553,6 +553,27 @@ function Get-LocalizationCatalogCore {
             'Restart.DispatchFailed' = 'The restart command failed. No successful restart can be confirmed. Check the current target before trying again.'
             'Restart.OutcomeUnknown' = 'Restart outcome not confirmed'
             'Restart.OutcomeMessage' = 'Windows accepted or received the restart request, but this application is still running. Check Windows and the current next boot target before trying again.'
+             'Action.ShutdownWindows' = 'Shut down Windows'
+             'Action.PowerOptions' = 'More power options'
+             'Tooltip.PowerOptions' = 'Open the additional power actions menu.'
+             'Shutdown.DialogTitle' = 'Shut down Windows'
+             'Shutdown.Question' = 'Shut down Windows now?'
+             'Shutdown.NextTarget' = 'Next target at power-on'
+             'Shutdown.Action' = 'Shut down'
+             'Shutdown.Note' = 'The computer will shut down completely. Save all open documents first.'
+             'Shutdown.FailedTitle' = 'Shutdown not possible'
+             'Shutdown.FailedHeading' = 'Windows could not be shut down.'
+             'Shutdown.WaitingRefreshStatus' = 'Waiting for the current refresh …'
+             'Shutdown.RefreshNotCompleted' = 'The current refresh did not complete successfully in time. No shutdown was started. Refresh the boot targets and try again.'
+             'Shutdown.VerifyingStatus' = 'Verifying next boot before shutdown …'
+             'Shutdown.RequestedStatus' = 'Windows shutdown requested …'
+             'Shutdown.BlockedStatus' = 'Shutdown blocked'
+             'Shutdown.VerificationFailed' = 'The next boot target could not be freshly and unambiguously verified. No shutdown was started. Refresh the boot targets and try again.'
+             'Shutdown.TargetChanged' = 'The expected next target ({Expected}) differs from the firmware observation ({Observed}). No shutdown was started. Review the current selection and confirm a new request.'
+             'Shutdown.Busy' = 'A system operation is active or the system functions are not ready. No shutdown was started. Wait for the operation or refresh to finish and try again.'
+             'Shutdown.DispatchFailed' = 'The shutdown command failed. No successful shutdown can be confirmed. Check the current target before trying again.'
+             'Shutdown.OutcomeUnknown' = 'Shutdown outcome not confirmed'
+             'Shutdown.OutcomeMessage' = 'Windows received the shutdown request, but this application is still running. Check Windows and the current next boot target before trying again.'
             'Maintenance.Menu.Generic' = 'System functions…'
             'Maintenance.Menu.Reinitializing' = 'Reinitializing system functions…'
             'Maintenance.Menu.Repairing' = 'Repairing system functions…'
@@ -1086,6 +1107,27 @@ function Get-LocalizationCatalogCore {
             'Restart.DispatchFailed' = 'Der Neustartbefehl ist fehlgeschlagen. Ein erfolgreicher Neustart ist nicht bestätigt. Prüfe vor einem erneuten Versuch das aktuelle Startziel.'
             'Restart.OutcomeUnknown' = 'Neustartergebnis nicht bestätigt'
             'Restart.OutcomeMessage' = 'Der Neustart wurde bei Windows angefordert, aber die Anwendung läuft weiterhin. Prüfe Windows und das aktuelle nächste Startziel vor einem erneuten Versuch.'
+             'Action.ShutdownWindows' = 'Windows herunterfahren'
+             'Action.PowerOptions' = 'Weitere Energieoptionen'
+             'Tooltip.PowerOptions' = 'Weitere Energieoptionen öffnen.'
+             'Shutdown.DialogTitle' = 'Windows herunterfahren'
+             'Shutdown.Question' = 'Windows jetzt herunterfahren?'
+             'Shutdown.NextTarget' = 'Nächstes Ziel beim Einschalten'
+             'Shutdown.Action' = 'Herunterfahren'
+             'Shutdown.Note' = 'Der Computer wird vollständig heruntergefahren. Bitte speichere zuvor alle geöffneten Dokumente.'
+             'Shutdown.FailedTitle' = 'Herunterfahren nicht möglich'
+             'Shutdown.FailedHeading' = 'Windows konnte nicht heruntergefahren werden.'
+             'Shutdown.WaitingRefreshStatus' = 'Laufende Aktualisierung wird abgewartet …'
+             'Shutdown.RefreshNotCompleted' = 'Die laufende Aktualisierung wurde nicht rechtzeitig erfolgreich abgeschlossen. Es wurde kein Herunterfahren ausgelöst. Aktualisiere die Startziele und versuche es erneut.'
+             'Shutdown.VerifyingStatus' = 'Nächstes Startziel wird vor dem Herunterfahren geprüft …'
+             'Shutdown.RequestedStatus' = 'Herunterfahren von Windows angefordert …'
+             'Shutdown.BlockedStatus' = 'Herunterfahren blockiert'
+             'Shutdown.VerificationFailed' = 'Das nächste Startziel konnte nicht frisch und eindeutig verifiziert werden. Es wurde kein Herunterfahren ausgelöst. Aktualisiere die Startziele und versuche es erneut.'
+             'Shutdown.TargetChanged' = 'Das erwartete nächste Startziel ({Expected}) weicht vom Firmware-Readback ({Observed}) ab. Es wurde kein Herunterfahren ausgelöst. Prüfe die aktuelle Auswahl und bestätige einen neuen Versuch.'
+             'Shutdown.Busy' = 'Ein Systemvorgang läuft oder die Systemfunktionen sind nicht bereit. Es wurde kein Herunterfahren ausgelöst. Warte, bis der Vorgang oder die Aktualisierung abgeschlossen ist, und versuche es erneut.'
+             'Shutdown.DispatchFailed' = 'Der Befehl zum Herunterfahren ist fehlgeschlagen. Erfolgreiches Herunterfahren ist nicht bestätigt. Prüfe vor einem erneuten Versuch das aktuelle Startziel.'
+             'Shutdown.OutcomeUnknown' = 'Herunterfahren nicht bestätigt'
+             'Shutdown.OutcomeMessage' = 'Herunterfahren wurde bei Windows angefordert, aber die Anwendung läuft weiterhin. Prüfe Windows und das aktuelle Startziel vor einem erneuten Versuch.'
             'Maintenance.Menu.Generic' = 'Systemfunktionen…'
             'Maintenance.Menu.Reinitializing' = 'Systemfunktionen werden neu initialisiert…'
             'Maintenance.Menu.Repairing' = 'Systemfunktionen werden repariert…'
@@ -4220,7 +4262,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '1.10.8.0'
+$script:AppVersion = '1.10.9.0'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -4232,6 +4274,9 @@ $script:BootNextSelectionResultPath = $null
 $script:BootNextSelectionProcess = $null
 $script:BootNextSelectionTimer = $null
 $script:RestartButton = $null
+$script:RestartMenuButton = $null
+$script:PowerActionMenu = $null
+$script:PowerActionMenuActive = $false
 $script:RestartVerification = $null
 $script:NextBootFirmwareReadVerified = $false
 $script:LastStatusText = ''
@@ -5191,13 +5236,15 @@ function Initialize-LenovoMenuAppearance {
     $Menu.Add_Opening({
         try {
             $script:LenovoDpiMenuPaintRecorded[$this] = $false
-            $screen = [System.Windows.Forms.Screen]::FromPoint([System.Windows.Forms.Cursor]::Position)
+            $screen = if ($this.Name -eq 'LenovoPowerActionMenu' -and $script:RestartMenuButton) {
+                [System.Windows.Forms.Screen]::FromControl($script:RestartMenuButton)
+            } else { [System.Windows.Forms.Screen]::FromPoint([System.Windows.Forms.Cursor]::Position) }
             $factor = (Get-LenovoUiCoordinateScale -Screen $screen).Factor
             [void](Set-LenovoMenuDpiLayout -Menu $this -Scale ([double]$factor))
             $this.Region = $null
             [LenovoMenuLayout]::PrepareItems($this)
             [LenovoMenuChrome]::Apply($this)
-            Write-LenovoDpiWindowEvent -Control $this -Role $(if ($this.OwnerItem) { 'submenu' } else { 'tray-root' }) -Phase 'opening' -Screen $screen -RequestedScale ([double]$factor)
+            Write-LenovoDpiWindowEvent -Control $this -Role $(if ($this.Name -eq 'LenovoPowerActionMenu') { 'power-menu' } elseif ($this.OwnerItem) { 'submenu' } else { 'tray-root' }) -Phase 'opening' -Screen $screen -RequestedScale ([double]$factor)
         } catch { }
     })
     $Menu.Add_Opened({
@@ -5205,7 +5252,7 @@ function Initialize-LenovoMenuAppearance {
             $this.Region = $null
             [LenovoMenuChrome]::Apply($this)
             [LenovoMenuLayout]::PrepareItems($this)
-            Write-LenovoDpiWindowEvent -Control $this -Role $(if ($this.OwnerItem) { 'submenu' } else { 'tray-root' }) -Phase 'opened'
+            Write-LenovoDpiWindowEvent -Control $this -Role $(if ($this.Name -eq 'LenovoPowerActionMenu') { 'power-menu' } elseif ($this.OwnerItem) { 'submenu' } else { 'tray-root' }) -Phase 'opened'
         } catch { }
     })
     $Menu.Add_Paint({
@@ -5213,7 +5260,7 @@ function Initialize-LenovoMenuAppearance {
         try {
             if ($sender.Visible -and -not $script:LenovoDpiMenuPaintRecorded[$sender]) {
                 $script:LenovoDpiMenuPaintRecorded[$sender] = $true
-                Write-LenovoDpiWindowEvent -Control $sender -Role $(if ($sender.OwnerItem) { 'submenu' } else { 'tray-root' }) -Phase 'paint' -PaintDpiX $paintArgs.Graphics.DpiX -PaintDpiY $paintArgs.Graphics.DpiY
+                Write-LenovoDpiWindowEvent -Control $sender -Role $(if ($sender.Name -eq 'LenovoPowerActionMenu') { 'power-menu' } elseif ($sender.OwnerItem) { 'submenu' } else { 'tray-root' }) -Phase 'paint' -PaintDpiX $paintArgs.Graphics.DpiX -PaintDpiY $paintArgs.Graphics.DpiY
             }
         } catch { }
     })
@@ -8190,6 +8237,11 @@ function Update-PopupLocalePresentation {
         if ($script:RefreshButton) { $script:RefreshButton.AccessibleName = Get-LocalizedString -Key 'Action.RefreshBootTargets' }
         if ($script:HeaderStatusLabel) { $script:HeaderStatusLabel.AccessibleDescription = Get-LocalizedString -Key 'Popup.HeaderUpdateAccessible' }
         if ($script:RestartUseDefaultButton) { $script:RestartUseDefaultButton.AccessibleName = $script:RestartUseDefaultButton.Text }
+        if ($script:RestartMenuButton -and -not $script:RestartMenuButton.IsDisposed) {
+            $script:RestartMenuButton.AccessibleName = Get-LocalizedString -Key 'Action.PowerOptions'
+            $script:RestartMenuButton.AccessibleDescription = Get-LocalizedString -Key 'Tooltip.PowerOptions'
+            if ($script:BootTypeToolTip) { $script:BootTypeToolTip.SetToolTip($script:RestartMenuButton,$script:RestartMenuButton.AccessibleDescription) }
+        }
         if ($script:BootTypeToolTip) {
             if ($script:RefreshButton) { $script:BootTypeToolTip.SetToolTip($script:RefreshButton,(Get-LocalizedString -Key 'Action.RefreshBootTargets')) }
             foreach ($name in @('ManageEntriesButton','RestartActionButton','SettingsPanel','DefaultPanel')) {
@@ -9965,7 +10017,8 @@ function Show-LenovoManageResetDialog {
 }
 
 function Show-LenovoRestartDialog {
-    param([Parameter(Mandatory=$true)][string]$TargetName)
+    param([Parameter(Mandatory=$true)][string]$TargetName,[ValidateSet('Restart','Shutdown')][string]$Action='Restart')
+    $isShutdown = $Action -eq 'Shutdown'
 
     $form = New-Object System.Windows.Forms.Form
     $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
@@ -9983,7 +10036,7 @@ function Show-LenovoRestartDialog {
     $root.BackColor = [Drawing.Color]::FromArgb(22, 22, 22)
     $form.Controls.Add($root)
 
-    $title = New-Label -Text (Get-LocalizedString -Key 'Restart.DialogTitle') -Font (New-Object Drawing.Font('Segoe UI', 11, [Drawing.FontStyle]::Bold)) `
+    $title = New-Label -Text $(if ($isShutdown) { Get-LocalizedString -Key 'Shutdown.DialogTitle' } else { Get-LocalizedString -Key 'Restart.DialogTitle' }) -Font (New-Object Drawing.Font('Segoe UI', 11, [Drawing.FontStyle]::Bold)) `
         -ForeColor $script:ColorPrimary -X 18 -Y 12 -Width 330 -Height 24
     $root.Controls.Add($title)
 
@@ -9995,15 +10048,15 @@ function Show-LenovoRestartDialog {
 
     $glyph = [LenovoStatusIcon]::new([LenovoStatusKind]::Warning,24,30)
     $glyph.Bounds = [Drawing.Rectangle]::new(18,58,30,34)
-    $glyph.AccessibleName = Get-LocalizedString -Key 'Restart.Question'
+    $glyph.AccessibleName = if ($isShutdown) { Get-LocalizedString -Key 'Shutdown.Question' } else { Get-LocalizedString -Key 'Restart.Question' }
     $glyph.AccessibleDescription = $TargetName
     $root.Controls.Add($glyph)
 
-    $question = New-Label -Text (Get-LocalizedString -Key 'Restart.Question') -Font (New-Object Drawing.Font('Segoe UI', 10.0, [Drawing.FontStyle]::Bold)) `
+    $question = New-Label -Text $(if ($isShutdown) { Get-LocalizedString -Key 'Shutdown.Question' } else { Get-LocalizedString -Key 'Restart.Question' }) -Font (New-Object Drawing.Font('Segoe UI', 10.0, [Drawing.FontStyle]::Bold)) `
         -ForeColor $script:ColorPrimary -X 54 -Y 58 -Width 340 -Height 24
     $root.Controls.Add($question)
 
-    $targetCaption = New-Label -Text (Get-LocalizedString -Key 'Restart.NextTarget') -Font (New-Object Drawing.Font('Segoe UI', 9.0, [Drawing.FontStyle]::Bold)) `
+    $targetCaption = New-Label -Text $(if ($isShutdown) { Get-LocalizedString -Key 'Shutdown.NextTarget' } else { Get-LocalizedString -Key 'Restart.NextTarget' }) -Font (New-Object Drawing.Font('Segoe UI', 9.0, [Drawing.FontStyle]::Bold)) `
         -ForeColor ([Drawing.Color]::FromArgb(145,145,145)) -X 54 -Y 92 -Width 330 -Height 18
     $root.Controls.Add($targetCaption)
 
@@ -10029,7 +10082,7 @@ function Show-LenovoRestartDialog {
     $root.Controls.Add($cancel)
 
     $restart = New-Object LenovoActionButton
-    $restart.Text = Get-LocalizedString -Key 'Restart.Action'
+    $restart.Text = if ($isShutdown) { Get-LocalizedString -Key 'Shutdown.Action' } else { Get-LocalizedString -Key 'Restart.Action' }
     $restart.Font = New-Object Drawing.Font('Segoe UI', 9.5, [Drawing.FontStyle]::Bold)
     $restart.ForeColor = [Drawing.Color]::White
     $restart.BackColor = $script:ColorAccent
@@ -10050,13 +10103,21 @@ function Show-LenovoRestartDialog {
     $target.AccessibleDescription=$TargetName
     $target.AutoEllipsis=$false
     $targetBlock=New-LenovoDialogInformationBlock -Name 'DialogValueBlock' -Caption $targetCaption -Value $target -Surface ([Drawing.Color]::FromArgb(48,40,29)) -Accent $script:ColorWarning
-    $form.AcceptButton = $restart
+    $content = @($question,$targetBlock)
+    if ($isShutdown) {
+        $note = New-Label -Text (Get-LocalizedString -Key 'Shutdown.Note') -Font (New-Object Drawing.Font('Segoe UI', 9.0, [Drawing.FontStyle]::Regular)) -ForeColor $script:ColorSecondary -X 18 -Y 140 -Width 390 -Height 38
+        $note.Name = 'DialogShutdownNote'
+        $content += $note
+    }
+    $form.AcceptButton = if ($isShutdown) { $cancel } else { $restart }
     $form.CancelButton = $cancel
-    Initialize-LenovoRegularDialog -Form $form -Root $root -Title $title -Divider $divider -Glyph $glyph -Content @($question,$targetBlock) -Buttons @($cancel,$restart)
+    Initialize-LenovoRegularDialog -Form $form -Root $root -Title $title -Divider $divider -Glyph $glyph -Content $content -Buttons @($cancel,$restart)
+    if ($isShutdown) { $form.ActiveControl = $cancel }
 
     try {
         $owner = Get-LenovoDialogOwner
-        Prepare-LenovoDialogDpiLayout -Form $form -Owner $owner -Role 'restart-confirmation'
+        if ($isShutdown) { Prepare-LenovoDialogDpiLayout -Form $form -Owner $owner -Role 'shutdown-confirmation' }
+        else { Prepare-LenovoDialogDpiLayout -Form $form -Owner $owner -Role 'restart-confirmation' }
         return (Show-LenovoOwnedDialog -Form $form -Owner $owner)
     }
     finally {
@@ -11082,7 +11143,9 @@ function Update-RestartTargetUi {
     # may be presented as newly confirmed until both readbacks complete.
     if (-not $script:RestartTargetLabel -or $script:RestartTargetLabel.IsDisposed) { return }
     if ($script:RestartVerification) {
-        $label=Get-LocalizedString -Key $(if ($script:RestartVerification.Stage -eq 'waiting-refresh') { 'Restart.WaitingRefreshStatus' } elseif ($script:RestartVerification.Stage -in @('dispatching','requested')) { 'Restart.RequestedStatus' } else { 'Restart.VerifyingStatus' })
+        $prefix=if ($script:RestartVerification.Action -eq 'Shutdown') { 'Shutdown' } else { 'Restart' }
+        $suffix=if ($script:RestartVerification.Stage -eq 'waiting-refresh') { 'WaitingRefreshStatus' } elseif ($script:RestartVerification.Stage -in @('dispatching','requested')) { 'RequestedStatus' } else { 'VerifyingStatus' }
+        $label=Get-LocalizedString -Key ($prefix+'.'+$suffix)
         $script:RestartTargetLabel.Text=$label
         $script:RestartTargetLabel.ForeColor=$script:ColorSecondary
         $script:RestartTargetLabel.AccessibleName=$label
@@ -11160,12 +11223,19 @@ function Update-RestartTargetUi {
         # never from a second DPI conversion. This reapplies after rescaling.
         $scale = [double]$script:RestartButton.Parent.Width / 390.0
         $x = if ($canApply) { 229 } else { 16 }
-        $w = if ($canApply) { 145 } else { 358 }
-        $script:RestartButton.Bounds = [Drawing.Rectangle]::new(
-            [int][Math]::Round($x*$scale),
-            [int][Math]::Round(30*$scale),
-            [Math]::Max(1,[int][Math]::Round($w*$scale)),
-            [Math]::Max(1,[int][Math]::Round(31*$scale)))
+        $left = [int][Math]::Round($x*$scale)
+        $split = [int][Math]::Round(342*$scale)
+        $right = [int][Math]::Round(374*$scale)
+        $top = [int][Math]::Round(30*$scale)
+        $height = [Math]::Max(1,[int][Math]::Round(31*$scale))
+        $hasMenu = $script:RestartMenuButton -and -not $script:RestartMenuButton.IsDisposed -and $script:RestartMenuButton.Parent -eq $script:RestartButton.Parent
+        $edge = if ($hasMenu) { $split } else { $right }
+        $script:RestartButton.Bounds = [Drawing.Rectangle]::new($left,$top,([Math]::Max(1,$edge-$left)),$height)
+        $script:RestartButton.Text = Get-LocalizedString -Key $(if ($canApply -and $hasMenu) { 'Restart.Action' } else { 'Action.RestartWindows' })
+        $script:RestartButton.AccessibleName = Get-LocalizedString -Key 'Action.RestartWindows'
+        if ($hasMenu) {
+            $script:RestartMenuButton.Bounds = [Drawing.Rectangle]::new($split,$top,([Math]::Max(1,$right-$split)),$height)
+        }
     }
     Update-BootNextRestartInterlock
 }
@@ -11176,7 +11246,13 @@ function Restart-Windows {
     Start-VerifiedRestart -ExpectedGuid $script:SelectedGuid -ExpectedVerified ([bool]$script:NextBootFirmwareReadVerified)
 }
 
-# LBS-287: one explicit, unelevated restart admission owner. Two independent
+function Shutdown-Windows {
+    if ($script:BootNextPendingGuid) { return }
+    if ($script:DefaultTargetChangePending) { return }
+    Start-VerifiedRestart -ExpectedGuid $script:SelectedGuid -ExpectedVerified ([bool]$script:NextBootFirmwareReadVerified) -Action Shutdown
+}
+
+# LBS-287/LBS-297: one explicit, unelevated power-action admission owner. Two independent
 # protected readbacks; never use the observed selection as the expected intent.
 # Existing background worker/timer infrastructure is reused only while active.
 
@@ -11212,10 +11288,18 @@ function Get-RestartIntentDisplayName {
     return (Get-LocalizedString -Key 'Settings.DefaultTargetUnavailable')
 }
 
+# Restart and shutdown share the same reservation, readbacks and cancellation.
+# Only the fixed action identity controls wording and final command dispatch.
+function Get-PowerActionLocalizedString {
+    param($Context,[string]$Suffix,$Values)
+    $prefix=if ($Context.Action -eq 'Shutdown') { 'Shutdown' } else { 'Restart' }
+    return (Get-LocalizedString -Key ($prefix+'.'+$Suffix) -Values $Values)
+}
+
 function Write-RestartVerificationEvent {
     param($Context,[string]$Outcome,[bool]$Success,$Evidence,[bool]$Dispatched=$false,$Failure=$null)
-    Write-RuntimeDiagnosticEvent -Event 'RESTART_VERIFICATION' -Stage ([string]$Context.Stage) -Success $Success -ErrorRecord $Failure -Level $(if ($Success) { 'info' } else { 'warning' }) -Data (New-RuntimeDiagnosticData @{
-        requestId=[string]$Context.Id; expectedGuid=[string]$Context.ExpectedGuid
+    Write-RuntimeDiagnosticEvent -Event $(if ($Context.Action -eq 'Shutdown') { 'SHUTDOWN_VERIFICATION' } else { 'RESTART_VERIFICATION' }) -Stage ([string]$Context.Stage) -Success $Success -ErrorRecord $Failure -Level $(if ($Success) { 'info' } else { 'warning' }) -Data (New-RuntimeDiagnosticData @{
+        requestId=[string]$Context.Id; action=[string]$Context.Action; expectedGuid=[string]$Context.ExpectedGuid
         observedGuid=if ($Evidence) { [string]$Evidence.Guid } else { $null }
         observedUtc=if ($Evidence) { $Evidence.ObservedUtc } else { $null }
         outcome=$Outcome; blocker=[string]$Context.Blocker; confirmed=[bool]$Context.Confirmed; dispatched=$Dispatched
@@ -11280,22 +11364,22 @@ function Set-RestartObservedState {
 function Fail-RestartVerification {
     param($Context,[string]$Outcome,$Evidence=$null,$Failure=$null)
     Write-RestartVerificationEvent -Context $Context -Outcome $Outcome -Success $false -Evidence $Evidence -Failure $Failure
-    $message=Get-LocalizedString -Key 'Restart.VerificationFailed'
+    $message=Get-PowerActionLocalizedString -Context $Context -Suffix 'VerificationFailed'
     if ($Outcome -in @('mismatch','refresh-intent-changed') -and $Evidence -and [string]$Context.ExpectedGuid -ne [string]$Evidence.Guid) {
-        $message=Get-LocalizedString -Key 'Restart.TargetChanged' -Values @{
+        $message=Get-PowerActionLocalizedString -Context $Context -Suffix 'TargetChanged' -Values @{
             Expected=$Context.TargetName; Observed=(Get-RestartIntentDisplayName -Guid $Evidence.Guid)
         }
     } elseif ($Outcome -eq 'admission-changed') {
-        $message=Get-LocalizedString -Key 'Restart.Busy'
+        $message=Get-PowerActionLocalizedString -Context $Context -Suffix 'Busy'
     } elseif ($Outcome -in @('refresh-failed','refresh-timeout')) {
-        $message=Get-LocalizedString -Key 'Restart.RefreshNotCompleted'
+        $message=Get-PowerActionLocalizedString -Context $Context -Suffix 'RefreshNotCompleted'
     }
     if ($Outcome -eq 'mismatch') { Set-RestartObservedState -Evidence $Evidence }
     elseif ($Outcome -notin @('admission-changed','refresh-intent-changed','refresh-timeout')) { Set-RestartObservedState -Evidence $null }
-    $script:LastStatusText=Get-LocalizedString -Key 'Restart.BlockedStatus'
+    $script:LastStatusText=Get-PowerActionLocalizedString -Context $Context -Suffix 'BlockedStatus'
     Stop-RestartVerification
     if (-not $script:ExitRequested -and -not $script:ActiveOwnedDialog -and -not $script:ActiveAuxiliaryPopup -and -not $script:PreferencesUiActive) {
-        Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Restart.FailedTitle') -Heading (Get-LocalizedString -Key 'Restart.BlockedStatus') -Message $message -Kind Warning
+        Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'BlockedStatus') -Message $message -Kind Warning
     }
 }
 
@@ -11314,10 +11398,10 @@ function Start-RestartVerificationPhase {
 }
 
 function Start-VerifiedRestart {
-    param([AllowNull()][string]$ExpectedGuid,[bool]$ExpectedVerified)
+    param([AllowNull()][string]$ExpectedGuid,[bool]$ExpectedVerified,[ValidateSet('Restart','Shutdown')][string]$Action='Restart')
     if ($script:RestartVerification) { return }
     $context=[pscustomobject]@{
-        Id=[guid]::NewGuid().ToString('N');ExpectedGuid=$ExpectedGuid;TargetName=''
+        Id=[guid]::NewGuid().ToString('N');Action=$Action;ExpectedGuid=$ExpectedGuid;TargetName=''
         Stage='admission';Confirmed=$false;Baseline=$null;ConfirmedOrder=$null;StartedUtc=[datetime]::MinValue
         Process=$null;Timer=$null;ResultPath=$null;DispatchUtc=$null;WaitingProcess=$null;Blocker=''
     }
@@ -11325,7 +11409,7 @@ function Start-VerifiedRestart {
     if ($context.Blocker) {
         Write-RestartVerificationEvent -Context $context -Outcome 'admission-changed' -Success $false
         if (-not $script:ActiveOwnedDialog -and -not $script:ActiveAuxiliaryPopup -and -not $script:PreferencesUiActive) {
-            Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Restart.FailedTitle') -Heading (Get-LocalizedString -Key 'Restart.BlockedStatus') -Message (Get-LocalizedString -Key 'Restart.Busy') -Kind Warning
+            Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'BlockedStatus') -Message (Get-PowerActionLocalizedString -Context $Context -Suffix 'Busy') -Kind Warning
         }
         return
     }
@@ -11336,7 +11420,7 @@ function Start-VerifiedRestart {
         [string]$ExpectedGuid -ne [string]$script:SelectedGuid -or
         ($ExpectedGuid -and (-not $normalized -or -not (Get-EntryByGuid $normalized) -or -not (Get-TaskBrokerTarget -Guid $normalized)))) {
         Write-RestartVerificationEvent -Context $context -Outcome 'unknown-intent' -Success $false
-        Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Restart.FailedTitle') -Heading (Get-LocalizedString -Key 'Restart.BlockedStatus') -Message (Get-LocalizedString -Key 'Restart.VerificationFailed') -Kind Warning
+        Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'BlockedStatus') -Message (Get-PowerActionLocalizedString -Context $Context -Suffix 'VerificationFailed') -Kind Warning
         return
     }
     $context.ExpectedGuid=$normalized
@@ -11408,15 +11492,26 @@ function Complete-RestartRefreshWait {
     } catch { Fail-RestartVerification -Context $context -Outcome 'read-failed' -Failure $_ }
 }
 
-function Invoke-RestartDispatch {
-    # Fixed existing unelevated route; no caller-controlled command or options.
+function New-PowerActionStartInfo {
+    param([Parameter(Mandatory=$true)][ValidateSet('Restart','Shutdown')][string]$Action)
+    # Fixed unelevated routes; no caller-controlled command, flags or timeout.
     $psi=New-Object Diagnostics.ProcessStartInfo
     $psi.FileName=Join-Path $env:SystemRoot 'System32\shutdown.exe'
-    $psi.Arguments='/r /t 0'
+    $psi.Arguments=if ($Action -eq 'Shutdown') { '/s /t 0' } else { '/r /t 0' }
     $psi.UseShellExecute=$false
     $psi.CreateNoWindow=$true
-    $process=[Diagnostics.Process]::Start($psi)
+    return $psi
+}
+
+function Invoke-RestartDispatch {
+    $process=[Diagnostics.Process]::Start((New-PowerActionStartInfo -Action Restart))
     if (-not $process) { throw 'Windows restart process could not start.' }
+    return $process
+}
+
+function Invoke-ShutdownDispatch {
+    $process=[Diagnostics.Process]::Start((New-PowerActionStartInfo -Action Shutdown))
+    if (-not $process) { throw 'Windows shutdown process could not start.' }
     return $process
 }
 
@@ -11430,21 +11525,21 @@ function Complete-RestartDispatch {
             $code=$Context.Process.ExitCode
             $Context.Process.Dispose()
             $Context.Process=$null
-            Write-RuntimeDiagnosticEvent -Event 'RESTART_REQUEST' -Stage 'dispatch' -Success ($code -eq 0) -Data (New-RuntimeDiagnosticData @{
-                confirmed=$true; targetGuid=$Context.ExpectedGuid; requestId=$Context.Id; dispatched=$true; exitCode=$code
+            Write-RuntimeDiagnosticEvent -Event $(if ($Context.Action -eq 'Shutdown') { 'SHUTDOWN_REQUEST' } else { 'RESTART_REQUEST' }) -Stage 'dispatch' -Success ($code -eq 0) -Data (New-RuntimeDiagnosticData @{
+                confirmed=$true; action=$Context.Action; targetGuid=$Context.ExpectedGuid; requestId=$Context.Id; dispatched=$true; exitCode=$code
             }) -Level $(if ($code -eq 0) { 'info' } else { 'error' })
-            if ($code -ne 0) { throw 'Windows restart command returned failure.' }
+            if ($code -ne 0) { throw 'Windows power-action command returned failure.' }
             $Context.Stage='requested'
         }
         if (([datetime]::UtcNow-$Context.DispatchUtc).TotalSeconds -ge 30) {
-            Write-RestartVerificationEvent -Context $Context -Outcome 'restart-outcome-unconfirmed' -Success $false -Dispatched $true
+            Write-RestartVerificationEvent -Context $Context -Outcome $(if ($Context.Action -eq 'Shutdown') { 'shutdown-outcome-unconfirmed' } else { 'restart-outcome-unconfirmed' }) -Success $false -Dispatched $true
             Stop-RestartVerification
-            Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Restart.FailedTitle') -Heading (Get-LocalizedString -Key 'Restart.OutcomeUnknown') -Message (Get-LocalizedString -Key 'Restart.OutcomeMessage') -Kind Warning
+            Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'OutcomeUnknown') -Message (Get-PowerActionLocalizedString -Context $Context -Suffix 'OutcomeMessage') -Kind Warning
         }
     } catch {
         Write-RestartVerificationEvent -Context $Context -Outcome 'dispatch-failed' -Success $false -Dispatched $true -Failure $_
         Stop-RestartVerification
-        Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Restart.FailedTitle') -Heading (Get-LocalizedString -Key 'Restart.FailedHeading') -Message (Get-LocalizedString -Key 'Restart.DispatchFailed') -Kind Error
+        Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedHeading') -Message (Get-PowerActionLocalizedString -Context $Context -Suffix 'DispatchFailed') -Kind Error
     }
 }
 
@@ -11488,10 +11583,12 @@ function Complete-RestartVerification {
             Set-RestartObservedState -Evidence $evidence
             $context.ConfirmedOrder=$evidence.DisplayOrder -join '|'
             $context.Stage='confirming'
-            $choice=Show-LenovoRestartDialog -TargetName $context.TargetName
+            $choice=if ($context.Action -eq 'Shutdown') {
+                Show-LenovoRestartDialog -TargetName $context.TargetName -Action Shutdown
+            } else { Show-LenovoRestartDialog -TargetName $context.TargetName }
             if ($choice -ne [Windows.Forms.DialogResult]::Yes) {
                 Write-RestartVerificationEvent -Context $context -Outcome 'cancelled' -Success $true -Evidence $evidence
-                Write-RuntimeDiagnosticEvent -Event 'RESTART_REQUEST' -Stage 'restart' -Success $true -Data (New-RuntimeDiagnosticData @{confirmed=$false;targetGuid=$context.ExpectedGuid;dispatched=$false;requestId=$context.Id})
+                Write-RuntimeDiagnosticEvent -Event $(if ($context.Action -eq 'Shutdown') { 'SHUTDOWN_REQUEST' } else { 'RESTART_REQUEST' }) -Stage ($context.Action.ToLowerInvariant()) -Success $true -Data (New-RuntimeDiagnosticData @{confirmed=$false;action=$context.Action;targetGuid=$context.ExpectedGuid;dispatched=$false;requestId=$context.Id})
                 Stop-RestartVerification
                 return
             }
@@ -11512,14 +11609,18 @@ function Complete-RestartVerification {
         $context.Stage='dispatching'
         $context.DispatchUtc=[datetime]::UtcNow
         try {
-            $context.Process=Invoke-RestartDispatch
+            $context.Process=switch ($context.Action) {
+                'Restart' { Invoke-RestartDispatch }
+                'Shutdown' { Invoke-ShutdownDispatch }
+                default { throw 'Invalid power-action identity.' }
+            }
         } catch {
             Write-RestartVerificationEvent -Context $context -Outcome 'dispatch-not-started' -Success $false -Evidence $evidence -Failure $_
             Stop-RestartVerification
-            Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Restart.FailedTitle') -Heading (Get-LocalizedString -Key 'Restart.FailedHeading') -Message (Get-LocalizedString -Key 'Restart.DispatchFailed') -Kind Error
+            Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedHeading') -Message (Get-PowerActionLocalizedString -Context $Context -Suffix 'DispatchFailed') -Kind Error
             return
         }
-        Write-RestartVerificationEvent -Context $context -Outcome 'restart-requested' -Success $true -Evidence $evidence -Dispatched $true
+        Write-RestartVerificationEvent -Context $context -Outcome $(if ($context.Action -eq 'Shutdown') { 'shutdown-requested' } else { 'restart-requested' }) -Success $true -Evidence $evidence -Dispatched $true
         $context.Timer=New-BackgroundRefreshCompletionTimer -TickAction { Complete-RestartVerification }
         $context.Timer.Start()
         Update-RestartTargetUi
@@ -11528,7 +11629,7 @@ function Complete-RestartVerification {
             if ($context.Stage -eq 'dispatching') {
                 Write-RestartVerificationEvent -Context $context -Outcome 'dispatch-observation-failed' -Success $false -Dispatched $true -Failure $_
                 Stop-RestartVerification
-                Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Restart.FailedTitle') -Heading (Get-LocalizedString -Key 'Restart.OutcomeUnknown') -Message (Get-LocalizedString -Key 'Restart.OutcomeMessage') -Kind Warning
+                Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'OutcomeUnknown') -Message (Get-PowerActionLocalizedString -Context $Context -Suffix 'OutcomeMessage') -Kind Warning
             } else { Fail-RestartVerification -Context $context -Outcome 'read-failed' -Failure $_ }
         }
     }
@@ -13766,6 +13867,13 @@ function Update-BootNextRestartInterlock {
     $pending = [bool]($script:BootNextPendingGuid -or $script:DefaultTargetChangePending -or $script:RestartVerification)
     if ($script:RestartButton -and -not $script:RestartButton.IsDisposed) {
         $script:RestartButton.Enabled = -not $pending
+    }
+    if ($script:RestartMenuButton -and -not $script:RestartMenuButton.IsDisposed) {
+        $script:RestartMenuButton.Enabled = -not $pending
+        $script:RestartMenuButton.TabStop = -not $pending
+        if ($pending -and $script:PowerActionMenu -and -not $script:PowerActionMenu.IsDisposed -and $script:PowerActionMenu.Visible) {
+            $script:PowerActionMenu.Close()
+        }
     }
     if ($script:RestartUseDefaultButton -and -not $script:RestartUseDefaultButton.IsDisposed -and $pending) {
         # The separate one-time action is never available during readback.
@@ -18282,6 +18390,68 @@ function Add-PopupSettingsSection {
     $Root.Controls.Add($settingsDivider)
 }
 
+# LBS-297: a native, owner-anchored one-action menu; opening and dismissal
+# never request a power action. The existing restart admission owns execution.
+function Show-PowerActionMenu {
+    param([Windows.Forms.Control]$Owner)
+    if (-not $Owner -or $Owner.IsDisposed -or -not $Owner.Visible -or -not $Owner.Enabled -or
+        $script:RestartVerification -or $script:BootNextPendingGuid -or $script:DefaultTargetChangePending -or
+        $script:ActiveOwnedDialog -or $script:ActiveAuxiliaryPopup -or $script:IsManageEntriesMode) { return }
+    if ($script:PowerActionMenu -and -not $script:PowerActionMenu.IsDisposed -and $script:PowerActionMenu.Visible) {
+        $script:PowerActionMenu.Close([Windows.Forms.ToolStripDropDownCloseReason]::Keyboard)
+        return
+    }
+    if (-not $script:PowerActionMenu -or $script:PowerActionMenu.IsDisposed) {
+        $menu = New-Object LenovoContextMenuStrip
+        $menu.Name = 'LenovoPowerActionMenu'
+        $menu.TargetWidth = 216
+        $menu.AutoClose = $true
+        $item = New-Object Windows.Forms.ToolStripMenuItem
+        $item.Name = 'ShutdownWindowsMenuItem'
+        $item.Padding = New-LenovoSubmenuActionPadding
+        [void]$menu.Items.Add($item)
+        Initialize-LenovoMenuAppearance -Menu $menu
+        $menu.Add_Closed({
+            param($sender,$eventArgs)
+            $script:PowerActionMenuActive = $false
+            $button = $script:RestartMenuButton
+            if (-not $button -or $button.IsDisposed -or -not $button.Visible) { return }
+            $form = $button.FindForm()
+            if (-not $form -or $form.IsDisposed -or -not $form.Visible) { return }
+            if ($eventArgs.CloseReason -in @([Windows.Forms.ToolStripDropDownCloseReason]::Keyboard,[Windows.Forms.ToolStripDropDownCloseReason]::ItemClicked)) {
+                $form.Activate()
+                if ($button.CanFocus) { [void]$button.Focus() }
+            } elseif ($eventArgs.CloseReason -eq [Windows.Forms.ToolStripDropDownCloseReason]::AppFocusChange -or
+                ($eventArgs.CloseReason -eq [Windows.Forms.ToolStripDropDownCloseReason]::AppClicked -and -not $form.Bounds.Contains([Windows.Forms.Cursor]::Position))) {
+                if (-not $form.ContainsFocus) { $form.Hide() }
+            }
+        })
+        $item.Add_Click({
+            $button = $script:RestartMenuButton
+            if (-not $button -or $button.IsDisposed -or -not $button.Enabled -or -not $button.Visible) { return }
+            if ($script:PowerActionMenu -and $script:PowerActionMenu.Visible) {
+                $script:PowerActionMenu.Close([Windows.Forms.ToolStripDropDownCloseReason]::ItemClicked)
+            }
+            Shutdown-Windows
+        })
+        $script:PowerActionMenu = $menu
+    }
+    $menu = $script:PowerActionMenu
+    $menu.Items[0].Text = Get-LocalizedString -Key 'Action.ShutdownWindows'
+    $menu.Items[0].AccessibleName = $menu.Items[0].Text
+    $script:PowerActionMenuActive = $true
+    try {
+        $screen = [Windows.Forms.Screen]::FromControl($Owner)
+        $scale = (Get-LenovoUiCoordinateScale -Screen $screen).Factor
+        [void](Set-LenovoMenuDpiLayout -Menu $menu -Scale ([double]$scale))
+        $menu.Show($Owner,[Drawing.Point]::new($Owner.Width,0),[Windows.Forms.ToolStripDropDownDirection]::AboveLeft)
+    }
+    catch {
+        Write-RuntimeDiagnosticEvent -Event 'POWER_ACTION_MENU' -Stage 'opening' -Success $false -ErrorRecord $_ -Level warning
+    }
+    finally { if (-not $menu.Visible) { $script:PowerActionMenuActive = $false } }
+}
+
 function Add-PopupRestartSection {
     param([Parameter(Mandatory=$true)]$Root)
 
@@ -18303,7 +18473,7 @@ function Add-PopupRestartSection {
     $restartButton.FlatAppearance.MouseOverBackColor = $script:ColorSelectedRow
     $restartButton.FlatAppearance.MouseDownBackColor = [Drawing.Color]::FromArgb(58, 27, 25)
     $restartButton.Location = New-Object Drawing.Point(16, 30)
-    $restartButton.Size = New-Object Drawing.Size(358, 31)
+    $restartButton.Size = New-Object Drawing.Size(326, 31)
     $restartButton.Cursor = [System.Windows.Forms.Cursors]::Hand
     # The native Flat adapter paints disabled text nearly black on dark surfaces.
     # Only replace disabled foreground ink, leaving the real WinForms gates,
@@ -18331,6 +18501,37 @@ function Add-PopupRestartSection {
     $script:RestartButton = $restartButton
     $restartPanel.Controls.Add($restartButton)
     if ($script:BootTypeToolTip) { $script:BootTypeToolTip.SetToolTip($restartButton,(Get-LocalizedString -Key 'Tooltip.Restart')) }
+
+    $menuButton = New-Object LenovoActionButton
+    $menuButton.Name = 'RestartMenuButton'
+    $menuButton.Text = [string][char]0x2304
+    $menuButton.Font = New-Object Drawing.Font('Segoe UI Symbol', 11.0, [Drawing.FontStyle]::Regular)
+    $menuButton.ForeColor = $restartButton.ForeColor
+    $menuButton.BackColor = $restartButton.BackColor
+    $menuButton.FlatStyle = [Windows.Forms.FlatStyle]::Flat
+    $menuButton.FlatAppearance.BorderColor = $restartButton.FlatAppearance.BorderColor
+    $menuButton.FlatAppearance.BorderSize = 1
+    $menuButton.FlatAppearance.MouseOverBackColor = $restartButton.FlatAppearance.MouseOverBackColor
+    $menuButton.FlatAppearance.MouseDownBackColor = $restartButton.FlatAppearance.MouseDownBackColor
+    $menuButton.Location = [Drawing.Point]::new(342,30)
+    $menuButton.Size = [Drawing.Size]::new(32,31)
+    $menuButton.AccessibleName = Get-LocalizedString -Key 'Action.PowerOptions'
+    $menuButton.AccessibleDescription = Get-LocalizedString -Key 'Tooltip.PowerOptions'
+    $menuButton.AccessibleRole = [Windows.Forms.AccessibleRole]::ButtonMenu
+    $menuButton.Cursor = [Windows.Forms.Cursors]::Hand
+    $menuButton.TabIndex = 2
+    $menuButton.Add_Paint($pendingDisabledInkPainter)
+    $menuButton.Add_Click({ param($sender,$eventArgs) Show-PowerActionMenu -Owner $sender })
+    $menuButton.Add_Disposed({
+        if ([object]::ReferenceEquals($script:RestartMenuButton,$this)) {
+            if ($script:PowerActionMenu) { $script:PowerActionMenu.Dispose(); $script:PowerActionMenu=$null }
+            $script:PowerActionMenuActive=$false
+            $script:RestartMenuButton=$null
+        }
+    })
+    $restartPanel.Controls.Add($menuButton)
+    $script:RestartMenuButton = $menuButton
+    if ($script:BootTypeToolTip) { $script:BootTypeToolTip.SetToolTip($menuButton,$menuButton.AccessibleDescription) }
 
     # LBS-206 Layout C: the firmware-readback state is always passive and
     # precedes the explicit restart action. The one-time default control is
@@ -19434,6 +19635,13 @@ function Invoke-PopupEscapeDismissal {
         $EventArgs.Modifiers -ne [System.Windows.Forms.Keys]::None) { return }
     if (-not $Form.Visible -or -not $Form.ContainsFocus) { return }
 
+    if ($script:PowerActionMenuActive -and $script:PowerActionMenu -and $script:PowerActionMenu.Visible) {
+        $EventArgs.Handled = $true
+        $EventArgs.SuppressKeyPress = $true
+        $script:PowerActionMenu.Close([Windows.Forms.ToolStripDropDownCloseReason]::Keyboard)
+        return
+    }
+
     # Owned auxiliary forms and OLE drag have independent Escape/cleanup lifecycles.
     if ($script:ActiveAuxiliaryPopup -or $script:ActiveOwnedDialog) { return }
     if ($script:ManageActiveDragGuid -or $script:ManageDragLayout) { return }
@@ -19511,11 +19719,16 @@ function New-PopupForm {
     $form.Add_Deactivate({
         # The owned auxiliary Form is part of this popup's UI. The
         # ownership flag covers Deactivate before the child becomes visible.
-        if ($script:ActiveAuxiliaryPopup -or $script:ActiveOwnedDialog) { return }
+        if ($script:ActiveAuxiliaryPopup -or $script:ActiveOwnedDialog -or $script:PowerActionMenuActive) { return }
         $capabilities = Get-CurrentSystemFunctionsCapabilities
         if (-not $script:ExitRequested -and [string]$capabilities.State -ne 'Busy') { $this.Hide() }
     })
 
+    $form.Add_VisibleChanged({
+        if (-not $this.Visible -and $script:PowerActionMenu -and -not $script:PowerActionMenu.IsDisposed -and $script:PowerActionMenu.Visible) {
+            $script:PowerActionMenu.Close()
+        }
+    })
     return $form
 }
 function Position-Popup {

@@ -10,6 +10,13 @@ function Invoke-PopupEscapeDismissal {
         $EventArgs.Modifiers -ne [System.Windows.Forms.Keys]::None) { return }
     if (-not $Form.Visible -or -not $Form.ContainsFocus) { return }
 
+    if ($script:PowerActionMenuActive -and $script:PowerActionMenu -and $script:PowerActionMenu.Visible) {
+        $EventArgs.Handled = $true
+        $EventArgs.SuppressKeyPress = $true
+        $script:PowerActionMenu.Close([Windows.Forms.ToolStripDropDownCloseReason]::Keyboard)
+        return
+    }
+
     # Owned auxiliary forms and OLE drag have independent Escape/cleanup lifecycles.
     if ($script:ActiveAuxiliaryPopup -or $script:ActiveOwnedDialog) { return }
     if ($script:ManageActiveDragGuid -or $script:ManageDragLayout) { return }
@@ -87,11 +94,16 @@ function New-PopupForm {
     $form.Add_Deactivate({
         # The owned auxiliary Form is part of this popup's UI. The
         # ownership flag covers Deactivate before the child becomes visible.
-        if ($script:ActiveAuxiliaryPopup -or $script:ActiveOwnedDialog) { return }
+        if ($script:ActiveAuxiliaryPopup -or $script:ActiveOwnedDialog -or $script:PowerActionMenuActive) { return }
         $capabilities = Get-CurrentSystemFunctionsCapabilities
         if (-not $script:ExitRequested -and [string]$capabilities.State -ne 'Busy') { $this.Hide() }
     })
 
+    $form.Add_VisibleChanged({
+        if (-not $this.Visible -and $script:PowerActionMenu -and -not $script:PowerActionMenu.IsDisposed -and $script:PowerActionMenu.Visible) {
+            $script:PowerActionMenu.Close()
+        }
+    })
     return $form
 }
 function Position-Popup {
