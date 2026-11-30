@@ -422,6 +422,8 @@ public sealed class LenovoActionButton : Button
 {
     public bool InlineAction { get; set; }
     public bool PreserveSelection { get; set; }
+    // LBS-297: opt-in painted icon for the existing 32x31 design-unit segment.
+    public bool DrawDropdownTriangle { get; set; }
     private bool hovered, styled, keyPressed, mousePressed;
     private Color oldSurface, oldInk;
     // LBS-274: opt-in status feedback on the copy action only. Keep the
@@ -527,9 +529,31 @@ public sealed class LenovoActionButton : Button
     protected override void OnLostFocus(EventArgs e) {
         keyPressed=false; base.OnLostFocus(e); Invalidate();
     }
+    private void PaintDropdownTriangle(Graphics g) {
+        if (!DrawDropdownTriangle || ClientSize.Width < 4 || ClientSize.Height < 4) return;
+        // The popup has already scaled the native control bounds. Derive the
+        // physical icon from that same geometry, avoiding a second DPI multiplier.
+        float scale = Math.Max(0.1f, Math.Min(ClientSize.Width/32f, ClientSize.Height/31f));
+        float halfWidth = 6f*scale, halfHeight = 4f*scale;
+        float cx = (ClientSize.Width-1)/2f, cy = (ClientSize.Height-1)/2f;
+        Color ink = SystemInformation.HighContrast
+            ? (Enabled ? SystemColors.ControlText : SystemColors.GrayText)
+            : (Enabled ? ForeColor : Color.FromArgb(146,146,146));
+        System.Drawing.Drawing2D.GraphicsState saved = g.Save();
+        try {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (Brush brush = new SolidBrush(ink))
+                g.FillPolygon(brush, new PointF[] {
+                    new PointF(cx-halfWidth,cy-halfHeight),
+                    new PointF(cx+halfWidth,cy-halfHeight),
+                    new PointF(cx,cy+halfHeight)
+                });
+        } finally { g.Restore(saved); }
+    }
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e);
         DrawStatusFeedback(e.Graphics);
+        PaintDropdownTriangle(e.Graphics);
         if (!Enabled || !hovered || SystemInformation.HighContrast || keyPressed || mousePressed ||
             (Control.MouseButtons & System.Windows.Forms.MouseButtons.Left) != 0) return;
         if (InlineAction) LenovoInteractionPalette.DrawInlineUnderline(e.Graphics,ClientRectangle,Text,Font,TextAlign==ContentAlignment.MiddleLeft);
@@ -820,9 +844,14 @@ public sealed class LenovoMenuRenderer : ToolStripProfessionalRenderer
         return dd != null && dd.OwnerItem != null;
     }
 
+    private static bool IsPowerMenu(ToolStrip strip)
+    {
+        return strip != null && String.Equals(strip.Name, "LenovoPowerActionMenu", StringComparison.Ordinal);
+    }
+
     private static Rectangle FullRowBounds(ToolStripDropDown menu, ToolStripItem item)
     {
-        int inset = IsSubmenu(menu) ? 1 : 0;
+        int inset = IsPowerMenu(menu) ? Math.Max(1,menu.Padding.Left) : (IsSubmenu(menu) ? 1 : 0);
 
         // ToolStrip item render callbacks use an item-local Graphics origin.
         // Convert the DropDown client edges into that local coordinate system
@@ -889,9 +918,18 @@ public sealed class LenovoMenuRenderer : ToolStripProfessionalRenderer
         }
 
         bool submenu = IsSubmenu(dropDown);
+        bool powerMenu = IsPowerMenu(dropDown);
+        // ToolStripDropDownMenu normalizes its native Padding at layout time.
+        // Own the visible frame/margins in the renderer, not that coerced property.
+        LenovoContextMenuStrip power = powerMenu ? dropDown as LenovoContextMenuStrip : null;
+        float powerScale = power != null ? Math.Max(1f, power.TargetWidth/216f) : 1f;
+        int powerInset = Math.Max(2,(int)Math.Round(3f*powerScale));
+        Color surface = powerMenu
+            ? (SystemInformation.HighContrast ? SystemColors.Window : dropDown.BackColor)
+            : (submenu ? submenuBg : rootBg);
         GraphicsState ownerState = e.Graphics.Save();
         e.Graphics.ResetClip();
-        using (Brush bgBrush = new SolidBrush(submenu ? submenuBg : rootBg))
+        using (Brush bgBrush = new SolidBrush(surface))
             e.Graphics.FillRectangle(bgBrush, new Rectangle(Point.Empty, dropDown.ClientRectangle.Size));
 
         // v0.3.4: Paint the active row in ToolStrip owner coordinates.
@@ -902,16 +940,17 @@ public sealed class LenovoMenuRenderer : ToolStripProfessionalRenderer
         ToolStripMenuItem hotItem = LenovoMenuLayout.GetVisualHotItem(dropDown);
         if (hotItem != null && hotItem.Enabled)
         {
-            int inset = submenu ? 1 : 0;
+            int inset = powerMenu ? powerInset : (submenu ? 1 : 0);
             int left = dropDown.ClientRectangle.Left + inset;
             int right = dropDown.ClientRectangle.Right - inset;
-            int top = Math.Max(dropDown.ClientRectangle.Top, hotItem.Bounds.Top);
-            int bottom = Math.Min(dropDown.ClientRectangle.Bottom, hotItem.Bounds.Bottom);
+            int top = Math.Max(dropDown.ClientRectangle.Top + (powerMenu ? powerInset : 0), hotItem.Bounds.Top);
+            int bottom = Math.Min(dropDown.ClientRectangle.Bottom - (powerMenu ? powerInset : 0), hotItem.Bounds.Bottom);
             if (right > left && bottom > top)
             {
                 bool pointerHot = !SystemInformation.HighContrast && !hotItem.Pressed &&
                     Object.ReferenceEquals(LenovoMenuLayout.HitTestRow(dropDown,dropDown.PointToClient(Control.MousePosition)),hotItem);
-                Color rowSurface = pointerHot ? LenovoInteractionPalette.Tint(submenu ? submenuBg : rootBg) : selected;
+                Color rowSurface = powerMenu && SystemInformation.HighContrast ? SystemColors.Highlight
+                    : (pointerHot ? LenovoInteractionPalette.Tint(surface) : selected);
                 using (Brush selectionBrush = new SolidBrush(rowSurface))
                     e.Graphics.FillRectangle(selectionBrush, new Rectangle(left, top, right - left, bottom - top));
             }
@@ -935,6 +974,21 @@ public sealed class LenovoMenuRenderer : ToolStripProfessionalRenderer
                 e.Graphics.DrawRectangle(edgePen, offset, offset,
                     Math.Max(0f, dropDown.ClientSize.Width - edgeWidth),
                     Math.Max(0f, dropDown.ClientSize.Height - edgeWidth));
+        }
+        // The power action opens over the popup footer, not a desktop.
+        // Preserve the independently scaled inset around the highlighted row
+        // and paint a crisp client-owned contrast edge on all four sides.
+        if (powerMenu && dropDown.ClientSize.Width > 1 && dropDown.ClientSize.Height > 1)
+        {
+            int w = dropDown.ClientSize.Width, h = dropDown.ClientSize.Height;
+            int edge = Math.Min(Math.Min(w,h)/2, Math.Max(1,(int)Math.Round(powerScale)));
+            Color edgeInk = SystemInformation.HighContrast ? SystemColors.WindowFrame : Color.FromArgb(108,108,108);
+            using (Brush border = new SolidBrush(edgeInk)) {
+                e.Graphics.FillRectangle(border,0,0,w,edge);
+                e.Graphics.FillRectangle(border,0,h-edge,w,edge);
+                e.Graphics.FillRectangle(border,0,edge,edge,h-2*edge);
+                e.Graphics.FillRectangle(border,w-edge,edge,edge,h-2*edge);
+            }
         }
         e.Graphics.Restore(ownerState);
     }
@@ -1166,6 +1220,7 @@ public sealed class LenovoContextMenuStrip : ContextMenuStrip
     private static extern bool SetForegroundWindow(IntPtr window);
 
     public int TargetWidth { get; set; }
+    public bool SelectFirstActionOnOpen { get; set; }
     public LenovoContextMenuStrip()
     {
         TargetWidth = 260;
@@ -1183,6 +1238,17 @@ public sealed class LenovoContextMenuStrip : ContextMenuStrip
         {
             SetForegroundWindow(Handle);
             Focus();
+            // The native button opens on Space release. Selection does not
+            // invoke Click; a subsequent deliberate key/click is still required.
+            if (SelectFirstActionOnOpen) {
+                foreach (ToolStripItem item in Items) {
+                    ToolStripMenuItem action = item as ToolStripMenuItem;
+                    if (action == null || !action.Available || !action.Enabled) continue;
+                    action.Select();
+                    LenovoMenuLayout.InvalidateWholeMenu(this);
+                    break;
+                }
+            }
         }
     }
 

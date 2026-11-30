@@ -1,5 +1,12 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v1.10.9.1 - Shutdown split-button owner acceptance correction (LBS-297)
+
+- Replace the small text glyph with a filled, centered downward triangle painted at the scaled native control size.
+- Give the power menu its own contrasting surface, padded row and visible border; leave other menus unchanged.
+- Select the first enabled power action on opening so keyboard activation can proceed directly with Enter. Opening and selecting never dispatch a power action.
+- Add permanent native raster and posted keyboard regression coverage; preserve both popup footprints, confirmation and verified power-action admission.
+
 ## v1.10.9.0 - Verified Windows shutdown from the restart split-button (LBS-297)
 
 - Keep restart primary and expose shutdown through a localized secondary menu in both existing popup layouts, including the compact reset-to-default layout.
