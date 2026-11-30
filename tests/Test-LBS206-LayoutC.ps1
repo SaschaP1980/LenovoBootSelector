@@ -42,6 +42,93 @@ $script:DefaultCalls=0
 $script:RestartCalls=0
 $script:ShutdownCalls=0
 $script:SplitChecks=0
+$script:HotfixChecks=0
+$script:HotfixFailures=New-Object 'System.Collections.Generic.List[string]'
+Add-Type -TypeDefinition @'
+public static class Lbs297Keyboard {
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    public static extern bool PostMessage(System.IntPtr h, int msg, System.IntPtr wp, System.IntPtr lp);
+}
+'@
+function Assert-Lbs297Hotfix([string]$Name,[bool]$Condition) {
+    $script:HotfixChecks++
+    if ($Condition) { Write-Host "PASS LBS297 HOTFIX $Name" }
+    else { $script:HotfixFailures.Add($Name); Write-Host "FAIL LBS297 HOTFIX $Name" }
+}
+function Send-Lbs297Key($Control,[Windows.Forms.Keys]$Key) {
+    if (-not $Control.IsHandleCreated) { throw 'Native key target has no HWND' }
+    $code=[IntPtr]::new([int]$Key)
+    if (-not [Lbs297Keyboard]::PostMessage($Control.Handle,0x100,$code,[IntPtr]::new(1))) { throw 'WM_KEYDOWN failed' }
+    if (-not [Lbs297Keyboard]::PostMessage($Control.Handle,0x101,$code,[IntPtr]::new(-1073741823))) { throw 'WM_KEYUP failed' }
+    [Windows.Forms.Application]::DoEvents()
+}
+function Test-Lbs297Hotfix($Arrow,[string]$Tag) {
+    # Verify production painting rather than merely checking a new source token.
+    $bmp=[Drawing.Bitmap]::new($Arrow.Width,$Arrow.Height)
+    try {
+        $Arrow.DrawToBitmap($bmp,$Arrow.ClientRectangle)
+        $pixels=New-Object 'System.Collections.Generic.List[Drawing.Point]'
+        for ($y=[int]($Arrow.Height*0.2);$y -lt [int]($Arrow.Height*0.8);$y++) {
+            for ($x=[int]($Arrow.Width*0.15);$x -lt [int]($Arrow.Width*0.85);$x++) {
+                $c=$bmp.GetPixel($x,$y)
+                if ($c.R -ge 180 -and $c.G -ge 180 -and $c.B -ge 180) { $pixels.Add([Drawing.Point]::new($x,$y)) }
+            }
+        }
+        $valid=$false
+        if ($pixels.Count -gt 0) {
+            $xs=$pixels | ForEach-Object {$_.X} | Measure-Object -Minimum -Maximum
+            $ys=$pixels | ForEach-Object {$_.Y} | Measure-Object -Minimum -Maximum
+            $w=$xs.Maximum-$xs.Minimum+1;$h=$ys.Maximum-$ys.Minimum+1
+            $upper=@($pixels | Where-Object {$_.Y -lt ($ys.Minimum+$h/2)}).Count
+            $lower=$pixels.Count-$upper
+            $valid=([Math]::Abs(($xs.Minimum+$xs.Maximum)/2-($Arrow.Width-1)/2) -le 1.5 -and
+                [Math]::Abs(($ys.Minimum+$ys.Maximum)/2-($Arrow.Height-1)/2) -le 1.5 -and
+                $w -ge 9*$script:Scale -and $h -ge 4*$script:Scale -and $upper -gt $lower)
+        }
+        Assert-Lbs297Hotfix "$Tag centered filled triangle raster without text glyph" ($Arrow.Text -eq '' -and $valid)
+    } finally { $bmp.Dispose() }
+
+    $before=$script:ShutdownCalls;$restartBefore=$script:RestartCalls
+    $Arrow.FindForm().Activate();[void]$Arrow.Focus();[Windows.Forms.Application]::DoEvents()
+    if (-not $Arrow.Focused) { throw "Keyboard harness failed to focus trigger: $Tag" }
+    Send-Lbs297Key $Arrow Space
+    $menu=$script:PowerActionMenu
+    if (-not $menu -or -not $menu.Visible) { throw "Space failed to open existing menu: $Tag" }
+    Assert-Lbs297Hotfix "$Tag Space opens with immediate first selection and no dispatch" ($menu.Items[0].Selected -and $script:ShutdownCalls -eq $before -and $script:RestartCalls -eq $restartBefore)
+    $image=[Drawing.Bitmap]::new($menu.Width,$menu.Height)
+    try {
+        $image.SetResolution([single](96*$script:Scale),[single](96*$script:Scale))
+        $graphics=[Drawing.Graphics]::FromImage($image)
+        try {
+            $args=[Windows.Forms.ToolStripRenderEventArgs]::new($graphics,$menu,$menu.ClientRectangle,$menu.BackColor)
+            $menu.Renderer.DrawToolStripBackground($args)
+            $edge=$image.GetPixel(0,0)
+            $midX=[int]($menu.Width/2);$midY=[int]($menu.Height/2)
+            $edgeWidth=[Math]::Max(1,[int][Math]::Round($script:Scale))
+            $surface=$image.GetPixel($midX,$edgeWidth)
+            $edges=@($edge,$image.GetPixel($menu.Width-1,$midY),$image.GetPixel($midX,$menu.Height-1),$image.GetPixel(0,$midY))
+            $margins=@($surface,$image.GetPixel($edgeWidth,$midY),$image.GetPixel($menu.Width-1-$edgeWidth,$midY),$image.GetPixel($midX,$menu.Height-1-$edgeWidth))
+            $selection=$image.GetPixel($midX,$midY)
+            Write-Host "LBS297_MENU_METRICS $Tag edge=$edge surface=$surface selection=$selection nativePadding=$($menu.Padding) bounds=$($menu.ClientRectangle)"
+            # Native ToolStripDropDownMenu coerces Padding (even at 250%).
+            # Require visible pixels on all four edges and actual background
+            # margins on all sides, rather than a property the native host resets.
+            $allEdges=@($edges | Where-Object {$_.R -ge 95 -and $_.G -ge 95 -and $_.B -ge 95}).Count -eq 4
+            $allMargins=@($margins | Where-Object {$_.ToArgb() -eq $menu.BackColor.ToArgb()}).Count -eq 4
+            Assert-Lbs297Hotfix "$Tag opened menu has contrasting border and distinct padded surface" ($allEdges -and $allMargins -and $menu.BackColor.R -ge 38 -and $selection.ToArgb() -ne $surface.ToArgb())
+        } finally { $graphics.Dispose() }
+    } finally { $image.Dispose() }
+    Send-Lbs297Key $menu Enter
+    Assert-Lbs297Hotfix "$Tag Enter directly activates only shutdown once" ($script:ShutdownCalls -eq ($before+1) -and $script:RestartCalls -eq $restartBefore -and -not $menu.Visible)
+    if ($menu.Visible) { $menu.Close([Windows.Forms.ToolStripDropDownCloseReason]::Keyboard) }
+    $before=$script:ShutdownCalls
+    $Arrow.FindForm().Activate();[void]$Arrow.Focus();[Windows.Forms.Application]::DoEvents()
+    Send-Lbs297Key $Arrow Space
+    if (-not $menu.Visible) { throw "Second Space failed to open menu: $Tag" }
+    Send-Lbs297Key $menu Escape
+    Assert-Lbs297Hotfix "$Tag Escape closes without dispatch and restores trigger focus" (-not $menu.Visible -and $Arrow.Focused -and $script:ShutdownCalls -eq $before)
+    if ($menu.Visible) { $menu.Close([Windows.Forms.ToolStripDropDownCloseReason]::Keyboard) }
+}
 $script:MenuRenderer=New-Object LenovoMenuRenderer
 function Get-LenovoUiCoordinateScale { param($Screen) [pscustomobject]@{Factor=$script:Scale;Source='test'} }
 function Write-LenovoDpiWindowEvent { param($Event,$Stage,$Data,$Level) }
@@ -140,6 +227,7 @@ foreach ($locale in @('en-US','de-DE')) {
             Assert-Lbs297Split "$tag compact split fits beside reset" ($arrow.Visible -and $arrow.Enabled -and $arrow.TabStop -and $arrow.Left -eq $restart.Right -and $arrow.Right -eq [int][Math]::Round(374*$scale) -and $restart.Text -ceq (Get-LocalizedString -Key 'Restart.Action') -and $action.Right -le $restart.Left)
             Assert-Lbs297Split "$tag arrow has its own accessible localized name and hint" ($arrow.AccessibleName -ceq (Get-LocalizedString -Key 'Action.PowerOptions') -and $arrow.AccessibleRole -eq [Windows.Forms.AccessibleRole]::ButtonMenu -and $script:BootTypeToolTip.GetToolTip($arrow) -ceq (Get-LocalizedString -Key 'Tooltip.PowerOptions'))
             Test-Lbs297Menu $arrow "$tag compact"
+            Test-Lbs297Hotfix $arrow "$tag compact"
             $bitmap=[Drawing.Bitmap]::new(1,1)
             $bitmap.SetResolution([single](96*$scale),[single](96*$scale))
             $g=[Drawing.Graphics]::FromImage($bitmap)
@@ -174,6 +262,7 @@ foreach ($locale in @('en-US','de-DE')) {
                 (-not $action.Enabled -or -not $action.Visible) -and $status.Text -match '(?i)(match|standard)')
             Assert-Lbs297Split "$tag full width split preserves normal restart label and footprint" ($restart.Left -eq [int][Math]::Round(16*$scale) -and $restart.Right -eq $arrow.Left -and $arrow.Right -eq [int][Math]::Round(374*$scale) -and $restart.Text -ceq (Get-LocalizedString -Key 'Action.RestartWindows'))
             Test-Lbs297Menu $arrow "$tag normal"
+            Test-Lbs297Hotfix $arrow "$tag normal"
             $script:NextBootFirmwareReadVerified=$false
             Update-RestartTargetUi
             Assert-Lbs206 "$tag unknown readback never shows verified target or active action" (
@@ -229,3 +318,6 @@ Write-Host "LBS206 LAYOUT C TOTAL $script:checks"
 
 Write-Host "LBS297 SPLIT TOTAL $script:SplitChecks/40"
 if ($script:SplitChecks -ne 40) { throw "Unexpected LBS297 split total: $script:SplitChecks" }
+
+Write-Host "LBS297 HOTFIX TOTAL $($script:HotfixChecks-$script:HotfixFailures.Count)/40"
+if ($script:HotfixChecks -ne 40 -or $script:HotfixFailures.Count -gt 0) { throw "LBS297 HOTFIX REGRESSION: $($script:HotfixFailures -join '; ')" }

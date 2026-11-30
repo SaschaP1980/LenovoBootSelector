@@ -178,6 +178,7 @@ jobs:
               restartVerification = Get-TestTotal $logText '^LBS287 RESTART TOTAL\s+(\d+)/(\d+)\s*$'
               shutdownDialog = Get-TestTotal $logText '^LBS297 DIALOG TOTAL\s+(\d+)/(\d+)\s*$'
               shutdownSplit = Get-TestTotal $logText '^LBS297 SPLIT TOTAL\s+(\d+)/(\d+)\s*$'
+              shutdownHotfix = Get-TestTotal $logText '^LBS297 HOTFIX TOTAL\s+(\d+)/(\d+)\s*$'
               shutdownVerification = Get-TestTotal $logText '^LBS297 SHUTDOWN TOTAL\s+(\d+)/(\d+)\s*$'
               statusIcons = Get-TestTotal $logText '^LBS274 STATUS ICONS TOTAL\s+(\d+)/(\d+)\s*$'
               settingsPolish = Get-TestTotal $logText '^LBS247 SETTINGS TOTAL\s+(\d+)/(\d+)\s*$'
@@ -232,6 +233,7 @@ jobs:
               'restartVerification',
               'shutdownDialog',
               'shutdownSplit',
+              'shutdownHotfix',
               'shutdownVerification',
               'statusIcons',
               'settingsPolish',
@@ -292,6 +294,7 @@ jobs:
               $totals.restartVerification.passed +
               $totals.shutdownDialog.passed +
               $totals.shutdownSplit.passed +
+              $totals.shutdownHotfix.passed +
               $totals.shutdownVerification.passed +
               $totals.statusIcons.passed +
               $totals.settingsPolish.passed +
@@ -343,6 +346,7 @@ jobs:
               $totals.restartVerification.expected +
               $totals.shutdownDialog.expected +
               $totals.shutdownSplit.expected +
+              $totals.shutdownHotfix.expected +
               $totals.shutdownVerification.expected +
               $totals.statusIcons.expected +
               $totals.settingsPolish.expected +
