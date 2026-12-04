@@ -1,24 +1,24 @@
 {
-  "version": "1.10.9.1",
+  "version": "2.0.0.0",
   "runtime": {
-    "lines": 20967,
-    "functions": 559,
-    "scriptReferences": 2508,
-    "scriptVariables": 221,
-    "catchBlocks": 295,
+    "lines": 22616,
+    "functions": 604,
+    "scriptReferences": 2593,
+    "scriptVariables": 223,
+    "catchBlocks": 303,
     "inlineSilentCatches": 146
   },
   "core": {
-    "files": 11,
-    "lines": 2488,
-    "functions": 51,
+    "files": 12,
+    "lines": 2750,
+    "functions": 60,
     "scriptReferences": 0
   },
   "application": {
-    "files": 14,
-    "lines": 2344,
-    "functions": 97,
-    "scriptReferences": 373
+    "files": 15,
+    "lines": 2428,
+    "functions": 103,
+    "scriptReferences": 380
   },
   "infrastructure": {
     "files": 14,
@@ -27,13 +27,13 @@
     "scriptReferences": 159
   },
   "ui": {
-    "files": 22,
-    "lines": 9841,
-    "functions": 261,
-    "scriptReferences": 1424
+    "files": 23,
+    "lines": 10768,
+    "functions": 291,
+    "scriptReferences": 1502
   },
   "appTemplate": {
-    "lines": 3715,
+    "lines": 4091,
     "functions": 33,
     "scriptReferences": 552
   }

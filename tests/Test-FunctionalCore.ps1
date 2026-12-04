@@ -168,7 +168,7 @@ Assert-Equal 0 @($unavailableStorage.UsbDisks).Count 'Storage unavailable invent
 Assert-Equal 'Speichergeräte konnten nicht gelesen werden.' $unavailableStorage.UsbResolutionReason 'Storage unavailable reason preserves existing contract'
 
 $defaults = New-DefaultAppSettingsCore
-Assert-Equal 6 $defaults.schemaVersion 'Default settings schema'
+Assert-Equal 7 $defaults.schemaVersion 'Default settings schema'
 Assert-Equal 'en-US' $defaults.locale 'New settings default to English'
 Assert-Equal 'default' $defaults.localePreferenceSource 'New settings record default locale source'
 Assert-Equal $false $defaults.localePreferenceNeedsConfirmation 'New settings need no locale confirmation'
@@ -183,7 +183,7 @@ $source = [pscustomobject]@{
     entryAliases = [pscustomobject]@{ ($g1.ToUpperInvariant()) = '  Test Alias  ' }
 }
 $norm = ConvertTo-NormalizedAppSettingsCore $source
-Assert-Equal 6 $norm.schemaVersion 'Legacy settings normalize to current schema'
+Assert-Equal 7 $norm.schemaVersion 'Legacy settings normalize to current schema'
 Assert-Equal 'en-US' $norm.locale 'Legacy pre-localization settings migrate to English'
 Assert-Equal 'default' $norm.localePreferenceSource 'Legacy migration records default locale source'
 Assert-Equal $false $norm.localePreferenceNeedsConfirmation 'Legacy pre-localization settings need no confirmation'

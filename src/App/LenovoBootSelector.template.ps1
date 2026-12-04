@@ -48,6 +48,7 @@ function Start-LenovoBootSelectorHidden {
 # @include src/Core/Localization.ps1
 # @include src/Core/EntryPreferences.ps1
 # @include src/Core/PortablePreferences.ps1
+# @include src/Core/SceneLibrary.ps1
 # @include src/Core/BootNextOwnership.ps1
 # @include src/Core/BootNextSelectionState.ps1
 # @include src/UI/StartupRecoveryDialog.ps1
@@ -1986,6 +1987,379 @@ public sealed class LenovoSettingsAutostartHover
     }
 }
 
+
+public static class LenovoSceneCardStyle
+{
+    public const int CornerRadiusDesign = 6;
+}
+public sealed class LenovoScenePreviewCard : Panel
+{
+    private double designScale=1.0;
+    public double DesignScale {
+        get { return designScale; }
+        set { designScale=value; Invalidate(); }
+    }
+    public int CornerRadius { get { return Math.Max(1,(int)Math.Round(LenovoSceneCardStyle.CornerRadiusDesign*designScale)); } }
+    public int DividerY { get { return (int)Math.Round(43*designScale); } }
+    private GraphicsPath CardPath()
+    {
+        float w=Math.Max(1,ClientSize.Width-1), h=Math.Max(1,ClientSize.Height-1);
+        float d=Math.Min(Math.Min(w,h),CornerRadius*2);
+        var path=new GraphicsPath();
+        path.AddArc(0,0,d,d,180,90); path.AddArc(w-d,0,d,d,270,90);
+        path.AddArc(w-d,h-d,d,d,0,90); path.AddArc(0,h-d,d,d,90,90); path.CloseFigure();
+        return path;
+    }
+    public LenovoScenePreviewCard()
+    {
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        TabStop=false;
+    }
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        e.Graphics.Clear(Parent==null?BackColor:Parent.BackColor);
+        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+        using(var path=CardPath()) using(var fill=new SolidBrush(BackColor)) e.Graphics.FillPath(fill,path);
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+        Color border=SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(80,80,80);
+        using(var path=CardPath()) using(var pen=new Pen(border)) e.Graphics.DrawPath(pen,path);
+        int inset=(int)Math.Round(8*designScale);
+        using(var pen=new Pen(SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(65,65,65))) {
+            e.Graphics.DrawLine(pen,inset,DividerY,Math.Max(inset,Width-inset),DividerY);
+            int y=(int)Math.Round(111*designScale);
+            e.Graphics.DrawLine(pen,inset,y,Math.Max(inset,Width-inset),y);
+        }
+    }
+}
+
+public sealed class LenovoSceneTargetChoice
+{
+    public string Guid { get; set; }
+    public string Label { get; set; }
+    public string Title { get; set; }
+    public string Subtitle { get; set; }
+    public string Symbol { get; set; }
+    public Color Accent { get; set; }
+    public bool Hidden { get; set; }
+    public Color DisplayAccent {
+        get {
+            if (!Hidden) return Accent;
+            return Color.FromArgb((int)Math.Round(Accent.R * 0.5, MidpointRounding.AwayFromZero),
+                (int)Math.Round(Accent.G * 0.5, MidpointRounding.AwayFromZero),
+                (int)Math.Round(Accent.B * 0.5, MidpointRounding.AwayFromZero));
+        }
+    }
+    public override string ToString() { return Label ?? String.Empty; }
+}
+
+public sealed class LenovoSceneEyePaintEventArgs : EventArgs
+{
+    public Graphics Graphics { get; private set; }
+    public Rectangle Bounds { get; private set; }
+    public Color Ink { get; private set; }
+    public LenovoSceneEyePaintEventArgs(Graphics graphics, Rectangle bounds, Color ink)
+    { Graphics = graphics; Bounds = bounds; Ink = ink; }
+}
+
+public sealed class LenovoSceneTargetSelector : Button
+{
+    private sealed class DarkRenderer : ToolStripProfessionalRenderer
+    {
+        public DarkRenderer() : base(new LenovoMenuColorTable()) { RoundedEdges = false; }
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            using (var p = new Pen(SystemInformation.HighContrast ? SystemColors.WindowText : Color.FromArgb(85,85,85)))
+                e.Graphics.DrawRectangle(p, 0, 0, Math.Max(0,e.ToolStrip.Width-1), Math.Max(0,e.ToolStrip.Height-1));
+        }
+    }
+    private sealed class ChoicePopup : ToolStripDropDown
+    {
+        private readonly LenovoSceneTargetSelector owner;
+        public ChoicePopup(LenovoSceneTargetSelector value) { owner=value; }
+        protected override bool ProcessDialogKey(Keys keys)
+        { return owner.HandleChoiceKey(keys) || base.ProcessDialogKey(keys); }
+    }
+    private sealed class ChoiceRow : Button
+    {
+        private readonly LenovoSceneTargetSelector owner;
+        private readonly int index;
+        private bool hot;
+        public ChoiceRow(LenovoSceneTargetSelector value, int i)
+        {
+            owner=value; index=i; TabStop=true; AutoSize=false;
+            FlatStyle=FlatStyle.Flat; FlatAppearance.BorderSize=0;
+            UseVisualStyleBackColor=false;
+            SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+            AccessibleRole=AccessibleRole.ListItem;
+            AccessibleName=owner.Items[i].Label;
+            AccessibleDescription=owner.Items[i].Label;
+            Text=owner.Items[i].Label;
+            Cursor=Cursors.Hand;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        { owner.PaintChoice(e.Graphics, ClientRectangle, index, false, hot, Focused); }
+        protected override void OnClick(EventArgs e) { owner.CommitChoice(index); base.OnClick(e); }
+        protected override void OnMouseEnter(EventArgs e) { hot=true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hot=false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnGotFocus(EventArgs e) { owner.Reveal(index); Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override bool ProcessCmdKey(ref Message m, Keys keys)
+        { return owner.HandleChoiceKey(keys) || base.ProcessCmdKey(ref m,keys); }
+        protected override void OnMouseWheel(MouseEventArgs e) { owner.ScrollChoices(e.Delta); }
+    }
+    private readonly System.Collections.Generic.List<LenovoSceneTargetChoice> items =
+        new System.Collections.Generic.List<LenovoSceneTargetChoice>();
+    private readonly System.Collections.Generic.List<ChoiceRow> rows =
+        new System.Collections.Generic.List<ChoiceRow>();
+    private ChoicePopup drop;
+    private Panel viewport;
+    private LenovoVerticalScrollBar scrollbar;
+    private int selected=-1, rowHeight, visibleCount;
+    private bool hot, restoreFocus;
+    private bool pointerPress, suppressPointerClick;
+    private int ownerDismissMessage=-1;
+    [DllImport("user32.dll")] private static extern int GetMessageTime();
+    public System.Collections.Generic.List<LenovoSceneTargetChoice> Items { get { return items; } }
+    public Font TitleFont { get; set; }
+    public Font SubtitleFont { get; set; }
+    public Font GlyphFont { get; set; }
+    public string EmptyText { get; set; }
+    public Color PrimaryInk { get; set; }
+    public Color SecondaryInk { get; set; }
+    public Color SelectedSurface { get; set; }
+    public Color AccentColor { get; set; }
+    public event EventHandler SelectedIndexChanged;
+    public event EventHandler<LenovoSceneEyePaintEventArgs> PaintHiddenEye;
+    public bool DropDownVisible { get { return drop != null && !drop.IsDisposed && drop.Visible; } }
+    public Button[] ChoiceButtons { get { return rows.ToArray(); } }
+    public int SelectedIndex {
+        get { return selected; }
+        set {
+            if (value < -1 || value >= items.Count) throw new ArgumentOutOfRangeException("value");
+            if (selected == value) return;
+            selected=value;
+            Text=SelectedItem == null ? EmptyText : SelectedItem.Label;
+            AccessibleDescription=Text;
+            Invalidate();
+            if (SelectedIndexChanged != null) SelectedIndexChanged(this,EventArgs.Empty);
+        }
+    }
+    public LenovoSceneTargetChoice SelectedItem { get { return selected>=0 && selected<items.Count ? items[selected] : null; } }
+    public LenovoSceneTargetSelector()
+    {
+        AutoSize=false; TabStop=true; FlatStyle=FlatStyle.Flat; FlatAppearance.BorderSize=0;
+        UseVisualStyleBackColor=false; AccessibleRole=AccessibleRole.ComboBox; Cursor=Cursors.Hand;
+        BackColor=Color.FromArgb(36,36,36); PrimaryInk=Color.FromArgb(238,238,238);
+        SecondaryInk=Color.FromArgb(184,184,184); SelectedSurface=Color.FromArgb(64,31,29);
+        AccentColor=Color.FromArgb(225,37,27);
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+    }
+    private int U(double units) { return Math.Max(1,(int)Math.Round(units * Height / 42.0)); }
+    private void PaintChoice(Graphics g, Rectangle b, int index, bool field, bool hover, bool focus)
+    {
+        bool hc=SystemInformation.HighContrast;
+        bool chosen=!field && index==selected;
+        Color surface=hc ? ((chosen || hover) ? SystemColors.Highlight : SystemColors.Window) :
+            (chosen ? SelectedSurface : hover ? LenovoInteractionPalette.ButtonHoverSurface(BackColor) : BackColor);
+        Color ink=hc ? ((chosen || hover) ? SystemColors.HighlightText : SystemColors.WindowText) : PrimaryInk;
+        Color secondary=hc ? ink : SecondaryInk;
+        using (var brush=new SolidBrush(surface)) g.FillRectangle(brush,b);
+        if (chosen) using (var brush=new SolidBrush(hc ? SystemColors.HighlightText : AccentColor))
+            g.FillRectangle(brush,b.Left,b.Top,U(3),b.Height);
+        LenovoSceneTargetChoice item=index>=0 && index<items.Count ? items[index] : null;
+        int right=b.Right-U(8);
+        int action=U(22), eyeWidth=U(28);
+        Rectangle actionRect=new Rectangle(right-action,b.Top,action,b.Height);
+        right-=action;
+        if (item!=null && item.Hidden) {
+            Rectangle eye=new Rectangle(right-eyeWidth,b.Top,eyeWidth,b.Height);
+            right-=eyeWidth;
+            if (PaintHiddenEye!=null) PaintHiddenEye(this,new LenovoSceneEyePaintEventArgs(g,eye,hc?ink:Color.FromArgb(115,115,115)));
+        }
+        int left=b.Left+U(12);
+        var flags=TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis;
+        if (item!=null) {
+            Color category=hc ? ink : item.DisplayAccent;
+            if (item.Hidden && !hc) { ink=Color.FromArgb(150,150,150); secondary=Color.FromArgb(128,128,128); }
+            Rectangle symbol=new Rectangle(left,b.Top,U(22),b.Height);
+            TextRenderer.DrawText(g,item.Symbol??String.Empty,GlyphFont??Font,symbol,category,flags|TextFormatFlags.HorizontalCenter);
+            left+=U(28);
+        }
+        int width=Math.Max(1,right-left-U(4));
+        string title=item==null ? EmptyText : item.Title;
+        string subtitle=item==null ? String.Empty : item.Subtitle;
+        if (String.IsNullOrEmpty(subtitle)) {
+            TextRenderer.DrawText(g,title??String.Empty,TitleFont??Font,new Rectangle(left,b.Top,width,b.Height),ink,flags);
+        } else {
+            int upper=U(21);
+            TextRenderer.DrawText(g,title??String.Empty,TitleFont??Font,new Rectangle(left,b.Top+U(2),width,upper),ink,flags);
+            TextRenderer.DrawText(g,subtitle,SubtitleFont??Font,new Rectangle(left,b.Top+upper+U(1),width,Math.Max(1,b.Height-upper-U(3))),secondary,flags);
+        }
+        if (field || chosen) {
+            float cx=actionRect.Left+actionRect.Width/2f, cy=b.Top+b.Height/2f;
+            using (var pen=new Pen(hc?ink:(chosen||hover?LenovoInteractionPalette.Hover:SecondaryInk),U(1.5))) {
+                pen.StartCap=LineCap.Round; pen.EndCap=LineCap.Round; pen.LineJoin=LineJoin.Round;
+                if (field) g.DrawLines(pen,new PointF[]{new PointF(cx-U(5),cy-U(2)),new PointF(cx,cy+U(3)),new PointF(cx+U(5),cy-U(2))});
+                else g.DrawLines(pen,new PointF[]{new PointF(cx-U(6),cy),new PointF(cx-U(1),cy+U(4)),new PointF(cx+U(6),cy-U(4))});
+            }
+        }
+        if (field || focus) {
+            Color border=hc?SystemColors.WindowText:(focus?Color.FromArgb(184,184,184):hover?LenovoInteractionPalette.Hover:Color.FromArgb(80,80,80));
+            using (var pen=new Pen(border)) g.DrawRectangle(pen,b.Left,b.Top,Math.Max(0,b.Width-1),Math.Max(0,b.Height-1));
+            if (focus) ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(b,-U(3),-U(3)),ink,surface);
+        }
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    { PaintChoice(e.Graphics,ClientRectangle,selected,true,hot||DropDownVisible,Focused&&!DropDownVisible); }
+    protected override void OnMouseEnter(EventArgs e) { hot=true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hot=false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if(e.Button==MouseButtons.Left) {
+            pointerPress=true;
+            suppressPointerClick=DropDownVisible || ownerDismissMessage==GetMessageTime();
+            ownerDismissMessage=-1;
+        }
+        base.OnMouseDown(e);
+    }
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        try { base.OnMouseUp(e); }
+        finally { if(e.Button==MouseButtons.Left) { pointerPress=false; suppressPointerClick=false; ownerDismissMessage=-1; } }
+    }
+    protected override void OnClick(EventArgs e)
+    {
+        if (suppressPointerClick || DropDownVisible) CloseChoices(true);
+        else OpenChoices();
+        suppressPointerClick=false;
+        base.OnClick(e);
+    }
+    protected override bool ProcessCmdKey(ref Message m,Keys keys)
+    {
+        if (DropDownVisible && HandleChoiceKey(keys)) return true;
+        if (keys==Keys.F4 || keys==(Keys.Alt|Keys.Down) || keys==Keys.Down || keys==Keys.Up) {
+            OpenChoices(); return true;
+        }
+        return base.ProcessCmdKey(ref m,keys);
+    }
+    public void OpenChoices()
+    {
+        if (!Enabled || !Visible || items.Count==0 || DropDownVisible) return;
+        if (drop!=null) { drop.Dispose(); drop=null; }
+        rows.Clear(); restoreFocus=false;
+        Rectangle field=RectangleToScreen(ClientRectangle), work=Screen.FromControl(this).WorkingArea;
+        rowHeight=Height;
+        int below=work.Bottom-field.Bottom, above=field.Top-work.Top;
+        bool useBelow=below>=Math.Min(items.Count,6)*rowHeight+2 || below>=above;
+        int room=useBelow?below:above;
+        visibleCount=Math.Min(items.Count,Math.Min(6,Math.Max(0,(room-2)/Math.Max(1,rowHeight))));
+        if (visibleCount<1) return;
+        int width=Math.Max(1,Math.Min(Width,work.Width-2)), height=visibleCount*rowHeight;
+        int gutter=items.Count>visibleCount?U(9):0;
+        var panel=new Panel { Name="SceneTargetDropdown", Size=new Size(width,height), BackColor=BackColor, Margin=Padding.Empty, AutoScroll=false };
+        viewport=new Panel { Size=new Size(Math.Max(1,width-gutter),height), BackColor=BackColor, AutoScroll=false };
+        panel.Controls.Add(viewport);
+        for(int i=0;i<items.Count;i++) {
+            var row=new ChoiceRow(this,i) { Size=new Size(viewport.Width,rowHeight), TabIndex=i, Name="SceneTargetChoice-"+i };
+            rows.Add(row); viewport.Controls.Add(row);
+        }
+        scrollbar=new LenovoVerticalScrollBar {
+            Name="SceneTargetScroll", Bounds=new Rectangle(width-gutter,0,gutter,height),
+            Maximum=Math.Max(0,items.Count-visibleCount), LargeChange=visibleCount, SmallChange=1,
+            TrackColor=SystemInformation.HighContrast?SystemColors.Control:BackColor,
+            ThumbColor=SystemInformation.HighContrast?SystemColors.Highlight:AccentColor,
+            ThumbHoverColor=SystemInformation.HighContrast?SystemColors.Highlight:LenovoInteractionPalette.Hover,
+            Visible=gutter>0
+        };
+        scrollbar.ValueChanged+=delegate { LayoutRows(); };
+        panel.Controls.Add(scrollbar);
+        panel.MouseWheel+=delegate(object sender,MouseEventArgs e){ScrollChoices(e.Delta);};
+        viewport.MouseWheel+=delegate(object sender,MouseEventArgs e){ScrollChoices(e.Delta);};
+        var host=new ToolStripControlHost(panel) { AutoSize=false, Size=panel.Size, Margin=Padding.Empty, Padding=Padding.Empty };
+        drop=new ChoicePopup(this) { AutoSize=false, AutoClose=true, Padding=new Padding(1), Margin=Padding.Empty,
+            BackColor=BackColor, Renderer=new DarkRenderer(), Size=new Size(width+2,height+2) };
+        drop.Items.Add(host);
+        drop.Closing+=delegate(object sender,ToolStripDropDownClosingEventArgs e) {
+            if(e.CloseReason==ToolStripDropDownCloseReason.AppClicked &&
+                RectangleToScreen(ClientRectangle).Contains(Cursor.Position)) {
+                ownerDismissMessage=GetMessageTime();
+                if(pointerPress) suppressPointerClick=true;
+            }
+        };
+        drop.Closed+=delegate {
+            bool focus=restoreFocus; restoreFocus=false; Invalidate();
+            if (focus && !IsDisposed && CanFocus) Focus();
+        };
+        scrollbar.Value=Math.Max(0,Math.Min(selected,scrollbar.Maximum));
+        LayoutRows();
+        int x=Math.Max(work.Left,Math.Min(field.Left,work.Right-drop.Width));
+        int y=useBelow?field.Bottom:field.Top-drop.Height;
+        drop.Show(this,PointToClient(new Point(x,y)));
+        if (rows.Count>0) rows[Math.Max(0,selected)].Focus();
+        Invalidate();
+    }
+    private void LayoutRows()
+    {
+        if (scrollbar==null || viewport==null) return;
+        int first=scrollbar.Value;
+        for(int i=0;i<rows.Count;i++) {
+            rows[i].Location=new Point(0,(i-first)*rowHeight);
+            rows[i].Visible=i>=first && i<first+visibleCount;
+        }
+    }
+    private void Reveal(int index)
+    {
+        if (scrollbar==null) return;
+        if(index<scrollbar.Value) scrollbar.Value=index;
+        else if(index>=scrollbar.Value+visibleCount) scrollbar.Value=index-visibleCount+1;
+    }
+    private void ScrollChoices(int delta)
+    {
+        if(scrollbar!=null && delta!=0) scrollbar.Value-=Math.Sign(delta)*Math.Max(1,Math.Abs(delta)/120);
+    }
+    private bool HandleChoiceKey(Keys key)
+    {
+        if (!DropDownVisible) return false;
+        int index=rows.FindIndex(r=>r.Focused);
+        if(index<0) index=Math.Max(0,selected);
+        if(key==Keys.Escape || key==Keys.F4 || key==(Keys.Alt|Keys.Up)) { CloseChoices(true); return true; }
+        if(key==Keys.Enter || key==Keys.Space) { CommitChoice(index); return true; }
+        if(key==Keys.Up) index--;
+        else if(key==Keys.Down) index++;
+        else if(key==Keys.Home) index=0;
+        else if(key==Keys.End) index=rows.Count-1;
+        else if(key==Keys.PageUp) index-=visibleCount;
+        else if(key==Keys.PageDown) index+=visibleCount;
+        else if(key==Keys.Tab || key==(Keys.Shift|Keys.Tab)) {
+            CloseChoices(true);
+            Form form=FindForm();
+            if(form!=null) form.SelectNextControl(this,key==Keys.Tab,true,true,true);
+            return true;
+        } else return false;
+        index=Math.Max(0,Math.Min(rows.Count-1,index));
+        Reveal(index); rows[index].Focus(); return true;
+    }
+    private void CommitChoice(int index) { SelectedIndex=index; CloseChoices(true); }
+    public void CloseChoices(bool focus)
+    {
+        restoreFocus=focus;
+        if(DropDownVisible) drop.Close(ToolStripDropDownCloseReason.CloseCalled);
+    }
+    protected override void OnVisibleChanged(EventArgs e)
+    { if(!Visible) CloseChoices(false); base.OnVisibleChanged(e); }
+    protected override void Dispose(bool disposing)
+    {
+        if(disposing && drop!=null) { drop.Dispose(); drop=null; rows.Clear(); }
+        base.Dispose(disposing);
+    }
+}
+
 public sealed class LenovoVerticalScrollBar : Control
 {
     private int minimum = 0;
@@ -2405,6 +2779,7 @@ $script:UpdateState = New-UpdateRuntimeState
 
 # @include src/Application/SettingsService.ps1
 # @include src/Application/PortablePreferencesService.ps1
+# @include src/Application/SceneLibraryService.ps1
 # @include src/UI/LanguagePresentation.ps1
 
 function Get-EntryAlias {
@@ -3278,6 +3653,7 @@ function Load-BootStateFromExistingCache {
 }
 
 # @include src/UI/PopupComposition.ps1
+# @include src/UI/ScenePresentation.ps1
 # @include src/Core/SystemStatus.ps1
 # @include src/UI/SystemStatusPresentation.ps1
 # @include src/UI/PopupPosition.ps1

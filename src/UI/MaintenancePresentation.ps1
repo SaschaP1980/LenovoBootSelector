@@ -94,6 +94,8 @@ function Update-MaintenanceUi {
         $hint = $panel.Controls['MaintenanceHint']
         $glyph = $panel.Controls['MaintenanceGlyph']
 
+        # Keep the maintenance state independent from manual-list visibility.
+        $panel.Tag = [bool](-not ($ready -or $checking))
         if ($ready -or $checking) {
             $panel.Visible = $false
         }
@@ -158,6 +160,7 @@ function Update-MaintenanceUi {
     if ($script:RestartMenuItem) { $script:RestartMenuItem.Enabled = [bool]($capabilities.CanRestart -and -not $script:RestartVerification) }
 
     Update-HeaderRefreshStatus
+    if (@($script:Popup.Controls.Find('MainViewTabs',$true)).Count) { Update-SceneMainViewLayout -Form $script:Popup }
 }
 
 function Show-MaintenanceSuccessDialog {

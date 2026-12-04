@@ -1053,10 +1053,12 @@ function Update-ConfigurationPopupLocale {
     }
     $Form.Tag.Body.Controls['ConfigurationAutostart'].AccessibleName = Get-LocalizedString -Key 'Settings.Autostart'
     Update-ConfigurationPopupPresentation -Form $Form
+    if ($Form.Tag.Body.Controls['StartupViewChoice']) { Update-StartupViewConfiguration -Form $Form }
 }
 
 function New-ConfigurationPopup {
-    $form = New-AuxiliaryPopupForm -Name 'LenovoConfigurationPopup' -Title (Get-LocalizedString -Key 'Settings.More') -Subtitle (Get-LocalizedString -Key 'Settings.MoreSubtitle') -ContentHeight 706
+    $contentHeight = if ($script:ActiveMainView -cin @('BootScenes','BootTargets')) { 802 } else { 706 }
+    $form = New-AuxiliaryPopupForm -Name 'LenovoConfigurationPopup' -Title (Get-LocalizedString -Key 'Settings.More') -Subtitle (Get-LocalizedString -Key 'Settings.MoreSubtitle') -ContentHeight $contentHeight
     $groupSurface = [Drawing.Color]::FromArgb(37,37,37)
     Add-ConfigurationHeading -Form $form -Key 'Settings.General' -Y 6
     $autostartLabel = New-Object LenovoSettingsAutostartLabel
@@ -1113,6 +1115,7 @@ function New-ConfigurationPopup {
     Add-ConfigurationHeading -Form $form -Key 'Settings.Diagnostics' -Y 572
     Add-ConfigurationActionButton -Form $form -Action 'diagnostics-save' -Key 'Diagnostics.Save' -Y 596 -Separator
     Add-ConfigurationActionButton -Form $form -Action 'diagnostics-upload' -Key 'Diagnostics.Upload' -Y 648
+    if ($contentHeight -eq 802) { Add-StartupViewConfiguration -Form $form }
     Update-ConfigurationPopupPresentation -Form $form
     # Reflect existing presentation state only; do not poll firmware/network.
     $timer = New-Object Windows.Forms.Timer
