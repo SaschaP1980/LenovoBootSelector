@@ -1,5 +1,13 @@
 # Release process
 
+## Release-line freeze — final V1 release (owner decision, 2026-12-04)
+
+**Lenovo Boot Selector v1.10.9.1 is the final published release of the entire V1 (1.x) release line.** No further V1 Minor, Patch or Hotfix release is authorized unless the owner explicitly reverses this decision. Further product release development targets the V2 line; this does not reserve a specific V2 version or authorize a Candidate, Release or incomplete Epic publication.
+
+The frozen V1 release was already published on 2026-11-30 at 06:05:39 UTC through [PR #299](https://github.com/SaschaP1980/LenovoBootSelector/pull/299). Its immutable publication commit is `058c2a03b280118a66b3fe263e46d09a001d42d8`, annotated tag [v1.10.9.1](https://github.com/SaschaP1980/LenovoBootSelector/tree/v1.10.9.1) resolves to source commit `fa74d240bc5038c51dd58a5cdfbade9646747d43`, and the retained release [ZIP](../downloads/LenovoBootMenuTray-v1.10.9.1.zip) is 264778 bytes with SHA-256 `f3a5c894853c8305752ce7c7afa1d55f5f81b7d79f223ffc007fee7088e4f535`, as recorded in the existing publication manifests. Do not rebuild, replace, retag or republish it to mark this milestone. Keep the existing live update pointer until a later authorized release passes all canonical publication gates.
+
+[Epic #286](https://github.com/SaschaP1980/LenovoBootSelector/issues/286) continues on its existing Work-Path as a V2.0.0.0 candidate, with all remaining scope approval, qualification and physical acceptance requirements intact. Intermediate owner test packages are not public releases.
+
 From v0.5.10.0 onward the canonical release model is **1 build = 1 release branch = 1 pull request = 1 merge**.
 
 From **v1.1.8.0 (LBS-8)**, the single publication merge uses **Squash Merge**: one verified release PR produces exactly **one** canonical new commit on `main`. Prior published commits and tags are not rewritten. The PR retains its original constituent commits and discussion; only the resulting permanent `main` history is squashed. The canonical squash title is `Publish Lenovo Boot Selector vX.Y.Z.W (#PR)`.
