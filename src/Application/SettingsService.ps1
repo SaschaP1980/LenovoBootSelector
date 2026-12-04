@@ -14,7 +14,7 @@
 
 function Get-AppSettingsLoadResult {
     # Only this Application service owns the distinction between persisted
-    # settings and safe in-memory defaults. Schema-6 normalization stays Core.
+    # settings and safe in-memory defaults. Schema-7 normalization stays Core.
     try {
         $source = Read-AppSettingsRepositoryResult -Path $script:SettingsPath
     }
@@ -89,7 +89,51 @@ function Get-AppSettings {
     return $outcome.Settings
 }
 
+function Get-AppMainViewPreferences {
+    # LBS-286: local view preference state, independent of localized labels and firmware.
+    $stored = Get-Variable -Name MainViewPreferences -Scope Script -ErrorAction SilentlyContinue
+    if ($null -eq $stored) { return ConvertTo-MainViewPreferencesCore }
+    return ConvertTo-MainViewPreferencesCore -Source $stored.Value
+}
+
+function Set-AppStartupView {
+    param([Parameter(Mandatory=$true)][string]$Policy)
+
+    $current = Get-AppMainViewPreferences
+    $next = ConvertTo-MainViewPreferencesCore -Source @{
+        startupView = $Policy
+        lastMainView = $current.lastMainView
+    }
+    # The policy is applied on the next application startup, not on this popup.
+    Save-AppSettings -MainViewPreferences $next
+    $script:MainViewPreferences = $next
+    return $next.startupView
+}
+
+function Set-AppMainView {
+    param([Parameter(Mandatory=$true)][string]$View)
+
+    $current = Get-AppMainViewPreferences
+    $next = ConvertTo-MainViewPreferencesCore -Source @{
+        startupView = $current.startupView
+        lastMainView = $View
+    }
+    # Navigation remains available even if local settings cannot be written.
+    # A UI consumer must report a failed save without undoing this selection.
+    $script:ActiveMainView = $next.lastMainView
+    if ($next.lastMainView -cne $current.lastMainView) {
+        Save-AppSettings -MainViewPreferences $next
+        $script:MainViewPreferences = $next
+    }
+    return $script:ActiveMainView
+}
+
 function Save-AppSettings {
+    param($MainViewPreferences)
+
+    $view = if ($null -eq $MainViewPreferences) { Get-AppMainViewPreferences } else {
+        ConvertTo-MainViewPreferencesCore -Source $MainViewPreferences
+    }
     # Do not overwrite a previously corrupt/unreadable persisted state using
     # fallback defaults. A repair must be followed by an explicit clean reload.
     if ($script:SettingsLoadState -and $script:SettingsLoadState.PersistenceBlocked) {
@@ -116,7 +160,9 @@ function Save-AppSettings {
     if ($preferenceSource -notin @('default','user','migration-pending')) { $preferenceSource = 'default' }
 
     $payload = [ordered]@{
-        schemaVersion = 6
+        schemaVersion = 7
+        startupView = $view.startupView
+        lastMainView = $view.lastMainView
         locale = Resolve-LocaleIdCore -Locale $script:UiLocale
         localePreferenceSource = $preferenceSource
         # Keep an unmigrated legacy default only until the new SYSTEM-backed
@@ -137,6 +183,8 @@ function Load-AppSettings {
     if ($script:SettingsLoadState.PersistenceBlocked) {
         Write-AppSettingsStateDiagnostic -Event 'SETTINGS_LOAD_FALLBACK' -Outcome $script:SettingsLoadState
     }
+    $script:MainViewPreferences = ConvertTo-MainViewPreferencesCore -Source $settings
+    $script:ActiveMainView = Resolve-InitialMainViewCore -Preferences $script:MainViewPreferences
     $script:UiLocale = Resolve-LocaleIdCore -Locale ([string]$settings.locale)
     $script:LocalePreferenceSource = [string]$settings.localePreferenceSource
     $script:LocalePreferenceNeedsConfirmation = [bool]$settings.localePreferenceNeedsConfirmation

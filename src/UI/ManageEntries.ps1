@@ -308,7 +308,8 @@ function Update-ManageEntriesUiState {
     $entryList = $script:Popup.Controls.Find('EntryList', $true) | Select-Object -First 1
     if ($entryList) {
         $scale = Get-PopupDpiLayoutScale -Popup $script:Popup
-        $designHeight = if ($script:IsManageEntriesMode) { 508 } else { 402 }
+        $hasMainTabs = @($script:Popup.Controls.Find('MainViewTabs',$true)).Count -gt 0
+        $designHeight = if ($script:IsManageEntriesMode) { 508 } elseif ($hasMainTabs) { 374 } else { 402 }
         $height = [Math]::Max(1,[int][Math]::Round($designHeight * $scale))
         if ($entryList.Height -ne $height) { $entryList.Height = $height }
         $scrollBar = $entryList.Controls['EntryScroll']
@@ -337,6 +338,7 @@ function Update-ManageEntriesUiState {
         $script:ManageEntriesMenuItem.Enabled = (-not $script:IsManageEntriesMode -and [bool]$capabilities.CanManageEntries)
     }
     Update-ManageUndoButtonState -Capabilities $capabilities
+    if (@($script:Popup.Controls.Find('MainViewTabs',$true)).Count) { Update-SceneMainViewLayout -Form $script:Popup }
 }
 
 function Start-ManageEntriesMode {

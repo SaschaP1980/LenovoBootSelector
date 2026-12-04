@@ -165,9 +165,45 @@ function Test-AppSettingsLocaleConfirmationRequiredCore {
     return ((Get-AppSettingsLocalePreferenceSourceCore -Source $Source -SourceSchemaVersion $SourceSchemaVersion) -eq 'migration-pending')
 }
 
+# LBS-286: stable presentation-only identifiers, independent of localized labels.
+function ConvertTo-MainViewPreferencesCore {
+    param($Source)
+
+    $startup = Get-AppSettingsSourcePropertyCore -Source $Source -Name 'startupView'
+    $last = Get-AppSettingsSourcePropertyCore -Source $Source -Name 'lastMainView'
+    $startupValue = 'BootScenes'
+    $lastValue = 'BootScenes'
+    if ($startup.HasValue) {
+        if ($startup.Value -isnot [string] -or $startup.Value -cnotin @('BootScenes','BootTargets','LastUsed')) {
+            throw 'InvalidStartupView'
+        }
+        $startupValue = $startup.Value
+    }
+    if ($last.HasValue) {
+        if ($last.Value -isnot [string] -or $last.Value -cnotin @('BootScenes','BootTargets')) {
+            throw 'InvalidLastMainView'
+        }
+        $lastValue = $last.Value
+    }
+    return [pscustomobject]@{
+        startupView = $startupValue
+        lastMainView = $lastValue
+    }
+}
+
+function Resolve-InitialMainViewCore {
+    param($Preferences)
+
+    $resolved = ConvertTo-MainViewPreferencesCore -Source $Preferences
+    if ($resolved.startupView -ceq 'LastUsed') { return $resolved.lastMainView }
+    return $resolved.startupView
+}
+
 function New-DefaultAppSettingsCore {
     return [pscustomobject]@{
-        schemaVersion = 6
+        schemaVersion = 7
+        startupView = 'BootScenes'
+        lastMainView = 'BootScenes'
         locale = 'en-US'
         localePreferenceSource = 'default'
         localePreferenceNeedsConfirmation = $false
@@ -184,10 +220,14 @@ function ConvertTo-NormalizedAppSettingsCore {
     if (-not $Source) { return New-DefaultAppSettingsCore }
 
     $sourceSchemaVersion = if ($Source.schemaVersion) { [int]$Source.schemaVersion } else { 1 }
+    if ($sourceSchemaVersion -gt 7) { throw 'UnsupportedSettingsSchema' }
     $preferenceSource = Get-AppSettingsLocalePreferenceSourceCore -Source $Source -SourceSchemaVersion $sourceSchemaVersion
+    $view = ConvertTo-MainViewPreferencesCore -Source $Source
 
     return [pscustomobject]@{
-        schemaVersion = 6
+        schemaVersion = 7
+        startupView = $view.startupView
+        lastMainView = $view.lastMainView
         locale = Get-AppSettingsLocaleCore -Source $Source -SourceSchemaVersion $sourceSchemaVersion
         localePreferenceSource = $preferenceSource
         localePreferenceNeedsConfirmation = ($preferenceSource -eq 'migration-pending')
