@@ -1,5 +1,13 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.0 - Boot Scenes foundation (LBS-286)
+
+- Introduce peer Boot Scenes and Boot Targets views with configurable startup view and session continuity, while retaining the existing verified manual boot and power actions.
+- Persist named local scenes with stable identities, independent default and explicit next-target intents, optional built-in symbols, restart or shutdown intent and ordered tile metadata. Create, edit, duplicate and delete scenes; protect invalid data, preserve missing references and migrate legacy scene records without rewriting on read.
+- Add the first-use empty state, a two-column scene collection and an owned dark scene editor with live name count, localized two-line target selectors, hidden-target visibility and half-bright category ink, smaller glyphs, a six-design-pixel rounded draft preview, power-action selection and position-aware connector.
+- Qualify local scene transactions and actual WinForms interactions, including selector pointer toggling, migration, modal ownership and DPI geometry, through permanent native and aggregate regression tests.
+- This is the first V2 foundation release, not completion of the Boot Scenes Epic. Scene execution, readiness verification, final tile design and dashboard customization remain future increments. Saving or previewing a scene does not change firmware or request a Windows power action.
+
 ## v1.10.9.1 - Shutdown split-button owner acceptance correction (LBS-297)
 
 - Replace the small text glyph with a filled, centered downward triangle painted at the scaled native control size.

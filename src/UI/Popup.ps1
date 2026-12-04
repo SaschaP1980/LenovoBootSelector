@@ -69,9 +69,11 @@ function New-PopupForm {
     Add-PopupManageEntriesSection -Root $root
     $maintenancePanel = New-MaintenanceStatePanel
     $root.Controls.Add($maintenancePanel)
+    if ($script:ActiveMainView -cin @('BootScenes','BootTargets')) { Add-PopupSceneSection -Root $root }
 
     # Scale the entire static control tree in one WinForms DPI pass.
     Complete-PopupDpiLayout -Form $form -Scale $TargetScale
+    if ($root.Controls['MainViewTabs']) { Update-SceneMainViewLayout -Form $form }
     Write-PopupDpiLayoutDiagnostic -Form $form -Phase 'constructed' -MonitorSource $ScaleSource
     $form.Add_Shown({
         Write-PopupDpiLayoutDiagnostic -Form $this -Phase 'shown' -MonitorSource 'active-screen'
@@ -283,6 +285,14 @@ function Add-AuxiliaryPopupWheelHandlers {
 function Set-AuxiliaryPopupLayout {
     param([System.Windows.Forms.Form]$Form,[double]$Scale,[Drawing.Rectangle]$WorkingArea,[Drawing.Rectangle]$OwnerBounds,[Drawing.Rectangle]$TriggerBounds = [Drawing.Rectangle]::Empty)
     if ($Form.Tag.Scale -ne 0) { throw 'Auxiliary surface has already been scaled.' }
+    if ($Form.Name -eq 'SceneEditor') {
+        Set-LenovoDialogDpiLayout -Form $Form -Scale $Scale -WorkingArea $WorkingArea
+        Complete-SceneEditorDpiLayout -Form $Form -Scale $Scale -WorkingArea $WorkingArea
+        $Form.Tag.Scale=$Scale
+        $Form.StartPosition=[Windows.Forms.FormStartPosition]::Manual
+        $Form.Location=Get-AuxiliaryPopupLocation -WorkingArea $WorkingArea -OwnerBounds $OwnerBounds -SurfaceSize $Form.Size -TriggerBounds ([Drawing.Rectangle]::Empty) -Scale $Scale
+        return
+    }
     if ($Scale -lt 1.0 -or $Scale -gt 5.0) { throw 'Invalid auxiliary scale.' }
     Set-AuxiliaryControlBounds -Control $Form -Scale $Scale
     $state = $Form.Tag
@@ -536,6 +546,7 @@ public sealed class LenovoAuxiliaryOwnerDimmer : Form
     private Color previousRowColor;
     private bool rowHighlighted;
     private bool headerTrigger;
+    private bool sceneTrigger;
     private bool childShown;
     private LenovoAuxiliaryConnector connector;
     private bool dismissOnOwnerClick;
@@ -553,7 +564,9 @@ public sealed class LenovoAuxiliaryOwnerDimmer : Form
         highlight = highlightColor;
         accent = accentColor;
         headerTrigger = trigger != null && trigger.Name == "HeaderSystemStatusButton" && surface.Name == "LenovoSystemStatusPopup";
-        if (trigger != null && (trigger.Name == "SettingsPanel" || trigger.Name == "DefaultPanel" || headerTrigger)
+        sceneTrigger = trigger != null && surface.Name == "SceneEditor" &&
+            (trigger.Name == "SceneTile" || trigger.Name == "SceneInsertionPlaceholder" || trigger.Name == "SceneFirstButton" || trigger.Name == "SceneCreateButton");
+        if (trigger != null && (trigger.Name == "SettingsPanel" || trigger.Name == "DefaultPanel" || headerTrigger || sceneTrigger)
             && trigger.FindForm() == owner)
         {
             row = trigger;
@@ -567,6 +580,8 @@ public sealed class LenovoAuxiliaryOwnerDimmer : Form
             row.ParentChanged += SyncBounds;
             row.Disposed += SyncBounds;
             if (rowContainer != null) rowContainer.Layout += SyncBounds;
+            if (sceneTrigger && rowContainer is ScrollableControl)
+                ((ScrollableControl)rowContainer).Scroll += SyncScroll;
         }
         Name = "AuxiliaryOwnerDimmer";
         AutoScaleMode = AutoScaleMode.None;
@@ -607,6 +622,18 @@ public sealed class LenovoAuxiliaryOwnerDimmer : Form
             row.FindForm() != parent || row.Parent != rowContainer)
             return Rectangle.Empty;
         Rectangle bounds = row.RectangleToScreen(row.ClientRectangle);
+        if (sceneTrigger)
+        {
+            // Exclude only the actual visible portion of a scene tile/button.
+            // Never punch a hole through headers or adjacent tiles on scroll.
+            bounds = Rectangle.Intersect(bounds, ownerBounds);
+            for (Control c = row.Parent; c != null; c = c.Parent)
+            {
+                bounds = Rectangle.Intersect(bounds, c.RectangleToScreen(c.ClientRectangle));
+                if (c == parent || bounds.IsEmpty) break;
+            }
+            return bounds.Width > 0 && bounds.Height > 0 ? bounds : Rectangle.Empty;
+        }
         if (!ownerBounds.Contains(bounds) || bounds.Width <= 0 || bounds.Height <= 0)
             return Rectangle.Empty;
         for (Control c = row.Parent; c != null; c = c.Parent)
@@ -622,16 +649,16 @@ public sealed class LenovoAuxiliaryOwnerDimmer : Form
     {
         if (row == null || row.IsDisposed || row.Disposing || rowHighlighted == enabled) return;
         rowHighlighted = enabled;
-        if (!headerTrigger) row.BackColor = enabled ? highlight : previousRowColor;
+        if (!headerTrigger && !sceneTrigger) row.BackColor = enabled ? highlight : previousRowColor;
         row.Invalidate();
     }
     private void KeepRowHighlight(object sender, EventArgs args)
     {
-        if (!headerTrigger && rowHighlighted && row.BackColor != highlight) row.BackColor = highlight;
+        if (!headerTrigger && !sceneTrigger && rowHighlighted && row.BackColor != highlight) row.BackColor = highlight;
     }
     private void PaintRow(object sender, PaintEventArgs args)
     {
-        if (!rowHighlighted || headerTrigger) return;
+        if (!rowHighlighted || headerTrigger || sceneTrigger) return;
         using (var brush = new SolidBrush(accent))
             args.Graphics.FillRectangle(brush, 0, 0, Math.Max(1, (int)Math.Round(3 * scale)), row.Height);
     }
@@ -648,6 +675,8 @@ public sealed class LenovoAuxiliaryOwnerDimmer : Form
     {
         if (connector != null && !connector.IsDisposed) connector.Hide();
     }
+
+    private void SyncScroll(object sender, ScrollEventArgs args) { SyncBounds(sender, args); }
 
     private void SyncBounds(object sender, EventArgs args)
     {
@@ -683,7 +712,7 @@ public sealed class LenovoAuxiliaryOwnerDimmer : Form
         }
         // The Info cutout is only the icon. Project its vertical span onto the owner edge for the bridge;
         // never cut out or recolor the entire header.
-        Rectangle bridgeAnchor = headerTrigger
+        Rectangle bridgeAnchor = (headerTrigger || sceneTrigger)
             ? new Rectangle(ownerBounds.Left, rowBounds.Top, rowBounds.Right - ownerBounds.Left, rowBounds.Height)
             : rowBounds;
         Rectangle bridge = LenovoAuxiliaryConnector.GetConnectorBounds(
@@ -742,6 +771,8 @@ public sealed class LenovoAuxiliaryOwnerDimmer : Form
                 row.ParentChanged -= SyncBounds;
                 row.Disposed -= SyncBounds;
                 if (rowContainer != null) rowContainer.Layout -= SyncBounds;
+                if (sceneTrigger && rowContainer is ScrollableControl)
+                    ((ScrollableControl)rowContainer).Scroll -= SyncScroll;
                 SetRowHighlight(false);
                 row = null;
                 rowContainer = null;
@@ -779,6 +810,10 @@ function Show-OwnedAuxiliaryPopup {
         $scale = (Get-LenovoUiCoordinateScale -Screen $screen).Factor
         $triggerBounds = $Owner.RectangleToScreen($Owner.ClientRectangle)
         Set-AuxiliaryPopupLayout -Form $Form -Scale ([double]$scale) -WorkingArea $screen.WorkingArea -OwnerBounds $parent.Bounds -TriggerBounds $triggerBounds
+        if ($Form.Name -eq 'SceneEditor') {
+            Write-LenovoMonitorTopologyEvent -Phase 'before-scene-editor' -Screen $screen
+            Register-LenovoDialogDpiWindowDiagnostics -Form $Form -Role 'scene-editor' -Screen $screen -RequestedScale ([double]$scale)
+        }
         $script:ActiveAuxiliaryPopup = $Form
         if ($script:RefreshButton -and -not $script:RefreshButton.IsDisposed -and [object]::ReferenceEquals($script:RefreshButton.FindForm(),$parent)) {
             $ownerRefreshButton = $script:RefreshButton
@@ -817,8 +852,19 @@ function Show-OwnedAuxiliaryPopup {
                 if ($sender.Name -eq 'LenovoSystemStatusPopup' -and $sender.Tag.Timer) { $sender.Tag.Timer.Start() }
             })
         }
+        if ($Form.Name -eq 'SceneEditor') {
+            $Form.Add_Shown({
+                param($sender,$eventArgs)
+                if ($sender.IsDisposed -or -not $sender.Visible -or $script:ActiveAuxiliaryPopup -ne $sender -or $script:ActiveOwnedDialog) { return }
+                [LenovoSettingsWindowInput]::ActivateInitialSurface($sender)
+                [void]$sender.Tag.Name.Focus()
+            })
+        }
         $result = $Form.ShowDialog($parent)
-        if ($result -eq [Windows.Forms.DialogResult]::OK) { return $Form.Tag.Choice }
+        if ($result -eq [Windows.Forms.DialogResult]::OK) {
+            if ($Form.Name -eq 'SceneEditor') { return $Form.Tag.Result }
+            return $Form.Tag.Choice
+        }
         return $null
     }
     finally {

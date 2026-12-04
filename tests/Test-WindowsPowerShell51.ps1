@@ -151,6 +151,11 @@ foreach ($preferencesProbe in @('Test-LBS180-PortablePreferences.ps1','Test-LBS1
     & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File (Join-Path $root ('tests\'+$preferencesProbe))
     if ($LASTEXITCODE -ne 0) { throw "LBS-180 native preference suite failed: $preferencesProbe" }
 }
+# LBS-286: separate local scene library, view settings and actual WinForms consumers.
+foreach ($sceneProbe in @('Test-LBS286-MainViewPreferences.ps1','Test-LBS286-SceneLibrary.ps1','Test-LBS286-SceneUi.ps1')) {
+    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File (Join-Path $root ('tests\'+$sceneProbe))
+    if ($LASTEXITCODE -ne 0) { throw "LBS-286 native foundation suite failed: $sceneProbe" }
+}
 & (Join-Path $root 'tests\Test-FunctionalCore.ps1')
 & (Join-Path $root 'tests\Test-StorageInfrastructure.ps1')
 # LBS-270: this fixture compiles a subset of the canonical WinForms C# types.

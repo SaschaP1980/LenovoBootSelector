@@ -144,7 +144,7 @@ def main():
     s.contains('LBS-32 Settings result delegates classified repository read',getsettingsresult,'Read-AppSettingsRepositoryResult')
     s.contains('LBS-32 Save refuses unsafe recovery',saveset,'SETTINGS_SAVE_BLOCKED')
     s.contains('LBS-32 Load emits structured fallback event',loadset,'SETTINGS_LOAD_FALLBACK')
-    s.contains('LBS-23 settings save current schema',saveset,'schemaVersion = 6')
+    s.contains('LBS-23 settings save current schema',saveset,'schemaVersion = 7')
     s.contains('LBS-17 settings save locale',saveset,'locale = Resolve-LocaleIdCore -Locale $script:UiLocale')
     s.contains('LBS-17 settings load locale',loadset,'$script:UiLocale = Resolve-LocaleIdCore')
     s.check('LBS-17 localization application service exists',bool(localize_service))

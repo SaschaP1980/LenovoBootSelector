@@ -168,6 +168,9 @@ jobs:
           $totals = [ordered]@{
               parser = Get-TestTotal $logText '^PARSER TOTAL\s+(\d+)/(\d+)\s*$'
               functionalCore = Get-TestTotal $logText '^TOTAL\s+(\d+)/(\d+)\s*$'
+              sceneMainView = Get-TestTotal $logText '^LBS286 MAIN VIEW TOTAL\s+(\d+)/(\d+)\s*$'
+              sceneLibrary = Get-TestTotal $logText '^LBS286 SCENE LIBRARY TOTAL\s+(\d+)/(\d+)\s*$'
+              sceneUi = Get-TestTotal $logText '^LBS286 SCENE UI TOTAL\s+(\d+)/(\d+)\s*$'
               storageInfrastructure = Get-TestTotal $logText '^STORAGE INFRA TOTAL\s+(\d+)/(\d+)\s*$'
               uiPresentation = Get-TestTotal $logText '^UI PRESENTATION TOTAL\s+(\d+)/(\d+)\s*$'
               popupDpiLayout = Get-TestTotal $logText '^POPUP DPI TOTAL\s+(\d+)/(\d+)\s*$'
@@ -223,6 +226,9 @@ jobs:
           foreach ($name in @(
               'parser',
               'functionalCore',
+              'sceneMainView',
+              'sceneLibrary',
+              'sceneUi',
               'storageInfrastructure',
               'uiPresentation',
               'popupDpiLayout',
@@ -284,6 +290,9 @@ jobs:
 
           $functionalPassed = (
               $totals.functionalCore.passed +
+              $totals.sceneMainView.passed +
+              $totals.sceneLibrary.passed +
+              $totals.sceneUi.passed +
               $totals.storageInfrastructure.passed +
               $totals.uiPresentation.passed +
               $totals.popupDpiLayout.passed +
@@ -336,6 +345,9 @@ jobs:
           )
           $functionalExpected = (
               $totals.functionalCore.expected +
+              $totals.sceneMainView.expected +
+              $totals.sceneLibrary.expected +
+              $totals.sceneUi.expected +
               $totals.storageInfrastructure.expected +
               $totals.uiPresentation.expected +
               $totals.popupDpiLayout.expected +

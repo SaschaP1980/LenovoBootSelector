@@ -22,6 +22,7 @@ try {
     $script:EntryOrder=@($a,$b);$script:HiddenEntryGuids=@($a);$script:EntryAliases=@{$a='Old'}
     $script:CurrentEntries=@([pscustomobject]@{Guid=$a;Title='A'},[pscustomobject]@{Guid=$b;Title='B'})
     $script:SettingsLoadState=$null
+    $script:MainViewPreferences=ConvertTo-MainViewPreferencesCore -Source @{startupView='LastUsed';lastMainView='BootTargets'}
     Save-AppSettings
     $original=Read-PreferencesFileSnapshot $script:SettingsPath
     $context=Get-PortablePreferencesContext
@@ -60,7 +61,7 @@ try {
     [void](Complete-PortablePreferencesImport $import)
     Assert-True ($script:UiLocale -ceq 'de-DE' -and ($script:EntryOrder -join ',') -eq (@($b,$a) -join ',') -and $script:EntryAliases[$b] -ceq 'Beta' -and -not $script:EntryAliases.ContainsKey($a)) 'Confirmed import publishes approved runtime fields'
     $saved=Get-AppSettingsLoadResult
-    Assert-True ($saved.Status -eq 'Loaded' -and $saved.Settings.locale -ceq 'de-DE' -and $saved.Settings.defaultGuid -ceq $script:LegacyDefaultGuid -and $script:DefaultGuid -ceq '{dddddddd-4444-4444-4444-444444444444}') 'Disk matches runtime; legacy and live default unchanged'
+    Assert-True ($saved.Status -eq 'Loaded' -and $saved.Settings.locale -ceq 'de-DE' -and $saved.Settings.defaultGuid -ceq $script:LegacyDefaultGuid -and $saved.Settings.startupView -ceq 'LastUsed' -and $saved.Settings.lastMainView -ceq 'BootTargets' -and $script:MainViewPreferences.startupView -ceq 'LastUsed' -and $script:MainViewPreferences.lastMainView -ceq 'BootTargets' -and $script:DefaultGuid -ceq '{dddddddd-4444-4444-4444-444444444444}') 'Disk matches runtime; local view preferences and legacy/live default unchanged'
     $roundtrip=New-PortablePreferencesImport $export
     [void](Complete-PortablePreferencesImport $roundtrip)
     Assert-True ($script:UiLocale -ceq 'en-US' -and $script:EntryAliases[$a] -ceq 'Old' -and -not $script:EntryAliases.ContainsKey($b) -and ($script:EntryOrder -join ',') -eq (@($a,$b) -join ',')) 'Export/import roundtrip'

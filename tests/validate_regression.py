@@ -109,7 +109,7 @@ def main():
 
     s.no('v0.6.4.1 broken composite Modify write-mask removed',install,'[System.Security.AccessControl.FileSystemRights]::Modify -bor')
     s.c('LBS-6 security boundary documentation retained',(root/'docs/SECURITY_BOUNDARY.md').is_file())
-    s.has('LBS-23 settings schema is v6',tray,'schemaVersion = 6')
+    s.has('LBS-286 settings schema is v7',tray,'schemaVersion = 7')
     s.has('LBS-17 settings persist locale',tray,'locale = Resolve-LocaleIdCore -Locale $script:UiLocale')
     s.has('LBS-17 localization service is bundled',tray,'function Get-LocalizedString')
     language_ui=txt(root/'src/UI/LanguagePresentation.ps1')

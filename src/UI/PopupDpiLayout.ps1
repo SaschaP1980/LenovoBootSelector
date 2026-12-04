@@ -197,8 +197,10 @@ function Save-PopupControlDesignMetrics {
             FontUnit = $font.Unit
         })
     }
-    foreach ($child in $Control.Controls) {
-        Save-PopupControlDesignMetrics -Control $child
+    # Scene tiles are rebuilt from immutable design bounds by their own
+    # presentation owner; never cache their already-scaled child geometry.
+    if ($Control.Name -ne 'SceneTileViewport') {
+        foreach ($child in $Control.Controls) { Save-PopupControlDesignMetrics -Control $child }
     }
 }
 
@@ -256,8 +258,10 @@ function Set-PopupControlPhysicalScale {
         $Control.Font = [Drawing.Font]::new(
             $base.FontFamily,[single]$base.FontSize,
             [Drawing.FontStyle]$base.FontStyle,[Drawing.GraphicsUnit]$base.FontUnit)
-        foreach ($child in $Control.Controls) {
-            Set-PopupControlPhysicalScale -Control $child -Scale $Scale -UseStoredBaseline $UseStoredBaseline
+        if ($Control.Name -ne 'SceneTileViewport') {
+            foreach ($child in $Control.Controls) {
+                Set-PopupControlPhysicalScale -Control $child -Scale $Scale -UseStoredBaseline $UseStoredBaseline
+            }
         }
     }
     finally { $Control.ResumeLayout($true) }

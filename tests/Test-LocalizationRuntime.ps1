@@ -37,7 +37,7 @@ try {
     $script:LegacySessionRestoreValueName = 'Restore'
 
     $defaults = New-DefaultAppSettingsCore
-    Assert-Localization 'Brand-new settings use schema 6' ([int]$defaults.schemaVersion -eq 6)
+    Assert-Localization 'Brand-new settings use schema 7' ([int]$defaults.schemaVersion -eq 7)
     Assert-Localization 'Brand-new settings default to en-US' ([string]$defaults.locale -eq 'en-US')
     Assert-Localization 'Brand-new settings mark locale as default' ([string]$defaults.localePreferenceSource -eq 'default')
     Assert-Localization 'Brand-new settings need no locale confirmation' (-not [bool]$defaults.localePreferenceNeedsConfirmation)
@@ -60,7 +60,7 @@ try {
     Assert-Localization 'German selection resolves to de-DE' ($selected -eq 'de-DE')
     Assert-Localization 'Language selection writes settings file' (Test-Path -LiteralPath $script:SettingsPath -PathType Leaf)
     $persisted = [System.IO.File]::ReadAllText($script:SettingsPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-    Assert-Localization 'Persisted settings use schema 6 and de-DE' ([int]$persisted.schemaVersion -eq 6 -and [string]$persisted.locale -eq 'de-DE')
+    Assert-Localization 'Persisted settings use schema 7 and de-DE' ([int]$persisted.schemaVersion -eq 7 -and [string]$persisted.locale -eq 'de-DE')
     Assert-Localization 'Persisted German selection records user choice' ([string]$persisted.localePreferenceSource -eq 'user')
 
     $script:UiLocale = 'en-US'
@@ -115,7 +115,7 @@ try {
 
     Save-AppSettings
     $persisted = [System.IO.File]::ReadAllText($script:SettingsPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-    Assert-Localization 'Unresolved migration persists schema 6 migration-pending state' ([int]$persisted.schemaVersion -eq 6 -and [string]$persisted.localePreferenceSource -eq 'migration-pending')
+    Assert-Localization 'Unresolved migration persists schema 7 migration-pending state' ([int]$persisted.schemaVersion -eq 7 -and [string]$persisted.localePreferenceSource -eq 'migration-pending')
     $script:LocalePreferenceNeedsConfirmation = $false
     Load-AppSettings
     Assert-Localization 'Reload preserves unresolved migration confirmation' ($script:LocalePreferenceNeedsConfirmation)
@@ -427,9 +427,9 @@ try {
     Assert-Localization 'LBS-32 external repair requires explicit clean reload before saving' $stillBlocked
     Load-AppSettings
     Save-AppSettings
-    Assert-Localization 'LBS-32 successful reload allows deterministic schema-6 save' (
+    Assert-Localization 'LBS-32 successful reload allows deterministic schema-7 save' (
         $script:SettingsLoadState.Status -eq 'Loaded' -and
-        ([IO.File]::ReadAllText($script:SettingsPath) | ConvertFrom-Json).schemaVersion -eq 6 -and
+        ([IO.File]::ReadAllText($script:SettingsPath) | ConvertFrom-Json).schemaVersion -eq 7 -and
         -not (Test-Path -LiteralPath ($script:SettingsPath + '.tmp'))
     )
 

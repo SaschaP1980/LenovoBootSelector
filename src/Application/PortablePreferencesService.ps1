@@ -17,8 +17,11 @@ function ConvertTo-PreferencesSettingsPayload {
     $aliases=[ordered]@{}
     $map=Convert-EntryAliasesToHashtable $Settings.entryAliases
     foreach ($key in @($map.Keys | Sort-Object)) { $aliases[$key]=$map[$key] }
+    $view=ConvertTo-MainViewPreferencesCore -Source $Settings
     return [ordered]@{
-        schemaVersion=6
+        schemaVersion=7
+        startupView=$view.startupView
+        lastMainView=$view.lastMainView
         locale=[string]$Settings.locale
         localePreferenceSource=[string]$Settings.localePreferenceSource
         defaultGuid=$Settings.defaultGuid
@@ -38,10 +41,11 @@ function Get-PortablePreferencesContext {
         catch { throw 'InvalidLocalSettings' }
         if ($raw -isnot [Collections.IDictionary]) { throw 'InvalidLocalSettings' }
         foreach ($key in $raw.Keys) {
-            if ($key -cnotin @('schemaVersion','locale','localePreferenceSource','defaultGuid','entryOrder','hiddenEntryGuids','entryAliases')) { throw 'UnsupportedLocalSettings' }
+            if ($key -cnotin @('schemaVersion','startupView','lastMainView','locale','localePreferenceSource','defaultGuid','entryOrder','hiddenEntryGuids','entryAliases')) { throw 'UnsupportedLocalSettings' }
         }
-        if ($raw.Contains('schemaVersion') -and ($raw.schemaVersion -isnot [int] -or $raw.schemaVersion -lt 1 -or $raw.schemaVersion -gt 6)) { throw 'UnsupportedLocalSettings' }
+        if ($raw.Contains('schemaVersion') -and ($raw.schemaVersion -isnot [int] -or $raw.schemaVersion -lt 1 -or $raw.schemaVersion -gt 7)) { throw 'UnsupportedLocalSettings' }
         try {
+            [void](ConvertTo-MainViewPreferencesCore -Source $raw)
             foreach ($field in @('locale','localePreferenceSource')) {
                 if ($raw.Contains($field) -and $raw[$field] -isnot [string]) { throw 'InvalidLocalSettings' }
             }
@@ -65,7 +69,9 @@ function Get-PortablePreferencesContext {
     }
     $persisted=ConvertTo-NormalizedAppSettingsCore -Source $raw
     if ($persisted.localePreferenceNeedsConfirmation) { throw 'LocaleMigrationPending' }
+    $view=Get-AppMainViewPreferences
     $runtime=[pscustomobject]@{
+        startupView=$view.startupView;lastMainView=$view.lastMainView
         locale=$script:UiLocale;localePreferenceSource=$script:LocalePreferenceSource
         localePreferenceNeedsConfirmation=$script:LocalePreferenceNeedsConfirmation
         defaultGuid=$script:LegacyDefaultGuid
