@@ -156,11 +156,17 @@ try {
     Invoke-ModalAction $first {
         param($editor)
         if($editor.Name -cne 'SceneEditor'){throw 'Expected scene editor'}
+        $placeholder=Get-UiControl $script:Popup 'SceneInsertionPlaceholder'
+        Assert-Ui ($placeholder -and $placeholder.Size -eq $editor.Tag.Preview.Size) 'UX02 draft and reserved tile geometry match'
+        Assert-Ui ($placeholder -is [LenovoScenePreviewCard] -and $placeholder.CornerRadius -eq $editor.Tag.Preview.CornerRadius) 'UX03 shared rounded card surface'
+        Assert-Ui ($editor.Tag.Save.BackColor.ToArgb() -ne $script:ColorAccent.ToArgb() -and -not $editor.Tag.Save.Enabled) 'UX06 disabled Save is not primary red'
+        Assert-Ui ($editor.Tag.PreviewTitle.Text -ceq (Get-LocalizedString -Key 'Scenes.Name') -and $editor.Tag.PreviewTitle.ForeColor.ToArgb() -eq $script:ColorSecondary.ToArgb()) 'UX07 empty title uses muted localized name placeholder'
+        Assert-Ui ($editor.Tag.PreviewTitle.Top -eq $editor.Tag.PreviewGlyph.Top -and $editor.Tag.PreviewTitle.Height -eq $editor.Tag.PreviewGlyph.Height -and $editor.Tag.PreviewTitle.TextAlign -eq [Drawing.ContentAlignment]::MiddleLeft) 'UX05 title and glyph share vertical center'
         Assert-Ui ($editor.FormBorderStyle -eq [Windows.Forms.FormBorderStyle]::None -and (Get-UiControl $editor 'SceneEditorHeader').BackColor -eq $script:ColorHeader -and (Get-UiControl $editor 'DialogClose').DialogResult -eq [Windows.Forms.DialogResult]::Cancel) 'Scene editor uses integrated dark dialog header'
         Assert-Ui (@($editor.Tag.PowerButtons).Count -eq 2 -and $editor.Tag.SelectedPowerAction -ceq 'Restart') 'Scene editor exposes two power intents and restart default'
         Assert-Ui ($editor.Tag.Name.Parent.Name -ceq 'SceneEditorNameField' -and $editor.Tag.Name.Left -ge 6 -and $editor.Tag.Name.Top -gt 0 -and $editor.Tag.Name.Parent.Height -lt 36) 'Scene editor name field has real inset and compact height'
         Assert-Ui ($editor.Tag.Root.AutoScrollMinSize.Height -le 690 -and $editor.Tag.Root.Controls['SceneEditorFooter'].Top -ge 488) 'Scene editor uses compact design geometry'
-        Assert-Ui ($editor.Tag.Preview.Height -eq 154 -and $editor.Tag.Save.Height -eq 36 -and $editor.CancelButton.Height -eq 36 -and $editor.Tag.Symbols[0].Height -eq 32 -and $editor.Tag.PowerButtons[0].Height -eq 34 -and $editor.Tag.Preview.Bottom -lt $editor.Tag.Save.Parent.Top) 'Scene editor prioritizes preview space and footer hit areas within unchanged footprint'
+        Assert-Ui ($editor.Tag.Preview.Height -eq 184 -and $editor.Tag.Save.Height -eq 36 -and $editor.CancelButton.Height -eq 36 -and $editor.Tag.Symbols[0].Height -eq 32 -and $editor.Tag.PowerButtons[0].Height -eq 32 -and $editor.Tag.Preview.Bottom -lt $editor.Tag.Save.Parent.Top) 'Scene editor prioritizes preview space and footer hit areas within unchanged footprint'
         Assert-Ui ($editor.Tag.Name.MaxLength -eq 40 -and $editor.Tag.Name.BackColor -ne [Drawing.SystemColors]::Window) 'Scene editor dark bounded name input'
         Assert-Ui (@($editor.Tag.Symbols).Count -eq 7 -and @($editor.Tag.Symbols | Where-Object Checked).Count -eq 1 -and $editor.Tag.SelectedIcon -ceq 'none') 'Scene editor exposes seven mutually exclusive native symbols'
         Assert-Ui (-not $editor.Tag.Save.Enabled -and $editor.Tag.Default.SelectedIndex -eq 0 -and $editor.Tag.Next.SelectedIndex -eq -1) 'Scene editor requires explicit next target'
@@ -175,7 +181,7 @@ try {
         Assert-Ui ($null -eq $editor.Tag.Default.SelectedItem.Guid) 'Scene editor keep-unchanged choice retains null target'
         Assert-Ui ($editor.Tag.Next.Height -eq 42 -and $editor.Tag.Next.AccessibleRole -eq [Windows.Forms.AccessibleRole]::ComboBox) 'Scene editor selector uses two-line accessible field'
         Assert-Ui ($editor.Tag.Next.Items[0].Guid -ceq '{bbbbbbbb-2222-2222-2222-222222222222}' -and $editor.Tag.Next.Items[1].Guid -ceq '{aaaaaaaa-1111-1111-1111-111111111111}' -and $editor.Tag.Default.Items[1].Guid -ceq $editor.Tag.Next.Items[0].Guid) 'Scene editor uses persisted order including hidden entries'
-        Assert-Ui ($editor.Tag.Next.Items[1].Subtitle -ceq (Get-LocalizedString -Key 'Scenes.EditorUsbChecking') -and $editor.Tag.Next.Items[1].Label.Contains((Get-LocalizedString -Key 'Boot.UsbChecking')) -and $editor.Tag.Next.Items[0].Subtitle -ceq 'Linux inventory') 'Transient USB caption is compact without discarding accessible status or unrelated metadata'
+        Assert-Ui ($editor.Tag.Next.Items[1].Subtitle -ceq (Get-LocalizedString -Key 'Boot.OtherTarget') -and -not $editor.Tag.Next.Items[1].Label.Contains((Get-LocalizedString -Key 'Boot.UsbChecking')) -and $editor.Tag.Next.Items[0].Subtitle -ceq 'Linux inventory') 'UX04 unproven USB caption is not assigned to unrelated Windows target'
         Assert-Ui ($editor.Tag.Next.Items[0].Accent.ToArgb() -eq $script:ColorCyan.ToArgb() -and $editor.Tag.Next.Items[1].Accent.ToArgb() -eq $script:ColorBlue.ToArgb()) 'Scene editor retains category-specific ink'
         Assert-Ui ($editor.Tag.Next.Items[0].Hidden -and -not $editor.Tag.Next.Items[1].Hidden -and $editor.Tag.Next.Items[0].Label.Contains((Get-LocalizedString -Key 'Scenes.HiddenInTargets'))) 'Scene editor hidden state remains accessible'
         $originalInk=$editor.Tag.Next.Items[0].Accent
@@ -204,9 +210,9 @@ try {
             }
             Assert-Ui ($foundColor -and $foundEye) 'Scene editor closed selector raster shows half-bright category and gray hidden eye'
         } finally {$bitmap.Dispose()}
-        Assert-Ui ($editor.Tag.PreviewGlyph.Tag -ceq 'game' -and $editor.Tag.PreviewGlyph.Visible -and $editor.Tag.PreviewTitle.Text -ceq 'Gaming' -and $editor.Tag.Preview.Controls.Count -eq 8 -and $editor.Tag.PreviewGlyph.Width -eq 44) 'Scene editor live preview renders selected symbol and structured title'
+        Assert-Ui ($editor.Tag.PreviewGlyph.Tag -ceq 'game' -and $editor.Tag.PreviewGlyph.Visible -and $editor.Tag.PreviewTitle.Text -ceq 'Gaming' -and $editor.Tag.Preview.Controls.Count -eq 12 -and $editor.Tag.PreviewGlyph.Width -eq 28) 'Scene editor live preview renders selected symbol and structured title'
         Assert-Ui ($editor.Tag.Preview -is [LenovoScenePreviewCard] -and $editor.Tag.Preview.CornerRadius -eq 6 -and $editor.Tag.PreviewGlyph.Bottom -lt $editor.Tag.Preview.DividerY) 'Scene preview rounded corner and separated glyph geometry'
-        Assert-Ui ($editor.Tag.PreviewDefault.Bottom -lt (Get-UiControl $editor 'SceneEditorPreviewNextLabel').Top -and $editor.Tag.PreviewNext.Bottom -lt $editor.Tag.Preview.PowerDividerY -and $editor.Tag.PreviewPowerGlyph.Top -gt $editor.Tag.Preview.PowerDividerY -and $editor.Tag.PreviewNext.Font.Bold -and $editor.Tag.PreviewPowerGlyph.Tag -ceq 'restart') 'Scene preview has spaced default and next groups and a distinct power glyph row'
+        Assert-Ui ($editor.Tag.PreviewDefault.Bottom -lt (Get-UiControl $editor 'SceneEditorPreviewNextLabel').Top -and $editor.Tag.PreviewNext.Bottom -lt $editor.Tag.Preview.PowerDividerY -and $editor.Tag.PreviewPowerGlyph.Top -gt $editor.Tag.Preview.PowerDividerY -and $editor.Tag.PreviewNext.Font.Bold -and -not $editor.Tag.PreviewPower.Font.Bold -and $editor.Tag.PreviewPowerGlyph.Tag -ceq 'restart') 'Scene preview has spaced default and next groups and a distinct power glyph row'
         $symbol=(Get-UiControl $editor 'SceneSymbol-star');$symbol.Checked=$true
         Assert-Ui ($editor.Tag.PreviewGlyph.Tag -ceq 'star') 'Scene editor preview symbol updates immediately'
         (Get-UiControl $editor 'SceneSymbol-game').Checked=$true
@@ -217,12 +223,11 @@ try {
         $first=Get-UiControl $script:Popup 'SceneFirstButton'
         Assert-Ui ($script:ActiveAuxiliaryPopup -eq $editor -and $dim.Count -eq 1 -and -not [Lbs286OwnerProbe]::IsWindowEnabled($script:Popup.Handle) -and [Lbs286OwnerProbe]::IsWindowEnabled($editor.Handle)) 'Scene editor uses shared auxiliary modal input interlock'
         $placeholder=Get-UiControl $script:Popup 'SceneInsertionPlaceholder'
-        Assert-Ui ($placeholder -and $placeholder.Bounds -eq [Drawing.Rectangle]::new(16,4,175,132) -and $dim[0].HighlightedRowBounds -eq $placeholder.RectangleToScreen($placeholder.ClientRectangle)) 'Scene editor first insertion uses future tile position'
+        Assert-Ui ($placeholder -and $placeholder.Bounds -eq [Drawing.Rectangle]::new(16,4,175,184) -and $dim[0].HighlightedRowBounds -eq $placeholder.RectangleToScreen($placeholder.ClientRectangle)) 'Scene editor first insertion uses future tile position'
         $bitmap=[Drawing.Bitmap]::new($placeholder.Width,$placeholder.Height)
         try {
             $placeholder.DrawToBitmap($bitmap,[Drawing.Rectangle]::new(0,0,$bitmap.Width,$bitmap.Height))
-            $skeletonInk=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::GrayText}else{[Drawing.Color]::FromArgb(64,64,64)}
-            Assert-Ui (-not $placeholder.TabStop -and $placeholder.Controls.Count -eq 0 -and $bitmap.GetPixel(18,18).ToArgb() -eq $skeletonInk.ToArgb() -and $bitmap.GetPixel(15,51).ToArgb() -eq $skeletonInk.ToArgb()) 'Future scene placeholder renders a noninteractive neutral card skeleton'
+            Assert-Ui (-not $placeholder.TabStop -and $placeholder.Controls.Count -eq 2 -and $placeholder.Controls['SceneReservedTitle'].Text -ceq (Get-LocalizedString -Key 'Scenes.New') -and $placeholder.Controls['SceneReservedDetail'].Text -ceq (Get-LocalizedString -Key 'Scenes.CardReserved') -and $bitmap.GetPixel(0,0).ToArgb() -ne $bitmap.GetPixel(20,20).ToArgb()) 'UX08 reserved position has localized text and rounded raster, not loading skeleton'
         } finally {$bitmap.Dispose()}
         Assert-Ui ((Get-SceneLibraryContext (Get-SceneLibraryPath)).Scenes.Count -eq 0) 'Scene editor insertion placeholder is never persisted'
         $powerBitmaps=@(foreach($button in $editor.Tag.PowerButtons){
@@ -239,12 +244,28 @@ try {
         (Get-UiControl $editor 'ScenePower-Shutdown').Checked=$true
         Assert-Ui ($editor.Tag.SelectedPowerAction -ceq 'Shutdown' -and $editor.Tag.PreviewPower.Text.Contains((Get-LocalizedString -Key 'Scenes.Power.Shutdown')) -and $editor.Tag.PreviewPowerGlyph.Tag -ceq 'shutdown' -and @($editor.Tag.PowerButtons | Where-Object Checked).Count -eq 1) 'Scene editor shutdown selection updates live preview'
         if(-not $editor.Tag.Save.Enabled){throw 'Valid scene not saveable'}
+        $save=$editor.Tag.Save
+        $oldCursor=[Windows.Forms.Cursor]::Position
+        try {
+            [Windows.Forms.Cursor]::Position=$save.PointToScreen([Drawing.Point]::new(12,12))
+            for($i=0;$i -lt 8;$i++){[Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 10}
+            Assert-Ui ($save.BackColor.ToArgb() -eq $script:ColorAccent.ToArgb() -and $save.FlatAppearance.MouseOverBackColor.ToArgb() -eq [LenovoInteractionPalette]::PrimaryHover.ToArgb()) 'UX01 enabled Save uses established hover surface'
+        } finally {[Windows.Forms.Cursor]::Position=$oldCursor;[Windows.Forms.Application]::DoEvents()}
+        $editor.Tag.Name.Text=('W'*40)
+        Assert-Ui ($editor.Tag.PreviewTitle.Text.Length -eq 40 -and $editor.Tag.PreviewTitle.AutoEllipsis -and $editor.Tag.PreviewTitle.AccessibleName -ceq $editor.Tag.Name.Text -and $editor.Tag.ToolTip.GetToolTip($editor.Tag.PreviewTitle) -ceq $editor.Tag.Name.Text -and $editor.Tag.PreviewTitle.Right -le $editor.Tag.Preview.ClientSize.Width-8) 'UX12 long draft title retains full accessible text without overflow'
+        $editor.Tag.Name.Text='Gaming'
+        $script:DraftCardBounds=$editor.Tag.Preview.Size
+        $script:DraftCardContentBounds=@(foreach($k in @('SceneEditorPreviewName','SceneEditorPreviewGlyph','SceneEditorPreviewDefault','SceneEditorPreviewNext','SceneEditorPreviewPower')){$editor.Tag.Preview.Controls[$k].Bounds.ToString()}) -join '|'
+        Assert-Ui (@($editor.Tag.Preview.Controls | Where-Object Name -like 'SceneAction-*' | Where-Object Enabled).Count -eq 0) 'Draft management actions are noninteractive'
         $editor.Tag.Save.PerformClick()
     }
     $ctx=Get-SceneLibraryContext (Get-SceneLibraryPath)
     Assert-Ui ($ctx.Scenes.Count -eq 1 -and $ctx.Scenes[0].name -ceq 'Gaming' -and $ctx.Scenes[0].nextTarget -ceq $b) 'First-use actual editor saves hidden target'
     Assert-Ui ($ctx.Scenes[0].defaultIntent -ceq 'KeepUnchanged' -and $null -eq $ctx.Scenes[0].defaultTarget) 'Default intent is independent'
     Assert-Ui ($viewport.Controls.Count -eq 1 -and $viewport.Controls[0].Name -ceq 'SceneTile') 'Saved tile replaces empty state'
+    $saved=$viewport.Controls[0]
+    $savedBounds=@(foreach($k in @('SceneEditorPreviewName','SceneEditorPreviewGlyph','SceneEditorPreviewDefault','SceneEditorPreviewNext','SceneEditorPreviewPower')){$saved.Controls[$k].Bounds.ToString()}) -join '|'
+    Assert-Ui ($saved -is [LenovoScenePreviewCard] -and $saved.Size -eq $script:DraftCardBounds -and $savedBounds -ceq $script:DraftCardContentBounds -and $saved.Controls['SceneEditorPreviewPower'].Text -ceq (Get-LocalizedString -Key 'Scenes.Power.Shutdown')) 'UX02 saved and draft share exact content layout and actual power intent'
     Assert-Ui ($ctx.Scenes[0].icon -ceq 'game') 'Scene editor saves selected symbol without changing identity semantics'
     Assert-Ui ($ctx.Scenes[0].powerAction -ceq 'Shutdown') 'Scene editor saves shutdown intent locally'
     $one=$ctx.Scenes[0].id
@@ -252,7 +273,7 @@ try {
     Invoke-ModalAction (Get-UiControl $script:Popup 'SceneCreateButton') {
         param($editor)
         $placeholder=Get-UiControl $script:Popup 'SceneInsertionPlaceholder'
-        Assert-Ui ($placeholder -and $placeholder.Bounds -eq [Drawing.Rectangle]::new(199,4,175,132)) 'Scene editor new scene insertion follows ordered grid packing'
+        Assert-Ui ($placeholder -and $placeholder.Bounds -eq [Drawing.Rectangle]::new(199,4,175,184)) 'Scene editor new scene insertion follows ordered grid packing'
         $editor.CancelButton.PerformClick()
     }
     Assert-Ui (-not (Get-UiControl $script:Popup 'SceneInsertionPlaceholder') -and $viewport.Controls.Count -eq 1 -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $before) 'Scene editor insertion cancellation restores grid and exact bytes'
@@ -261,7 +282,7 @@ try {
         if($editor.Tag.Name.Text -cne 'Gaming'){throw 'Duplicate did not retain name'}
         Assert-Ui ($editor.Tag.SelectedPowerAction -ceq 'Shutdown') 'Scene editor duplicate retains saved power intent'
         $placeholder=Get-UiControl $script:Popup 'SceneInsertionPlaceholder'
-        Assert-Ui ($placeholder -and $placeholder.Bounds -eq [Drawing.Rectangle]::new(199,4,175,132)) 'Scene editor duplicate connector targets future copy'
+        Assert-Ui ($placeholder -and $placeholder.Bounds -eq [Drawing.Rectangle]::new(199,4,175,184)) 'Scene editor duplicate connector targets future copy'
         $editor.Tag.Save.PerformClick()
     }
     $ctx=Get-SceneLibraryContext (Get-SceneLibraryPath)
@@ -337,9 +358,28 @@ try {
         $area=[Drawing.Rectangle]::new(0,0,1100,850)
         Set-LenovoDialogDpiLayout -Form $probe -Scale 2.5 -WorkingArea $area
         Complete-SceneEditorDpiLayout -Form $probe -Scale 2.5 -WorkingArea $area
-        Assert-Ui ($probe.Tag.Preview.Height -eq 385 -and $probe.Tag.PreviewPowerGlyph.Top -gt $probe.Tag.Preview.PowerDividerY -and $probe.Tag.Save.Height -eq 90 -and $probe.Tag.PowerButtons[0].Height -eq 85) 'Scene editor preview and footer preserve scaled spacing at 250 percent'
+        Assert-Ui ($probe.Tag.Preview.Height -eq 460 -and $probe.Tag.PreviewPowerGlyph.Top -gt $probe.Tag.Preview.PowerDividerY -and $probe.Tag.Save.Height -eq 90 -and $probe.Tag.PowerButtons[0].Height -eq 80) 'Scene editor preview and footer preserve scaled spacing at 250 percent'
         Assert-Ui ($probe.ClientSize.Height -le $area.Height -and $probe.ClientSize.Width -le $area.Width -and $probe.Tag.Root.AutoScroll -and $probe.Tag.Root.AutoScrollMinSize.Height -eq 1725 -and $probe.Tag.Preview.CornerRadius -eq 15 -and $probe.Tag.Name.Parent.Width -eq 895 -and $probe.Tag.Name.Left -ge 15) 'Scene editor 250 percent layout retains scroll access on constrained work area'
     } finally {$probe.Dispose()}
+    # Real target model and alias, not inference from a display name.
+    $oldEntries=$script:CurrentEntries;$oldAliases=$script:EntryAliases
+    try {
+        $usb=Get-FriendlyBootEntry -Guid $a -RawDescription 'USB HDD' -StorageContext $null
+        $script:CurrentEntries=@($usb)
+        $script:EntryAliases=@{};$script:EntryAliases[$a]='Windows: Gaming'
+        $probe=New-SceneEditorForm -Operation Create -Scene $null
+        try {
+            $choice=$probe.Tag.Next.Items[0]
+            Assert-Ui ($choice.Title -ceq 'Windows: Gaming' -and $choice.Guid -ceq $a -and $choice.Subtitle -ceq $usb.Title -and $choice.Label.Contains((Get-LocalizedString -Key 'Boot.UsbChecking')) -and $choice.Accent.ToArgb() -eq $usb.Accent.ToArgb()) 'UX04 aliased USB target retains original category and full status without misleading subtitle'
+        } finally {$probe.Dispose()}
+        $script:EntryAliases=@{}
+        $probe=New-SceneEditorForm -Operation Create -Scene $null
+        try {Assert-Ui ($probe.Tag.Next.Items[0].Subtitle -ceq (Get-LocalizedString -Key 'Scenes.EditorUsbChecking')) 'UX04 genuine unaliased USB check remains visible'} finally {$probe.Dispose()}
+        $wide=New-LocalSceneRecord -Name ('W'*40) -Icon game -DefaultIntent KeepUnchanged -NextTarget $a -Span 2 -PowerAction Restart
+        $probe=New-SceneEditorForm -Operation Edit -Scene $wide
+        $tile=New-SceneTile -Scene $wide -X 16 -Y 4 -Width 358 -Scale 1
+        try {Assert-Ui ($probe.Tag.Preview.Size -eq $tile.Size -and $tile.Width -eq 358 -and $tile.Height -eq 184 -and $probe.Tag.PreviewTitle.AccessibleName -ceq $wide.name) 'UX02 wide span preview and saved geometry are equal'} finally {$probe.Dispose();$tile.Dispose()}
+    } finally {$script:CurrentEntries=$oldEntries;$script:EntryAliases=$oldAliases}
     [void](Set-ActiveLocale -Locale de-DE -Persist)
     $probe=New-SceneEditorForm -Operation Create -Scene $null
     try {
@@ -360,8 +400,8 @@ try {
     $script:Popup.Hide();$script:Popup.Show();[Windows.Forms.Application]::DoEvents()
     Assert-Ui ($script:ActiveMainView -ceq 'BootScenes' -and $panel.Visible) 'Hide and reopen retain session view'
     Assert-Ui ((Get-UiControl $script:Popup 'SceneFirstButton').Text -ceq 'Erste Szene erstellen') 'German CTA contains no plus'
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/88"
-    if($script:checks -ne 88){exit 1}
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/100"
+    if($script:checks -ne 100){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)

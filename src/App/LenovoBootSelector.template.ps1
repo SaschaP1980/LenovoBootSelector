@@ -1991,6 +1991,10 @@ public sealed class LenovoSettingsAutostartHover
 public static class LenovoSceneCardStyle
 {
     public const int CornerRadiusDesign = 6;
+    public const int CompactWidthDesign = 175;
+    public const int WideWidthDesign = 358;
+    public const int HeightDesign = 184;
+    public const int GapDesign = 8;
 }
 public sealed class LenovoScenePreviewCard : Panel
 {
@@ -2000,8 +2004,9 @@ public sealed class LenovoScenePreviewCard : Panel
         set { designScale=value; Invalidate(); }
     }
     public int CornerRadius { get { return Math.Max(1,(int)Math.Round(LenovoSceneCardStyle.CornerRadiusDesign*designScale)); } }
-    public int DividerY { get { return (int)Math.Round(43*designScale); } }
-    public int PowerDividerY { get { return (int)Math.Round(127*designScale); } }
+    public bool ShowDividers { get; set; }
+    public int DividerY { get { return (int)Math.Round(36*designScale); } }
+    public int PowerDividerY { get { return (int)Math.Round(116*designScale); } }
     private GraphicsPath CardPath()
     {
         float w=Math.Max(1,ClientSize.Width-1), h=Math.Max(1,ClientSize.Height-1);
@@ -2015,6 +2020,7 @@ public sealed class LenovoScenePreviewCard : Panel
     {
         SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
         TabStop=false;
+        ShowDividers=true;
     }
     protected override void OnPaintBackground(PaintEventArgs e)
     {
@@ -2028,6 +2034,7 @@ public sealed class LenovoScenePreviewCard : Panel
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
         Color border=SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(80,80,80);
         using(var path=CardPath()) using(var pen=new Pen(border)) e.Graphics.DrawPath(pen,path);
+        if (!ShowDividers) return;
         int inset=(int)Math.Round(8*designScale);
         using(var pen=new Pen(SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(65,65,65))) {
             e.Graphics.DrawLine(pen,inset,DividerY,Math.Max(inset,Width-inset),DividerY);
