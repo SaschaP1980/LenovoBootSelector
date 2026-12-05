@@ -212,7 +212,7 @@ try {
         } finally {$bitmap.Dispose()}
         Assert-Ui ($editor.Tag.PreviewGlyph.Tag -ceq 'game' -and $editor.Tag.PreviewGlyph.Visible -and $editor.Tag.PreviewTitle.Text -ceq 'Gaming' -and $editor.Tag.Preview.Controls.Count -eq 12 -and $editor.Tag.PreviewGlyph.Width -eq 28) 'Scene editor live preview renders selected symbol and structured title'
         Assert-Ui ($editor.Tag.Preview -is [LenovoScenePreviewCard] -and $editor.Tag.Preview.CornerRadius -eq 6 -and $editor.Tag.PreviewGlyph.Bottom -lt $editor.Tag.Preview.DividerY) 'Scene preview rounded corner and separated glyph geometry'
-        Assert-Ui ($editor.Tag.PreviewDefault.Bottom -lt (Get-UiControl $editor 'SceneEditorPreviewNextLabel').Top -and $editor.Tag.PreviewNext.Bottom -lt $editor.Tag.Preview.PowerDividerY -and $editor.Tag.PreviewPowerGlyph.Top -gt $editor.Tag.Preview.PowerDividerY -and $editor.Tag.PreviewNext.Font.Bold -and -not $editor.Tag.PreviewPower.Font.Bold -and $editor.Tag.PreviewPowerGlyph.Tag -ceq 'restart') 'Scene preview has spaced default and next groups and a distinct power glyph row'
+        Assert-Ui ($editor.Tag.PreviewDefault.Bottom -lt (Get-UiControl $editor 'SceneEditorPreviewNextLabel').Top -and $editor.Tag.PreviewNext.Bottom -lt $editor.Tag.Preview.PowerDividerY -and $editor.Tag.PreviewPowerGlyph.Top -gt $editor.Tag.Preview.PowerDividerY -and $editor.Tag.PreviewNext.Font.Size -gt $editor.Tag.PreviewPower.Font.Size -and -not $editor.Tag.PreviewPower.Font.Bold -and $editor.Tag.PreviewPowerGlyph.Tag -ceq 'restart') 'Scene preview has spaced default and next groups and a distinct power glyph row'
         $symbol=(Get-UiControl $editor 'SceneSymbol-star');$symbol.Checked=$true
         Assert-Ui ($editor.Tag.PreviewGlyph.Tag -ceq 'star') 'Scene editor preview symbol updates immediately'
         (Get-UiControl $editor 'SceneSymbol-game').Checked=$true
@@ -257,6 +257,10 @@ try {
         $script:DraftCardBounds=$editor.Tag.Preview.Size
         $script:DraftCardContentBounds=@(foreach($k in @('SceneEditorPreviewName','SceneEditorPreviewGlyph','SceneEditorPreviewDefault','SceneEditorPreviewNext','SceneEditorPreviewPower')){$editor.Tag.Preview.Controls[$k].Bounds.ToString()}) -join '|'
         Assert-Ui (@($editor.Tag.Preview.Controls | Where-Object Name -like 'SceneAction-*' | Where-Object Enabled).Count -eq 0) 'Draft management actions are noninteractive'
+        $draftActions=@(foreach($op in @('Edit','Duplicate','Delete')){$editor.Tag.Preview.Controls['SceneAction-'+$op]})
+        Assert-Ui (@($draftActions | Where-Object {$_.Enabled -or $_.TabStop -or $_.Text -ne '' -or $_.FlatAppearance.BorderSize -ne 0 -or $_.ForeColor.ToArgb() -ne [LenovoInteractionPalette]::Disabled.ToArgb()}).Count -eq 0) 'UX16 disabled draft uses muted frameless icons'
+        $script:DraftActionBounds=@($draftActions | ForEach-Object {$_.Bounds.ToString()}) -join '|'
+        Assert-Ui ((Get-UiControl $editor 'SceneEditorNextLabel').Top-(Get-UiControl $editor 'SceneEditorDefaultHint').Bottom -ge 8 -and (Get-UiControl $editor 'SceneEditorPowerLabel').Top-(Get-UiControl $editor 'SceneEditorNextHint').Bottom -ge 16) 'UX18 target guidance has increased group spacing'
         $editor.Tag.Save.PerformClick()
     }
     $ctx=Get-SceneLibraryContext (Get-SceneLibraryPath)
@@ -270,6 +274,63 @@ try {
     Assert-Ui ($ctx.Scenes[0].powerAction -ceq 'Shutdown') 'Scene editor saves shutdown intent locally'
     $one=$ctx.Scenes[0].id
     $before=$ctx.Token
+    Invoke-ModalAction $viewport.Controls[0].Controls['SceneAction-Edit'] {
+        param($editor)
+        $state=$editor.Tag
+        $status=$state.Preview.Controls['SceneCardStatus']
+        Assert-Ui (-not $state.Save.Enabled) 'UX17 unchanged edit disables Save'
+        Assert-Ui ($status.Text -ceq (Get-LocalizedString -Key 'Scenes.CardUnchanged')) 'UX17 unchanged edit status'
+        $state.Name.Text=' Gaming '
+        Assert-Ui (-not $state.Save.Enabled) 'UX17 normalized whitespace is not a change'
+        $state.Name.Text='Gaming!'
+        Assert-Ui ($state.Save.Enabled -and $status.Text -ceq (Get-LocalizedString -Key 'Scenes.CardDirty')) 'UX17 changed valid name enables Save and dirty status'
+        $state.Name.Text=''
+        Assert-Ui (-not $state.Save.Enabled -and $status.Text -ceq (Get-LocalizedString -Key 'Scenes.CardDirty')) 'UX17 invalid dirty edit cannot save'
+        $state.Name.Text='Gaming'
+        Assert-Ui (-not $state.Save.Enabled -and $status.Text -ceq (Get-LocalizedString -Key 'Scenes.CardUnchanged')) 'UX17 reverted name disables Save'
+        (Get-UiControl $editor 'SceneSymbol-star').Checked=$true
+        Assert-Ui ($state.Save.Enabled) 'UX17 symbol change enables Save'
+        (Get-UiControl $editor 'SceneSymbol-game').Checked=$true
+        Assert-Ui (-not $state.Save.Enabled) 'UX17 reverted symbol disables Save'
+        $state.Default.SelectedIndex=2
+        Assert-Ui ($state.Save.Enabled) 'UX17 default intent change enables Save'
+        $state.Default.SelectedIndex=0
+        Assert-Ui (-not $state.Save.Enabled) 'UX17 reverted default intent disables Save'
+        $state.Next.SelectedIndex=1
+        Assert-Ui ($state.Save.Enabled) 'UX17 next identity change enables Save'
+        $state.Next.SelectedIndex=0
+        Assert-Ui (-not $state.Save.Enabled) 'UX17 reverted next target disables Save'
+        (Get-UiControl $editor 'ScenePower-Restart').Checked=$true
+        Assert-Ui ($state.Save.Enabled) 'UX17 power change enables Save'
+        (Get-UiControl $editor 'ScenePower-Shutdown').Checked=$true
+        Assert-Ui (-not $state.Save.Enabled) 'UX17 reverted power disables Save'
+        $state.Save.PerformClick()
+        Assert-Ui ($null -eq $state.Result -and $editor.Visible) 'UX17 disabled Save does not produce record or close'
+        $editor.CancelButton.PerformClick()
+    }
+    Assert-Ui ((Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $before) 'UX17 unchanged and reverted edits do not write'
+    $saved=$viewport.Controls[0]
+    $actions=@(foreach($op in @('Edit','Duplicate','Delete')){$saved.Controls['SceneAction-'+$op]})
+    Assert-Ui ((@($actions | ForEach-Object {$_.Bounds.ToString()}) -join '|') -ceq $script:DraftActionBounds) 'UX16 saved and draft icon positions match'
+    Assert-Ui ($actions.Count -eq 3 -and @($actions | Where-Object {$_.Text -ne '' -or $_.Width -ne 28 -or $_.Height -ne 28 -or $_.Top -ne 152 -or $_.FlatAppearance.BorderSize -ne 0}).Count -eq 0 -and [Math]::Abs($actions[0].Left+$actions[2].Right-$saved.Width) -le 1 -and $actions[1].Left-$actions[0].Right -eq 8 -and $actions[2].Left-$actions[1].Right -eq 8) 'UX13 centered frameless equal icon actions'
+    Assert-Ui (@($actions | Where-Object {-not $_.Enabled -or -not $_.TabStop -or -not $_.AccessibleName -or $_.AccessibleName.Contains($one)}).Count -eq 0) 'UX13 saved native icon actions retain keyboard and accessibility'
+    Assert-Ui ($saved.Controls['SceneCardStatus'].Text -ceq (Get-LocalizedString -Key 'Scenes.CardStored') -and $saved.Controls['SceneCardStatus'].Top -gt $saved.StatusDividerY -and $saved.Controls['SceneEditorPreviewPower'].Bottom -le $saved.StatusDividerY) 'UX15 separated informational status'
+    Assert-Ui ($saved.Controls['SceneEditorPreviewName'].Font.Bold -and -not $saved.Controls['SceneEditorPreviewNext'].Font.Bold -and $saved.Controls['SceneEditorPreviewNext'].Font.Size -gt $saved.Controls['SceneEditorPreviewPower'].Font.Size) 'UX19 distinct title next target and power typography'
+    $oldCursor=[Windows.Forms.Cursor]::Position
+    try {
+        foreach($action in @($actions[0],$actions[2])){
+            [Windows.Forms.Cursor]::Position=$action.PointToScreen([Drawing.Point]::new(14,14))
+            for($i=0;$i -lt 8;$i++){[Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 10}
+            $bitmap=[Drawing.Bitmap]::new($action.Width,$action.Height)
+            try {
+                $action.DrawToBitmap($bitmap,[Drawing.Rectangle]::new(0,0,$bitmap.Width,$bitmap.Height))
+                $hoverInk=[LenovoInteractionPalette]::Hover
+                $found=$false
+                for($y=0;$y -lt $bitmap.Height;$y++){for($x=0;$x -lt $bitmap.Width;$x++){if($bitmap.GetPixel($x,$y).ToArgb() -eq $hoverInk.ToArgb()){$found=$true}}}
+                Assert-Ui ($found) ('UX14 native hover frame '+$action.Name)
+            } finally {$bitmap.Dispose()}
+        }
+    } finally {[Windows.Forms.Cursor]::Position=$oldCursor;[Windows.Forms.Application]::DoEvents()}
     Invoke-ModalAction (Get-UiControl $script:Popup 'SceneCreateButton') {
         param($editor)
         $placeholder=Get-UiControl $script:Popup 'SceneInsertionPlaceholder'
@@ -280,6 +341,7 @@ try {
     Invoke-ModalAction $viewport.Controls[0].Controls['SceneAction-Duplicate'] {
         param($editor)
         if($editor.Tag.Name.Text -cne 'Gaming'){throw 'Duplicate did not retain name'}
+        Assert-Ui ($editor.Tag.Save.Enabled -and $editor.Tag.Preview.Controls['SceneCardStatus'].Text -ceq (Get-LocalizedString -Key 'Scenes.CardDraft')) 'UX17 identical duplicate remains saveable'
         Assert-Ui ($editor.Tag.SelectedPowerAction -ceq 'Shutdown') 'Scene editor duplicate retains saved power intent'
         $placeholder=Get-UiControl $script:Popup 'SceneInsertionPlaceholder'
         Assert-Ui ($placeholder -and $placeholder.Bounds -eq [Drawing.Rectangle]::new(199,4,175,184)) 'Scene editor duplicate connector targets future copy'
@@ -358,6 +420,8 @@ try {
         $area=[Drawing.Rectangle]::new(0,0,1100,850)
         Set-LenovoDialogDpiLayout -Form $probe -Scale 2.5 -WorkingArea $area
         Complete-SceneEditorDpiLayout -Form $probe -Scale 2.5 -WorkingArea $area
+        $icons=@(foreach($op in @('Edit','Duplicate','Delete')){$probe.Tag.Preview.Controls['SceneAction-'+$op]})
+        Assert-Ui ($icons[0].Width -eq 70 -and $icons[0].Height -eq 70 -and [Math]::Abs($icons[0].Left+$icons[2].Right-$probe.Tag.Preview.Width) -le 2 -and $icons[2].Bottom -le $probe.Tag.Preview.Height) 'UX13 centered icon group scales to 250 percent'
         Assert-Ui ($probe.Tag.Preview.Height -eq 460 -and $probe.Tag.PreviewPowerGlyph.Top -gt $probe.Tag.Preview.PowerDividerY -and $probe.Tag.Save.Height -eq 90 -and $probe.Tag.PowerButtons[0].Height -eq 80) 'Scene editor preview and footer preserve scaled spacing at 250 percent'
         Assert-Ui ($probe.ClientSize.Height -le $area.Height -and $probe.ClientSize.Width -le $area.Width -and $probe.Tag.Root.AutoScroll -and $probe.Tag.Root.AutoScrollMinSize.Height -eq 1725 -and $probe.Tag.Preview.CornerRadius -eq 15 -and $probe.Tag.Name.Parent.Width -eq 895 -and $probe.Tag.Name.Left -ge 15) 'Scene editor 250 percent layout retains scroll access on constrained work area'
     } finally {$probe.Dispose()}
@@ -383,6 +447,7 @@ try {
     [void](Set-ActiveLocale -Locale de-DE -Persist)
     $probe=New-SceneEditorForm -Operation Create -Scene $null
     try {
+        Assert-Ui ((Get-LocalizedString -Key 'Scenes.CardStored') -ceq 'Noch nicht ausführbar' -and (Get-LocalizedString -Key 'Scenes.Action.Edit') -ceq 'Szene bearbeiten' -and (Get-LocalizedString -Key 'Scenes.Action.Duplicate') -ceq 'Szene duplizieren' -and (Get-LocalizedString -Key 'Scenes.Action.Delete') -ceq 'Szene löschen') 'UX13 and UX15 full German icon and status labels'
         Assert-Ui ($probe.Text -ceq 'Szene erstellen' -and $probe.Tag.Save.Text -ceq 'Speichern' -and $probe.Tag.Default.SelectedItem.Label -ceq 'Unverändert lassen' -and (Get-UiControl $probe 'SceneEditorOptional').Text -ceq 'Optional') 'Scene editor German approved terminology'
     } finally {$probe.Dispose()}
     Update-SceneMainViewLayout -Form $script:Popup
@@ -400,8 +465,8 @@ try {
     $script:Popup.Hide();$script:Popup.Show();[Windows.Forms.Application]::DoEvents()
     Assert-Ui ($script:ActiveMainView -ceq 'BootScenes' -and $panel.Visible) 'Hide and reopen retain session view'
     Assert-Ui ((Get-UiControl $script:Popup 'SceneFirstButton').Text -ceq 'Erste Szene erstellen') 'German CTA contains no plus'
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/100"
-    if($script:checks -ne 100){exit 1}
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/128"
+    if($script:checks -ne 128){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)
