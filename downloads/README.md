@@ -17,6 +17,7 @@ Current releases use **Lenovo Boot Selector** as the product name. The historica
 
 | Version | Release | Size | SHA-256 | Git tag |
 | --- | --- | ---: | --- | --- |
+| v2.0.0.2 | [LenovoBootMenuTray-v2.0.0.2.zip](LenovoBootMenuTray-v2.0.0.2.zip) | 287.854 Bytes | `00743ad5ba3b59aa32f33baeaf66ba5fe4eae9be6dcb4919764e07bbc6877d96` | `v2.0.0.2` |
 | v2.0.0.1 | [LenovoBootMenuTray-v2.0.0.1.zip](LenovoBootMenuTray-v2.0.0.1.zip) | 286.793 Bytes | `36ce38489ccd3762264e3af7e7d9edbf1783f4385d5e9e7ee5ca89620c443f52` | `v2.0.0.1` |
 | v2.0.0.0 | [LenovoBootMenuTray-v2.0.0.0.zip](LenovoBootMenuTray-v2.0.0.0.zip) | 285.977 Bytes | `fbf8c9df6cc7900484a5a673721cf1a8d9a5f710ed69a7079f1427cec2183424` | `v2.0.0.0` |
 | v1.10.9.1 | [LenovoBootMenuTray-v1.10.9.1.zip](LenovoBootMenuTray-v1.10.9.1.zip) | 264.778 Bytes | `f3a5c894853c8305752ce7c7afa1d55f5f81b7d79f223ffc007fee7088e4f535` | `v1.10.9.1` |

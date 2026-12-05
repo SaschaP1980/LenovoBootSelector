@@ -1,5 +1,12 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.2 - Shared scene card and editor consistency (LBS-286)
+
+- Use a single rounded card shell and shared geometry for draft preview, reserved position and saved scenes at both supported spans; center the title and vector symbol and use consistent hierarchy, spacing and neutral functional glyphs.
+- Distinguish enabled, hovered and disabled Save, show a muted localized empty name and explicit reserved-position text, and keep long names and target labels accessible with ellipsis and full tooltips.
+- Separate a cached USB target's original identity and checking status from a user-defined alias without inventing a hardware mapping; preserve genuine USB warnings and hidden target semantics.
+- Extend permanent native regression coverage; preserve local-only scene management, schema, stable identity, two-column ordering and all firmware, power, updater and privilege boundaries. No scene execution is added.
+
 ## v2.0.0.1 - Boot Scenes editor visual refinement (LBS-286)
 
 - Refine the editor-only scene preview with clearer target hierarchy, grouped spacing and a distinct power-intent icon and label.
