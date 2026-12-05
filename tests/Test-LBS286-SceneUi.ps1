@@ -85,6 +85,22 @@ function Invoke-ModalAction($Trigger,[scriptblock]$Action) {
     } finally {$timer.Stop();$timer.Dispose()}
 }
 function Get-UiControl($Form,[string]$Name) {return ($Form.Controls.Find($Name,$true) | Select-Object -First 1)}
+function Test-SceneActionRaster($Button,[Drawing.Color]$Ink,[switch]$BothHalves) {
+    $bmp=[Drawing.Bitmap]::new($Button.Width,$Button.Height)
+    try {
+        $Button.DrawToBitmap($bmp,[Drawing.Rectangle]::new(0,0,$bmp.Width,$bmp.Height))
+        $left=0;$right=0
+        for($y=4;$y -lt $bmp.Height-4;$y++){
+            for($x=4;$x -lt $bmp.Width-4;$x++){
+                if($bmp.GetPixel($x,$y).ToArgb() -eq $Ink.ToArgb()){
+                    if($x -lt $bmp.Width/2){$left++}else{$right++}
+                }
+            }
+        }
+        if($BothHalves){return ($left -ge 5 -and $right -ge 5)}
+        return ($left+$right -ge 10)
+    }finally{$bmp.Dispose()}
+}
 function Test-SceneEmptyGlyphRaster($Form,[int]$Size) {
     $glyph=Get-UiControl $Form 'SceneEmptyGlyph'
     if (-not $glyph -or $glyph.TabStop -or $glyph.Width -ne $Size -or $glyph.Height -ne $Size -or [Math]::Abs(2*$glyph.Left+$glyph.Width-$glyph.Parent.ClientSize.Width) -gt 1) {return $false}
@@ -203,7 +219,7 @@ try {
         Assert-Ui ($placeholder -is [LenovoScenePreviewCard] -and $placeholder.CornerRadius -eq $editor.Tag.Preview.CornerRadius) 'UX03 shared rounded card surface'
         Assert-Ui ($editor.Tag.Save.BackColor.ToArgb() -ne $script:ColorAccent.ToArgb() -and -not $editor.Tag.Save.Enabled) 'UX06 disabled Save is not primary red'
         Assert-Ui ($editor.Tag.PreviewTitle.Text -ceq (Get-LocalizedString -Key 'Scenes.Name') -and $editor.Tag.PreviewTitle.ForeColor.ToArgb() -eq $script:ColorSecondary.ToArgb()) 'UX07 empty title uses muted localized name placeholder'
-        Assert-Ui ($editor.Tag.PreviewTitle.Top -eq $editor.Tag.PreviewGlyph.Top -and $editor.Tag.PreviewTitle.Height -eq $editor.Tag.PreviewGlyph.Height -and $editor.Tag.PreviewTitle.TextAlign -eq [Drawing.ContentAlignment]::MiddleLeft) 'UX05 title and glyph share vertical center'
+        Assert-Ui ((2*$editor.Tag.PreviewTitle.Top+$editor.Tag.PreviewTitle.Height) -eq (2*$editor.Tag.PreviewGlyph.Top+$editor.Tag.PreviewGlyph.Height) -and $editor.Tag.PreviewTitle.TextAlign -eq [Drawing.ContentAlignment]::MiddleLeft) 'UX05 title and glyph share vertical center'
         Assert-Ui ($editor.FormBorderStyle -eq [Windows.Forms.FormBorderStyle]::None -and (Get-UiControl $editor 'SceneEditorHeader').BackColor -eq $script:ColorHeader -and (Get-UiControl $editor 'DialogClose').DialogResult -eq [Windows.Forms.DialogResult]::Cancel) 'Scene editor uses integrated dark dialog header'
         Assert-Ui (@($editor.Tag.PowerButtons).Count -eq 2 -and $editor.Tag.SelectedPowerAction -ceq 'Restart') 'Scene editor exposes two power intents and restart default'
         Assert-Ui ($editor.Tag.Name.Parent.Name -ceq 'SceneEditorNameField' -and $editor.Tag.Name.Left -ge 6 -and $editor.Tag.Name.Top -gt 0 -and $editor.Tag.Name.Parent.Height -lt 36) 'Scene editor name field has real inset and compact height'
@@ -311,9 +327,32 @@ try {
     Assert-Ui ($viewport.Controls.Count -eq 1 -and $viewport.Controls[0].Name -ceq 'SceneTile') 'Saved tile replaces empty state'
     $mode=$panel.Controls['SceneModeButton'];$execute=$viewport.Controls[0].Controls['SceneExecuteButton']
     Assert-Ui ($mode.Visible -and -not $panel.Tag.Editing -and -not $panel.Controls['SceneCreateButton'].Visible -and $execute.Visible -and -not $execute.Enabled -and -not $execute.TabStop -and -not $viewport.Controls[0].Controls['SceneAction-Edit']) 'UX34 first save enters normal mode with truthful disabled Execute only'
+    $disabledInk=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::GrayText}else{[Drawing.Color]::FromArgb(146,146,146)}
+    Assert-Ui (Test-SceneActionRaster $execute $disabledInk -BothHalves) 'UX37 disabled Execute native raster contains readable neutral ink'
+    Assert-Ui ($mode.GetType().Name -ceq 'LenovoSceneActionButton' -and $mode.Glyph -ceq 'edit' -and $mode.Height -eq 28 -and $mode.FlatAppearance.BorderSize -eq 0 -and $mode.TabStop) 'UX36 native Edit is frameless icon text action'
+    Assert-Ui ($execute.GetType().Name -ceq 'LenovoSceneActionButton' -and $execute.Glyph -ceq 'play' -and $execute.Height -eq 28 -and $execute.AccessibleDescription -ceq (Get-LocalizedString -Key 'Scenes.ExecutionUnavailable')) 'UX37 Execute icon and accessible disabled semantics'
+    $title=$viewport.Controls[0].Controls['SceneEditorPreviewName']
+    $title.Text='Gaming Session starten'
+    $titleBitmap=[Drawing.Bitmap]::new($title.Width,$title.Height)
+    try{
+        $title.DrawToBitmap($titleBitmap,[Drawing.Rectangle]::new(0,0,$title.Width,$title.Height))
+        $topInk=0;$bottomInk=0
+        for($y=0;$y -lt $titleBitmap.Height;$y++){
+            for($x=0;$x -lt $titleBitmap.Width;$x++){
+                if($titleBitmap.GetPixel($x,$y).ToArgb() -eq $title.ForeColor.ToArgb()){
+                    if($y -lt 12){$topInk++}elseif($y -ge 21){$bottomInk++}
+                }
+            }
+        }
+        Write-Host "LBS286 title raster top=$topInk bottom=$bottomInk height=$($title.Height) font=$($title.Font.Height)"
+        Assert-Ui ($title.Height -eq 36 -and $title.Bottom -le $viewport.Controls[0].DividerY -and $title.AutoEllipsis -and $topInk -gt 3 -and $bottomInk -gt 3) 'UX38 compact native title raster uses two lines within unchanged header'
+    }finally{$titleBitmap.Dispose();$title.Text='Gaming'}
     $normalBounds=$viewport.Controls[0].Bounds
+    $modeBounds=$mode.Bounds
     $mode.PerformClick()
     Assert-Ui ($panel.Tag.Editing -and $panel.Controls['SceneCreateButton'].Visible -and $mode.Text -ceq (Get-LocalizedString -Key 'Scenes.Mode.Done') -and -not $viewport.Controls[0].Controls['SceneExecuteButton'] -and $viewport.Controls[0].Bounds -eq $normalBounds) 'UX34 edit entry preserves card geometry and replaces Execute with management actions'
+    $create=$panel.Controls['SceneCreateButton']
+    Assert-Ui ($mode.Glyph -ceq 'check' -and $mode.Emphasized -and $mode.Bounds -eq $modeBounds -and $create.Glyph -ceq 'plus' -and $create.Height -eq $mode.Height -and $mode.Left-$create.Right -eq 8 -and $create.FlatAppearance.BorderSize -eq 0) 'UX36 Done and New share action family and stable anchor'
     $mode.PerformClick()
     Assert-Ui (-not $panel.Tag.Editing -and -not $panel.Controls['SceneCreateButton'].Visible -and $viewport.Controls[0].Controls['SceneExecuteButton'] -and $viewport.Controls[0].Bounds -eq $normalBounds -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $ctx.Token) 'UX34 Done restores normal mode without writing or moving card'
     $mode.PerformClick()
@@ -631,8 +670,8 @@ try {
     $script:Popup.Hide();$script:Popup.Show();[Windows.Forms.Application]::DoEvents()
     Assert-Ui ($script:ActiveMainView -ceq 'BootScenes' -and $panel.Visible) 'Hide and reopen retain session view'
     Assert-Ui ((Get-UiControl $script:Popup 'SceneFirstButton').Text -ceq 'Erste Szene erstellen') 'German CTA contains no plus'
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/179"
-    if($script:checks -ne 179){exit 1}
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/184"
+    if($script:checks -ne 184){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)

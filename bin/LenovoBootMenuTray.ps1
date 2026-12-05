@@ -4515,6 +4515,136 @@ public sealed class LenovoSceneNavigationTab : Button
     }
 }
 
+// Scene-only action visual owner. Native Button retains click, focus and
+// accessibility semantics; explicit ink avoids the native disabled-text override.
+public sealed class LenovoSceneActionButton : Button
+{
+    private string glyph="";
+    private bool emphasized, hot, pressed, keyPressed;
+    public string Glyph { get { return glyph; } set { glyph=value; Invalidate(); } }
+    public bool Emphasized { get { return emphasized; } set { emphasized=value; Invalidate(); } }
+    public LenovoSceneActionButton() {
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        FlatStyle=FlatStyle.Flat; FlatAppearance.BorderSize=0;
+        UseVisualStyleBackColor=false; UseMnemonic=false; Cursor=Cursors.Hand;
+    }
+    protected override void OnMouseEnter(EventArgs e) { hot=Enabled; base.OnMouseEnter(e); Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { hot=false; base.OnMouseLeave(e); Invalidate(); }
+    protected override void OnMouseDown(MouseEventArgs e) { pressed=Enabled && e.Button==MouseButtons.Left; base.OnMouseDown(e); Invalidate(); }
+    protected override void OnMouseUp(MouseEventArgs e) { pressed=false; base.OnMouseUp(e); Invalidate(); }
+    protected override void OnMouseCaptureChanged(EventArgs e) { pressed=false; base.OnMouseCaptureChanged(e); Invalidate(); }
+    protected override void OnKeyDown(KeyEventArgs e) { if(e.KeyCode==Keys.Space) keyPressed=Enabled; base.OnKeyDown(e); Invalidate(); }
+    protected override void OnKeyUp(KeyEventArgs e) { keyPressed=false; base.OnKeyUp(e); Invalidate(); }
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { keyPressed=false; base.OnLostFocus(e); Invalidate(); }
+    protected override void OnEnabledChanged(EventArgs e) { hot=pressed=keyPressed=false; base.OnEnabledChanged(e); Invalidate(); }
+    protected override void OnVisibleChanged(EventArgs e) { if(!Visible) hot=pressed=keyPressed=false; base.OnVisibleChanged(e); Invalidate(); }
+    protected override void OnSystemColorsChanged(EventArgs e) { base.OnSystemColorsChanged(e); Invalidate(); }
+    private GraphicsPath SurfacePath(float radius) {
+        float w=Math.Max(1,Width-1),h=Math.Max(1,Height-1);
+        float d=Math.Min(Math.Min(w,h),Math.Max(1,radius*2));
+        var p=new GraphicsPath();
+        p.AddArc(0,0,d,d,180,90); p.AddArc(w-d,0,d,d,270,90);
+        p.AddArc(w-d,h-d,d,d,0,90); p.AddArc(0,h-d,d,d,90,90); p.CloseFigure();
+        return p;
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        bool hc=SystemInformation.HighContrast;
+        float scale=Math.Max(0.1f,Height/28f);
+        bool down=Enabled && (pressed||keyPressed);
+        Color background=Parent==null?BackColor:Parent.BackColor;
+        Color surface=hc?SystemColors.Control:
+            (!Enabled?Color.FromArgb(36,36,36):Emphasized?Color.FromArgb(48,48,48):background);
+        if(Enabled && (hot||down)) surface=hc?SystemColors.ControlLight:
+            (down?Color.FromArgb(52,52,52):LenovoInteractionPalette.ButtonHoverSurface(surface));
+        Color ink=hc?(Enabled?SystemColors.ControlText:SystemColors.GrayText):
+            (!Enabled?Color.FromArgb(146,146,146):Emphasized?Color.FromArgb(237,237,237):LenovoInteractionPalette.Normal);
+        e.Graphics.Clear(background);
+        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+        using(var path=SurfacePath(4*scale)) {
+            using(var brush=new SolidBrush(surface)) e.Graphics.FillPath(brush,path);
+            if(!Enabled || hc) using(var pen=new Pen(hc?SystemColors.ControlText:Color.FromArgb(65,65,65))) e.Graphics.DrawPath(pen,path);
+        }
+        int side=Math.Max(1,(int)Math.Round(16*scale));
+        int gap=Math.Max(1,(int)Math.Round(6*scale));
+        int inset=Math.Max(1,(int)Math.Round(10*scale));
+        var flags=TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis;
+        int available=Math.Max(1,Width-2*inset-side-gap);
+        int textWidth=Math.Min(available,TextRenderer.MeasureText(e.Graphics,Text,Font,new Size(Width,Height),flags).Width);
+        int left=Math.Max(0,(Width-side-gap-textWidth)/2);
+        int top=Math.Max(0,(Height-side)/2);
+        var saved=e.Graphics.Save();
+        try {
+            e.Graphics.TranslateTransform(left,top);
+            e.Graphics.ScaleTransform(side/16f,side/16f);
+            using(var pen=new Pen(ink,1.6f)) {
+                pen.StartCap=LineCap.Round; pen.EndCap=LineCap.Round; pen.LineJoin=LineJoin.Round;
+                switch(Glyph) {
+                    case "edit":
+                        e.Graphics.DrawLines(pen,new PointF[]{new PointF(2,14),new PointF(3,10),new PointF(11,2),new PointF(14,5),new PointF(6,13),new PointF(2,14)});
+                        e.Graphics.DrawLine(pen,9,4,12,7); break;
+                    case "plus": e.Graphics.DrawLine(pen,3,8,13,8); e.Graphics.DrawLine(pen,8,3,8,13); break;
+                    case "check": e.Graphics.DrawLines(pen,new PointF[]{new PointF(2,8),new PointF(6,12),new PointF(14,4)}); break;
+                    case "play": e.Graphics.DrawPolygon(pen,new PointF[]{new PointF(4,2),new PointF(13,8),new PointF(4,14)}); break;
+                }
+            }
+        } finally { e.Graphics.Restore(saved); }
+        TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(left+side+gap,0,textWidth,Height),ink,flags);
+        if(Enabled && hot && !down) LenovoInteractionPalette.DrawHoverFrame(e.Graphics,ClientRectangle,0);
+        if(Enabled && Focused) {
+            var focus=new Rectangle(3,3,Math.Max(1,Width-6),Math.Max(1,Height-6));
+            ControlPaint.DrawFocusRectangle(e.Graphics,focus,ink,surface);
+        }
+    }
+}
+
+// Preserve the complete native label Text and accessibility while explicitly
+// laying out at most two lines. Native Label ellipsis does not reliably wrap.
+public sealed class LenovoSceneTitleLabel : Label
+{
+    private const TextFormatFlags LineFlags = TextFormatFlags.SingleLine|TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix;
+    public LenovoSceneTitleLabel() {
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        AutoSize=false; AutoEllipsis=true; UseMnemonic=false;
+        TextAlign=ContentAlignment.MiddleLeft;
+    }
+    private int Measure(Graphics g,string value) {
+        return TextRenderer.MeasureText(g,value,Font,new Size(int.MaxValue,Height),LineFlags).Width;
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        string value=Text??"";
+        if(value.Length==0 || Width<1 || Height<1) return;
+        // Use the font line pitch rather than GDI padded measurement; the full
+        // 36-unit header is available without crossing the divider.
+        int lineHeight=Math.Max(1,(int)Math.Floor(Font.GetHeight(e.Graphics)));
+        string first=value,second="";
+        if(Height>=2*lineHeight && Measure(e.Graphics,value)>Width) {
+            int fit=0,lastSpace=0;
+            var elements=System.Globalization.StringInfo.GetTextElementEnumerator(value);
+            while(elements.MoveNext()) {
+                int start=elements.ElementIndex;
+                string element=elements.GetTextElement();
+                int end=start+element.Length;
+                if(Measure(e.Graphics,value.Substring(0,end))>Width) break;
+                fit=end;
+                if(Char.IsWhiteSpace(value,start)) lastSpace=start;
+            }
+            int split=lastSpace>0?lastSpace:fit;
+            if(split>0 && split<value.Length) {
+                first=value.Substring(0,split).TrimEnd();
+                second=value.Substring(split).TrimStart();
+            }
+        }
+        int count=second.Length>0?2:1;
+        int y=Math.Max(0,(Height-count*lineHeight)/2);
+        Color ink=SystemInformation.HighContrast?SystemColors.WindowText:ForeColor;
+        var flags=LineFlags|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter;
+        TextRenderer.DrawText(e.Graphics,first,Font,new Rectangle(0,y,Width,Math.Min(Height-y,lineHeight)),ink,flags);
+        if(count==2 && y+lineHeight<Height)
+            TextRenderer.DrawText(e.Graphics,second,Font,new Rectangle(0,y+lineHeight,Width,Math.Min(Height-y-lineHeight,lineHeight)),ink,flags);
+    }
+}
+
 public sealed class LenovoScenePreviewCard : Panel
 {
     private double designScale=1.0;
@@ -5096,7 +5226,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.0.6'
+$script:AppVersion = '2.0.0.7'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -20096,6 +20226,16 @@ function New-SceneUiButton {
     return $button
 }
 
+function New-SceneIconTextAction {
+    param([string]$Text,[string]$Glyph,[int]$X,[int]$Y,[int]$Width)
+    $button=New-Object LenovoSceneActionButton
+    $button.Text=$Text;$button.AccessibleName=$Text;$button.Glyph=$Glyph
+    $button.Font=[Drawing.Font]::new('Segoe UI',[single]8.5,[Drawing.FontStyle]::Regular)
+    $button.BackColor=$script:ColorBackground
+    $button.Bounds=[Drawing.Rectangle]::new($X,$Y,$Width,28)
+    return $button
+}
+
 function Get-SceneIconText {
     param([string]$Icon)
     switch ($Icon) {
@@ -20316,11 +20456,11 @@ function Add-PopupSceneSection {
     $heading=New-Label -Text (Get-LocalizedString -Key 'Scenes.MyScenes') -Font ([Drawing.Font]::new('Segoe UI',[single]9,[Drawing.FontStyle]::Bold)) -ForeColor $script:ColorSecondary -X 16 -Y 5 -Width 210 -Height 30
     $heading.Name='SceneLibraryHeading'
     $panel.Controls.Add($heading)
-    $mode=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.Mode.Edit') -X 274 -Y 5 -Width 100 -Height 30
+    $mode=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Mode.Edit') -Glyph 'edit' -X 264 -Y 6 -Width 110
     $mode.Name='SceneModeButton'
     $mode.Add_Click({param($sender,$eventArgs) Switch-SceneManagementMode -Panel $sender.Parent})
     $panel.Controls.Add($mode)
-    $create=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.New') -X 142 -Y 5 -Width 124 -Height 30
+    $create=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.New') -Glyph 'plus' -X 140 -Y 6 -Width 116
     $create.Name='SceneCreateButton'
     $create.Add_Click({param($sender,$eventArgs) Invoke-SceneLibraryAction -Panel $sender.Parent -Operation Create -Trigger $sender})
     $panel.Controls.Add($create)
@@ -20532,7 +20672,7 @@ function New-SceneCard {
         Paint-SceneEditorGlyph -Icon ([string]$sender.Tag) -Graphics $eventArgs.Graphics -Size $sender.ClientSize -Ink $ink -GlyphFactor 1.15
     })
     $card.Controls.Add($glyph)
-    [void](Add-SceneEditorLabel $card 'SceneEditorPreviewName' '' $titleFont $primary 34 4 ($Width-42) 28)
+    [void](Add-SceneEditorLabel $card 'SceneEditorPreviewName' '' $titleFont $primary 34 0 ($Width-42) 36)
     [void](Add-SceneEditorLabel $card 'SceneEditorPreviewDefaultLabel' (Get-LocalizedString -Key 'Scenes.Default') $smallFont $secondary 8 40 ($Width-16) 16)
     [void](Add-SceneEditorLabel $card 'SceneEditorPreviewDefault' '' $bodyFont $primary 8 56 ($Width-16) 16)
     [void](Add-SceneEditorLabel $card 'SceneEditorPreviewNextLabel' (Get-LocalizedString -Key 'Scenes.Next') $smallFont $secondary 8 76 ($Width-16) 16)
@@ -20552,10 +20692,10 @@ function New-SceneCard {
     if($Mode -ceq 'Saved' -and -not $Management){
         # Placeholder only. No handler or enabled route until verified scene
         # execution is implemented by its separate application owner.
-        $execute=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.Execute') -X 8 -Y 152 -Width ($Width-16) -Height 28
+        $execute=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Execute') -Glyph 'play' -X 8 -Y 152 -Width ($Width-16)
         $execute.Name='SceneExecuteButton'
         $execute.Enabled=$false;$execute.TabStop=$false;$execute.Cursor=[Windows.Forms.Cursors]::Default
-        $execute.ForeColor=if($hc){[Drawing.SystemColors]::GrayText}else{[LenovoInteractionPalette]::Disabled}
+        $execute.ForeColor=if($hc){[Drawing.SystemColors]::GrayText}else{[Drawing.Color]::FromArgb(146,146,146)}
         $execute.AccessibleName=$execute.Text+' '+$Scene.name
         $execute.AccessibleDescription=Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'
         if($ToolTip){$ToolTip.SetToolTip($execute,$execute.AccessibleDescription)}
@@ -20726,6 +20866,8 @@ function Update-SceneTiles {
     if($script:BootTypeToolTip){$script:BootTypeToolTip.SetToolTip($caption,$caption.AccessibleDescription)}
     $mode.Text=Get-LocalizedString -Key $(if($editing){'Scenes.Mode.Done'}else{'Scenes.Mode.Edit'})
     $mode.AccessibleName=$mode.Text
+    $mode.Glyph=if($editing){'check'}else{'edit'}
+    $mode.Emphasized=$editing
     $mode.Enabled=($valid -and -not $empty);$mode.Visible=$mode.Enabled;$mode.TabStop=$mode.Enabled
     $create.Text=Get-LocalizedString -Key 'Scenes.New';$create.AccessibleName=$create.Text
     $create.Enabled=($valid -and $editing);$create.Visible=$create.Enabled;$create.TabStop=$create.Enabled
@@ -20813,7 +20955,14 @@ function Update-SceneTiles {
 # Shared native card and editor presentation primitives.
 function Add-SceneEditorLabel {
     param($Parent,[string]$Name,[string]$Text,[Drawing.Font]$Font,[Drawing.Color]$Ink,[int]$X,[int]$Y,[int]$Width,[int]$Height)
-    $label=New-Label -Text $Text -Font $Font -ForeColor $Ink -X $X -Y $Y -Width $Width -Height $Height
+    if($Name -ceq 'SceneEditorPreviewName'){
+        $label=New-Object LenovoSceneTitleLabel
+        $label.Text=$Text;$label.Font=$Font;$label.ForeColor=$Ink
+        $label.BackColor=[Drawing.Color]::Transparent
+        $label.Bounds=[Drawing.Rectangle]::new($X,$Y,$Width,$Height)
+    }else{
+        $label=New-Label -Text $Text -Font $Font -ForeColor $Ink -X $X -Y $Y -Width $Width -Height $Height
+    }
     $label.Name=$Name
     $label.UseMnemonic=$false
     $label.AutoEllipsis=$true

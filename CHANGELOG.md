@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.7 - Scene action polish (LBS-286)
+
+- Unify Edit, New Scene and Done with lightweight native icon-text actions, stable geometry and accessible focus.
+- Paint disabled Execute explicitly with readable neutral ink and a play glyph; no execution path.
+- Allow a two-line scene title within the unchanged shared card header; retain complete accessible names and tooltips.
+
 ## v2.0.0.6 - Dedicated scene management mode (LBS-286)
 
 - Separate normal scene cards with a disabled Execute placeholder from deliberate management mode with local create, edit, duplicate and delete actions; preserve card dimensions and scroll.
