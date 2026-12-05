@@ -86,7 +86,12 @@ function Get-LocalizationCatalogCore {
             'Scenes.Preview' = 'Preview (no boot changes)'
             'Scenes.Save' = 'Save scene'
             'Scenes.StoredOnly' = 'Saved · not executable yet'
-            'Scenes.CardStored' = 'Not executable'
+            'Scenes.CardStored' = 'Not executable yet'
+            'Scenes.CardUnchanged' = 'No changes'
+            'Scenes.CardDirty' = 'Unsaved changes'
+            'Scenes.Action.Edit' = 'Edit scene'
+            'Scenes.Action.Duplicate' = 'Duplicate scene'
+            'Scenes.Action.Delete' = 'Delete scene'
             'Scenes.CardDraft' = 'Draft · not saved'
             'Scenes.CardReserved' = 'Position reserved'
             'Scenes.EmptyHeading' = 'Your boot. Your scene.'
@@ -705,7 +710,12 @@ function Get-LocalizationCatalogCore {
             'Scenes.Preview' = 'Vorschau (keine Startänderungen)'
             'Scenes.Save' = 'Szene speichern'
             'Scenes.StoredOnly' = 'Gespeichert · noch nicht ausführbar'
-            'Scenes.CardStored' = 'Nicht ausführbar'
+            'Scenes.CardStored' = 'Noch nicht ausführbar'
+            'Scenes.CardUnchanged' = 'Keine Änderungen'
+            'Scenes.CardDirty' = 'Ungespeicherte Änderungen'
+            'Scenes.Action.Edit' = 'Szene bearbeiten'
+            'Scenes.Action.Duplicate' = 'Szene duplizieren'
+            'Scenes.Action.Delete' = 'Szene löschen'
             'Scenes.CardDraft' = 'Entwurf · ungespeichert'
             'Scenes.CardReserved' = 'Position reserviert'
             'Scenes.EmptyHeading' = 'Dein Start. Deine Szene.'
@@ -4413,6 +4423,7 @@ public sealed class LenovoScenePreviewCard : Panel
     public bool ShowDividers { get; set; }
     public int DividerY { get { return (int)Math.Round(36*designScale); } }
     public int PowerDividerY { get { return (int)Math.Round(116*designScale); } }
+    public int StatusDividerY { get { return (int)Math.Round(135*designScale); } }
     private GraphicsPath CardPath()
     {
         float w=Math.Max(1,ClientSize.Width-1), h=Math.Max(1,ClientSize.Height-1);
@@ -4445,6 +4456,7 @@ public sealed class LenovoScenePreviewCard : Panel
         using(var pen=new Pen(SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(65,65,65))) {
             e.Graphics.DrawLine(pen,inset,DividerY,Math.Max(inset,Width-inset),DividerY);
             e.Graphics.DrawLine(pen,inset,PowerDividerY,Math.Max(inset,Width-inset),PowerDividerY);
+            e.Graphics.DrawLine(pen,inset,StatusDividerY,Math.Max(inset,Width-inset),StatusDividerY);
         }
     }
 }
@@ -4979,7 +4991,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.0.2'
+$script:AppVersion = '2.0.0.3'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -20177,7 +20189,7 @@ function New-SceneCard {
     $card.ShowDividers=($Mode -ne 'Reserved')
     $card.TabStop=$false
     $titleFont=[Drawing.Font]::new('Segoe UI',[single]11,[Drawing.FontStyle]::Bold)
-    $nextFont=[Drawing.Font]::new('Segoe UI',[single]10,[Drawing.FontStyle]::Bold)
+    $nextFont=[Drawing.Font]::new('Segoe UI Semibold',[single]10,[Drawing.FontStyle]::Regular)
     $bodyFont=[Drawing.Font]::new('Segoe UI',[single]9)
     $smallFont=[Drawing.Font]::new('Segoe UI',[single]8.5)
     $fonts=@($titleFont,$nextFont,$bodyFont,$smallFont)
@@ -20208,7 +20220,7 @@ function New-SceneCard {
     [void](Add-SceneEditorLabel $card 'SceneEditorPreviewNextLabel' (Get-LocalizedString -Key 'Scenes.Next') $smallFont $secondary 8 76 ($Width-16) 16)
     [void](Add-SceneEditorLabel $card 'SceneEditorPreviewNext' '' $nextFont $primary 8 92 ($Width-16) 20)
     $powerGlyph=New-Object Windows.Forms.Panel
-    $powerGlyph.Name='SceneEditorPreviewPowerGlyph';$powerGlyph.Bounds=[Drawing.Rectangle]::new(8,120,24,20)
+    $powerGlyph.Name='SceneEditorPreviewPowerGlyph';$powerGlyph.Bounds=[Drawing.Rectangle]::new(8,118,24,16)
     $powerGlyph.TabStop=$false;$powerGlyph.AccessibleRole=[Windows.Forms.AccessibleRole]::Graphic
     $powerGlyph.Add_Paint({
         param($sender,$eventArgs)
@@ -20216,18 +20228,35 @@ function New-SceneCard {
         Paint-SceneEditorGlyph -Icon ([string]$sender.Tag) -Graphics $eventArgs.Graphics -Size $sender.ClientSize -Ink $ink -GlyphFactor 1.15
     })
     $card.Controls.Add($powerGlyph)
-    [void](Add-SceneEditorLabel $card 'SceneEditorPreviewPower' '' $bodyFont $primary 36 120 ($Width-44) 20)
-    $status=Add-SceneEditorLabel $card 'SceneCardStatus' (Get-LocalizedString -Key $(if($Mode -eq 'Draft'){'Scenes.CardDraft'}else{'Scenes.CardStored'})) $smallFont $secondary 8 140 ($Width-16) 16
+    [void](Add-SceneEditorLabel $card 'SceneEditorPreviewPower' '' $bodyFont $primary 36 118 ($Width-44) 16)
+    $status=Add-SceneEditorLabel $card 'SceneCardStatus' (Get-LocalizedString -Key $(if($Mode -eq 'Draft'){'Scenes.CardDraft'}else{'Scenes.CardStored'})) $smallFont $secondary 8 136 ($Width-16) 16
+    $status.TextAlign=[Drawing.ContentAlignment]::MiddleCenter
     $status.AccessibleName=if($Mode -eq 'Draft'){$status.Text}else{Get-LocalizedString -Key 'Scenes.StoredOnly'}
     if($ToolTip){$ToolTip.SetToolTip($status,$status.AccessibleName)}
-    $buttonWidth=[int][Math]::Floor(($Width-16-8)/3)
+    $buttonWidth=28;$gap=8
+    $groupWidth=3*$buttonWidth+2*$gap
+    $groupLeft=[int][Math]::Round(($Width-$groupWidth)/2.0)
     $i=0
     foreach($op in @('Edit','Duplicate','Delete')){
-        $button=New-SceneUiButton -Text (Get-LocalizedString -Key ('Scenes.'+$op)) -X (8+($buttonWidth+4)*$i) -Y 156 -Width $buttonWidth -Height 24
+        $button=New-SceneUiButton -Text '' -X ($groupLeft+($buttonWidth+$gap)*$i) -Y 152 -Width $buttonWidth -Height $buttonWidth
         $button.Name='SceneAction-'+$op
+        $button.BackColor=$card.BackColor
+        $button.ForeColor=if($hc){[Drawing.SystemColors]::ControlText}else{[LenovoInteractionPalette]::Normal}
+        $button.FlatAppearance.BorderSize=0
+        $button.FlatAppearance.MouseDownBackColor=if($hc){[Drawing.SystemColors]::ControlDark}else{[LenovoInteractionPalette]::Tint($card.BackColor)}
+        $actionLabel=Get-LocalizedString -Key ('Scenes.Action.'+$op)
+        $button.AccessibleName=$actionLabel
+        if($ToolTip){$ToolTip.SetToolTip($button,$actionLabel)}
+        $button.Add_Paint({
+            param($sender,$eventArgs)
+            $hot=$sender.Enabled -and $sender.ClientRectangle.Contains($sender.PointToClient([Windows.Forms.Cursor]::Position))
+            $ink=if([Windows.Forms.SystemInformation]::HighContrast){if($sender.Enabled){[Drawing.SystemColors]::ControlText}else{[Drawing.SystemColors]::GrayText}}elseif(-not $sender.Enabled){[LenovoInteractionPalette]::Disabled}elseif($hot -and $sender.Name -ceq 'SceneAction-Delete'){[LenovoInteractionPalette]::Hover}else{[LenovoInteractionPalette]::Normal}
+            $op=$sender.Name.Substring('SceneAction-'.Length).ToLowerInvariant()
+            Paint-SceneEditorGlyph -Icon $op -Graphics $eventArgs.Graphics -Size $sender.ClientSize -Ink $ink -GlyphFactor 1.15
+        })
         if($Mode -eq 'Saved'){
             $button.Tag=[pscustomobject]@{Id=$Scene.id;Operation=$op}
-            $button.AccessibleName=$button.Text+' '+$Scene.name
+            $button.AccessibleName=$actionLabel+' '+$Scene.name
             $button.Add_Click({
                 param($sender,$eventArgs)
                 $panel=$sender.FindForm().Controls['PopupRoot'].Controls['SceneLibraryPanel']
@@ -20235,6 +20264,7 @@ function New-SceneCard {
             })
         }else{
             $button.Enabled=$false;$button.TabStop=$false;$button.Cursor=[Windows.Forms.Cursors]::Default
+            $button.ForeColor=if($hc){[Drawing.SystemColors]::GrayText}else{[LenovoInteractionPalette]::Disabled}
         }
         $card.Controls.Add($button);$i++
     }
@@ -20467,6 +20497,9 @@ function Paint-SceneEditorGlyph {
         $pen.LineJoin=[Drawing.Drawing2D.LineJoin]::Round
         $paths=@()
         switch -CaseSensitive ($Icon) {
+            'edit' {$paths=@('3,21 4,15 16,3 21,8 9,20 3,21','13,6 18,11','4,15 9,20')}
+            'duplicate' {$paths=@('7,7 21,7 21,21 7,21 7,7','17,3 3,3 3,17')}
+            'delete' {$paths=@('3,6 21,6','8,6 8,3 16,3 16,6','5,6 6,22 18,22 19,6','10,10 10,18','14,10 14,18')}
             'restart' {$paths=@('20,8 20,3 15,3','20,8 17,5 12,4 7,5 4,9 3,14 5,19 10,22 15,21 19,18')}
             'shutdown' {$paths=@('12,2 12,11','7,5 4,8 3,12 4,17 8,21 12,22 16,21 20,17 21,12 20,8 17,5')}
             'none' {$paths=@('12,2 18,4 22,10 22,14 18,20 12,22 6,20 2,14 2,10 6,4 12,2','5,19 19,5')}
@@ -20595,20 +20628,52 @@ function Set-SceneSaveButtonVisual {
     $Button.Invalidate()
 }
 
+# Use the same canonical record normalization and validation for dirty state
+# and commit. Draft identity is allocated once, never published before Save.
+function Get-SceneEditorValidatedRecord {
+    param($State)
+    $name=$State.Name.Text.Trim()
+    if(-not $name -or $name.Length -gt 40 -or $null -eq $State.Default.SelectedItem -or $null -eq $State.Next.SelectedItem -or -not $State.SelectedIcon -or -not $State.SelectedPowerAction){return $null}
+    $target=if($State.Default.SelectedItem.Guid){[string]$State.Default.SelectedItem.Guid}else{$null}
+    $intent=if($target){'SetTarget'}else{'KeepUnchanged'}
+    $span=if($State.Original){[int]$State.Original.span}else{1}
+    try {
+        return New-LocalSceneRecord -Name $name -Icon $State.SelectedIcon -DefaultIntent $intent -DefaultTarget $target -NextTarget $State.Next.SelectedItem.Guid -Id $State.DraftId -Span $span -PowerAction $State.SelectedPowerAction
+    } catch {
+        # Invalid draft input remains editable but is not eligible for persistence.
+        return $null
+    }
+}
+
+function Test-SceneEditorRecordChanged {
+    param($Record,$Original)
+    if($null -eq $Record){return $true}
+    foreach($key in @('name','icon','defaultIntent','defaultTarget','nextTarget','powerAction')){
+        if($Record[$key] -cne $Original[$key]){return $true}
+    }
+    return $false
+}
+
 function Update-SceneEditorPreview {
     param([Windows.Forms.Form]$Form)
     $state=$Form.Tag
     $name=$state.Name.Text.Trim()
     $default=$state.Default.SelectedItem
     $next=$state.Next.SelectedItem
-    $selected=@($state.Symbols | Where-Object Checked | Select-Object -First 1)
-    $state.SelectedIcon=if($selected.Count){[string]$selected[0].Tag}else{''}
+    $selected=@($state.Symbols | Where-Object Checked)
+    $state.SelectedIcon=if($selected.Count -eq 1){[string]$selected[0].Tag}else{''}
     $state.Counter.Text=('{0} / 40' -f $state.Name.Text.Length)
-    $power=@($state.PowerButtons | Where-Object Checked | Select-Object -First 1)
-    $state.SelectedPowerAction=if($power.Count){[string]$power[0].Tag}else{''}
+    $power=@($state.PowerButtons | Where-Object Checked)
+    $state.SelectedPowerAction=if($power.Count -eq 1){[string]$power[0].Tag}else{''}
     $state.PowerHint.Text=Get-LocalizedString -Key $(if($state.SelectedPowerAction -ceq 'Shutdown'){'Scenes.Power.ShutdownHint'}else{'Scenes.Power.RestartHint'})
-    $state.Save.Enabled=($name.Length -gt 0 -and $name.Length -le 40 -and $null -ne $default -and $null -ne $next -and $selected.Count -eq 1 -and $power.Count -eq 1)
+    $state.ValidatedRecord=Get-SceneEditorValidatedRecord -State $state
+    $state.IsDirty=($state.Operation -cne 'Edit' -or (Test-SceneEditorRecordChanged -Record $state.ValidatedRecord -Original $state.Original))
+    $state.Save.Enabled=($null -ne $state.ValidatedRecord -and $state.IsDirty -and $selected.Count -eq 1 -and $power.Count -eq 1)
     Set-SceneSaveButtonVisual -Button $state.Save
+    $status=$state.Preview.Controls['SceneCardStatus']
+    $status.Text=Get-LocalizedString -Key $(if($state.Operation -cne 'Edit'){'Scenes.CardDraft'}elseif($state.IsDirty){'Scenes.CardDirty'}else{'Scenes.CardUnchanged'})
+    $status.AccessibleName=$status.Text
+    $state.ToolTip.SetToolTip($status,$status.Text)
     $state.SelectedLabel.Text=Get-LocalizedString -Key 'Scenes.EditorSelected' -Values @{Symbol=$(if($selected.Count){$selected[0].AccessibleName}else{'—'})}
     $defaultText=if($default){$default.Title+$(if($default.Hidden){' ('+(Get-LocalizedString -Key 'Scenes.EditorHidden')+')'}else{''})}else{'—'}
     $nextText=if($next){$next.Title+$(if($next.Hidden){' ('+(Get-LocalizedString -Key 'Scenes.EditorHidden')+')'}else{''})}else{'—'}
@@ -20723,20 +20788,20 @@ function New-SceneEditorForm {
         $tip.SetToolTip($radio,$radio.AccessibleName)
         $symbolRow.Controls.Add($radio);$symbols+=@($radio);$i++
     }
-    $selectedLabel=Add-SceneEditorLabel $body 'SceneEditorSelected' '' $small $secondary 16 160 358 16
+    $selectedLabel=Add-SceneEditorLabel $body 'SceneEditorSelected' '' $small $secondary 16 160 358 14
     $selectedLabel.TextAlign=[Drawing.ContentAlignment]::MiddleCenter
-    foreach($y in @(180,352)){
+    foreach($y in @(176,352)){
         $line=New-Object Windows.Forms.Panel
         $line.Bounds=[Drawing.Rectangle]::new(16,$y,358,1)
         $line.BackColor=if($hc){[Drawing.SystemColors]::ControlText}else{[Drawing.Color]::FromArgb(52,52,52)}
         $body.Controls.Add($line)
     }
-    [void](Add-SceneEditorLabel $body 'SceneEditorDefaultLabel' (Get-LocalizedString -Key 'Scenes.Default') $bold $primary 16 184 358 20)
-    $default=New-SceneCombo -Parent $body -Name 'SceneDefaultInput' -Label (Get-LocalizedString -Key 'Scenes.Default') -Y 204 -Font $regular -SubtitleFont $small -GlyphFont $glyphFont
-    [void](Add-SceneEditorLabel $body 'SceneEditorDefaultHint' (Get-LocalizedString -Key 'Scenes.EditorDefaultHint') $small $secondary 16 248 358 16)
-    [void](Add-SceneEditorLabel $body 'SceneEditorNextLabel' (Get-LocalizedString -Key 'Scenes.Next') $bold $primary 16 268 358 20)
-    $next=New-SceneCombo -Parent $body -Name 'SceneNextInput' -Label (Get-LocalizedString -Key 'Scenes.Next') -Y 288 -Font $targetFont -SubtitleFont $small -GlyphFont $glyphFont
-    [void](Add-SceneEditorLabel $body 'SceneEditorNextHint' (Get-LocalizedString -Key 'Scenes.EditorNextHint') $small $secondary 16 332 358 16)
+    [void](Add-SceneEditorLabel $body 'SceneEditorDefaultLabel' (Get-LocalizedString -Key 'Scenes.Default') $bold $primary 16 180 358 20)
+    $default=New-SceneCombo -Parent $body -Name 'SceneDefaultInput' -Label (Get-LocalizedString -Key 'Scenes.Default') -Y 200 -Font $regular -SubtitleFont $small -GlyphFont $glyphFont
+    [void](Add-SceneEditorLabel $body 'SceneEditorDefaultHint' (Get-LocalizedString -Key 'Scenes.EditorDefaultHint') $small $secondary 16 244 358 16)
+    [void](Add-SceneEditorLabel $body 'SceneEditorNextLabel' (Get-LocalizedString -Key 'Scenes.Next') $bold $primary 16 268 358 16)
+    $next=New-SceneCombo -Parent $body -Name 'SceneNextInput' -Label (Get-LocalizedString -Key 'Scenes.Next') -Y 284 -Font $targetFont -SubtitleFont $small -GlyphFont $glyphFont
+    [void](Add-SceneEditorLabel $body 'SceneEditorNextHint' (Get-LocalizedString -Key 'Scenes.EditorNextHint') $small $secondary 16 328 358 16)
     Add-SceneTargetChoices -Combo $default -Existing $(if($Scene){$Scene.defaultTarget}) -DefaultChoice
     Add-SceneTargetChoices -Combo $next -Existing $(if($Scene){$Scene.nextTarget})
     [void](Add-SceneEditorLabel $body 'SceneEditorPowerLabel' (Get-LocalizedString -Key 'Scenes.Power.Label') $bold $primary 16 360 358 16)
@@ -20817,7 +20882,8 @@ function New-SceneEditorForm {
     $close=New-LenovoRegularDialogClose -Form $form -Header $header -SafeButton $cancel
     $close.Bounds=[Drawing.Rectangle]::new(350,7,30,30)
     $header.TabIndex=$body.Controls.Count
-    $form.Tag=[pscustomobject]@{Root=$body;Body=$body;Close=$close;Scale=0;Name=$name;Symbols=$symbols;PowerButtons=$powerButtons;SelectedPowerAction='';PowerHint=$powerHint;PreviewPower=$previewPower;PreviewPowerGlyph=$previewPowerGlyph;SelectedIcon='';SelectedLabel=$selectedLabel;Counter=$counter;Default=$default;Next=$next;Preview=$preview;PreviewTitle=$previewTitle;PreviewGlyph=$previewGlyph;PreviewDefault=$previewDefault;PreviewNext=$previewNext;Save=$save;ToolTip=$tip;Result=$null;Operation=$Operation;Original=$Scene}
+    $draftId=if($Operation -ceq 'Edit'){$Scene.id}else{[guid]::NewGuid().ToString('D')}
+    $form.Tag=[pscustomobject]@{DraftId=$draftId;ValidatedRecord=$null;IsDirty=$false;Root=$body;Body=$body;Close=$close;Scale=0;Name=$name;Symbols=$symbols;PowerButtons=$powerButtons;SelectedPowerAction='';PowerHint=$powerHint;PreviewPower=$previewPower;PreviewPowerGlyph=$previewPowerGlyph;SelectedIcon='';SelectedLabel=$selectedLabel;Counter=$counter;Default=$default;Next=$next;Preview=$preview;PreviewTitle=$previewTitle;PreviewGlyph=$previewGlyph;PreviewDefault=$previewDefault;PreviewNext=$previewNext;Save=$save;ToolTip=$tip;Result=$null;Operation=$Operation;Original=$Scene}
     $name.Add_TextChanged({param($sender,$eventArgs) Update-SceneEditorPreview -Form $sender.FindForm()})
     foreach($combo in @($default,$next)){$combo.Add_SelectedIndexChanged({param($sender,$eventArgs) Update-SceneEditorPreview -Form $sender.FindForm()})}
     foreach($radio in @($symbols)+@($powerButtons)){
@@ -20832,11 +20898,9 @@ function New-SceneEditorForm {
         param($sender,$eventArgs)
         $editor=$sender.FindForm();$state=$editor.Tag
         try {
-            $target=if($state.Default.SelectedItem.Guid){[string]$state.Default.SelectedItem.Guid}else{$null}
-            $intent=if($target){'SetTarget'}else{'KeepUnchanged'}
-            $id=if($state.Operation -ceq 'Edit'){$state.Original.id}else{''}
-            $span=if($state.Original){[int]$state.Original.span}else{1}
-            $state.Result=New-LocalSceneRecord -Name $state.Name.Text -Icon $state.SelectedIcon -DefaultIntent $intent -DefaultTarget $target -NextTarget $state.Next.SelectedItem.Guid -Id $id -Span $span -PowerAction $state.SelectedPowerAction
+            Update-SceneEditorPreview -Form $editor
+            if(-not $state.Save.Enabled -or $null -eq $state.ValidatedRecord){return}
+            $state.Result=$state.ValidatedRecord
             $editor.DialogResult=[Windows.Forms.DialogResult]::OK
         }
         catch {Show-ScenePersistenceNotice}

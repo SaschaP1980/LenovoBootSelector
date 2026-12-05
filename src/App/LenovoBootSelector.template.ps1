@@ -2007,6 +2007,7 @@ public sealed class LenovoScenePreviewCard : Panel
     public bool ShowDividers { get; set; }
     public int DividerY { get { return (int)Math.Round(36*designScale); } }
     public int PowerDividerY { get { return (int)Math.Round(116*designScale); } }
+    public int StatusDividerY { get { return (int)Math.Round(135*designScale); } }
     private GraphicsPath CardPath()
     {
         float w=Math.Max(1,ClientSize.Width-1), h=Math.Max(1,ClientSize.Height-1);
@@ -2039,6 +2040,7 @@ public sealed class LenovoScenePreviewCard : Panel
         using(var pen=new Pen(SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(65,65,65))) {
             e.Graphics.DrawLine(pen,inset,DividerY,Math.Max(inset,Width-inset),DividerY);
             e.Graphics.DrawLine(pen,inset,PowerDividerY,Math.Max(inset,Width-inset),PowerDividerY);
+            e.Graphics.DrawLine(pen,inset,StatusDividerY,Math.Max(inset,Width-inset),StatusDividerY);
         }
     }
 }

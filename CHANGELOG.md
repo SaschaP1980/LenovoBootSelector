@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.3 - Scene card icon actions and edit state (LBS-286)
+
+- Replace truncated scene management labels with a centered bottom group of frameless vector icons and localized tooltips, with native hover/focus/pressed feedback and muted disabled draft actions.
+- Separate and clarify the informational scene status; disable Save for unchanged or reverted edits using canonical persisted-field comparison. New and duplicate drafts remain saveable when valid, including identical copies.
+- Refine target section spacing and shared card typography while preserving card and editor dimensions, DPI, local transaction semantics and all boot/power/privilege boundaries.
+
 ## v2.0.0.2 - Shared scene card and editor consistency (LBS-286)
 
 - Use a single rounded card shell and shared geometry for draft preview, reserved position and saved scenes at both supported spans; center the title and vector symbol and use consistent hierarchy, spacing and neutral functional glyphs.
