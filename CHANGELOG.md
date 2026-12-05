@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.6 - Dedicated scene management mode (LBS-286)
+
+- Separate normal scene cards with a disabled Execute placeholder from deliberate management mode with local create, edit, duplicate and delete actions; preserve card dimensions and scroll.
+- Retain the approved first-use Empty State, enter normal mode after first save, preserve management mode on subsequent creation or cancellation, and return to the Empty State after final deletion.
+- Remove the redundant application subtitle from the scene editor, retain modal ownership and local transaction boundaries, and add permanent native lifecycle tests. No scene execution, firmware or privilege changes.
+
 ## v2.0.0.5 - Scene dashboard polish and underline navigation (LBS-286)
 
 - Use a red scene scrollbar thumb, compact Semibold scene title, and wider power-row padding; move draft status beside the preview heading and remove redundant visible execution status from saved cards.
