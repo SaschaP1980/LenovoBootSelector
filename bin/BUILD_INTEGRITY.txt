@@ -1,10 +1,10 @@
-Lenovo Boot Selector v2.0.0.6 - Build Integrity
+Lenovo Boot Selector v2.0.0.7 - Build Integrity
 Generated: 2026-10-05
 
 43c301063a4dd9851544bb49f48d50f204dd242231303150d8449ad131529eb1  icon-preview.png
 9c0706de42771229c5d0ecb6342be6feba732b0b218fe144ac68d073137c38d2  Install-LenovoBootMenuTasks.ps1
 e6b4dcb643b770e523f95365804bbbfda62884b362cd49318509d952dddbdda3  LenovoBootMenuTray.ico
-28b9a6f02bd73697d03fc5ff3eca4e4472d2a9ee8a629b0cfdb30d27df3b45dd  LenovoBootMenuTray.ps1
+42fc6687b41cfec584a2653463da4ff460df2ba2f785ea22822913ab7ef0135f  LenovoBootMenuTray.ps1
 829625c9ce0d535bba7c6d49013d8a2f16e90aa72b0deb85f347f3a3db242e37  README.md
 05b1f997cfb2be13c915c67e76cc8c62f6f9acf9095c37b43ec3801bdde8ad41  Start-LenovoBootMenuTray.cmd
 ef0ed39201596eff9bf9e944acf2fe7ac7ea5f904f97ec001c13566dbf546eb3  Start-LenovoBootMenuTray.vbs

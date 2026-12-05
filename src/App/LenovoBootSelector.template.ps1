@@ -2087,6 +2087,136 @@ public sealed class LenovoSceneNavigationTab : Button
     }
 }
 
+// Scene-only action visual owner. Native Button retains click, focus and
+// accessibility semantics; explicit ink avoids the native disabled-text override.
+public sealed class LenovoSceneActionButton : Button
+{
+    private string glyph="";
+    private bool emphasized, hot, pressed, keyPressed;
+    public string Glyph { get { return glyph; } set { glyph=value; Invalidate(); } }
+    public bool Emphasized { get { return emphasized; } set { emphasized=value; Invalidate(); } }
+    public LenovoSceneActionButton() {
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        FlatStyle=FlatStyle.Flat; FlatAppearance.BorderSize=0;
+        UseVisualStyleBackColor=false; UseMnemonic=false; Cursor=Cursors.Hand;
+    }
+    protected override void OnMouseEnter(EventArgs e) { hot=Enabled; base.OnMouseEnter(e); Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { hot=false; base.OnMouseLeave(e); Invalidate(); }
+    protected override void OnMouseDown(MouseEventArgs e) { pressed=Enabled && e.Button==MouseButtons.Left; base.OnMouseDown(e); Invalidate(); }
+    protected override void OnMouseUp(MouseEventArgs e) { pressed=false; base.OnMouseUp(e); Invalidate(); }
+    protected override void OnMouseCaptureChanged(EventArgs e) { pressed=false; base.OnMouseCaptureChanged(e); Invalidate(); }
+    protected override void OnKeyDown(KeyEventArgs e) { if(e.KeyCode==Keys.Space) keyPressed=Enabled; base.OnKeyDown(e); Invalidate(); }
+    protected override void OnKeyUp(KeyEventArgs e) { keyPressed=false; base.OnKeyUp(e); Invalidate(); }
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { keyPressed=false; base.OnLostFocus(e); Invalidate(); }
+    protected override void OnEnabledChanged(EventArgs e) { hot=pressed=keyPressed=false; base.OnEnabledChanged(e); Invalidate(); }
+    protected override void OnVisibleChanged(EventArgs e) { if(!Visible) hot=pressed=keyPressed=false; base.OnVisibleChanged(e); Invalidate(); }
+    protected override void OnSystemColorsChanged(EventArgs e) { base.OnSystemColorsChanged(e); Invalidate(); }
+    private GraphicsPath SurfacePath(float radius) {
+        float w=Math.Max(1,Width-1),h=Math.Max(1,Height-1);
+        float d=Math.Min(Math.Min(w,h),Math.Max(1,radius*2));
+        var p=new GraphicsPath();
+        p.AddArc(0,0,d,d,180,90); p.AddArc(w-d,0,d,d,270,90);
+        p.AddArc(w-d,h-d,d,d,0,90); p.AddArc(0,h-d,d,d,90,90); p.CloseFigure();
+        return p;
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        bool hc=SystemInformation.HighContrast;
+        float scale=Math.Max(0.1f,Height/28f);
+        bool down=Enabled && (pressed||keyPressed);
+        Color background=Parent==null?BackColor:Parent.BackColor;
+        Color surface=hc?SystemColors.Control:
+            (!Enabled?Color.FromArgb(36,36,36):Emphasized?Color.FromArgb(48,48,48):background);
+        if(Enabled && (hot||down)) surface=hc?SystemColors.ControlLight:
+            (down?Color.FromArgb(52,52,52):LenovoInteractionPalette.ButtonHoverSurface(surface));
+        Color ink=hc?(Enabled?SystemColors.ControlText:SystemColors.GrayText):
+            (!Enabled?Color.FromArgb(146,146,146):Emphasized?Color.FromArgb(237,237,237):LenovoInteractionPalette.Normal);
+        e.Graphics.Clear(background);
+        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+        using(var path=SurfacePath(4*scale)) {
+            using(var brush=new SolidBrush(surface)) e.Graphics.FillPath(brush,path);
+            if(!Enabled || hc) using(var pen=new Pen(hc?SystemColors.ControlText:Color.FromArgb(65,65,65))) e.Graphics.DrawPath(pen,path);
+        }
+        int side=Math.Max(1,(int)Math.Round(16*scale));
+        int gap=Math.Max(1,(int)Math.Round(6*scale));
+        int inset=Math.Max(1,(int)Math.Round(10*scale));
+        var flags=TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis;
+        int available=Math.Max(1,Width-2*inset-side-gap);
+        int textWidth=Math.Min(available,TextRenderer.MeasureText(e.Graphics,Text,Font,new Size(Width,Height),flags).Width);
+        int left=Math.Max(0,(Width-side-gap-textWidth)/2);
+        int top=Math.Max(0,(Height-side)/2);
+        var saved=e.Graphics.Save();
+        try {
+            e.Graphics.TranslateTransform(left,top);
+            e.Graphics.ScaleTransform(side/16f,side/16f);
+            using(var pen=new Pen(ink,1.6f)) {
+                pen.StartCap=LineCap.Round; pen.EndCap=LineCap.Round; pen.LineJoin=LineJoin.Round;
+                switch(Glyph) {
+                    case "edit":
+                        e.Graphics.DrawLines(pen,new PointF[]{new PointF(2,14),new PointF(3,10),new PointF(11,2),new PointF(14,5),new PointF(6,13),new PointF(2,14)});
+                        e.Graphics.DrawLine(pen,9,4,12,7); break;
+                    case "plus": e.Graphics.DrawLine(pen,3,8,13,8); e.Graphics.DrawLine(pen,8,3,8,13); break;
+                    case "check": e.Graphics.DrawLines(pen,new PointF[]{new PointF(2,8),new PointF(6,12),new PointF(14,4)}); break;
+                    case "play": e.Graphics.DrawPolygon(pen,new PointF[]{new PointF(4,2),new PointF(13,8),new PointF(4,14)}); break;
+                }
+            }
+        } finally { e.Graphics.Restore(saved); }
+        TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(left+side+gap,0,textWidth,Height),ink,flags);
+        if(Enabled && hot && !down) LenovoInteractionPalette.DrawHoverFrame(e.Graphics,ClientRectangle,0);
+        if(Enabled && Focused) {
+            var focus=new Rectangle(3,3,Math.Max(1,Width-6),Math.Max(1,Height-6));
+            ControlPaint.DrawFocusRectangle(e.Graphics,focus,ink,surface);
+        }
+    }
+}
+
+// Preserve the complete native label Text and accessibility while explicitly
+// laying out at most two lines. Native Label ellipsis does not reliably wrap.
+public sealed class LenovoSceneTitleLabel : Label
+{
+    private const TextFormatFlags LineFlags = TextFormatFlags.SingleLine|TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix;
+    public LenovoSceneTitleLabel() {
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        AutoSize=false; AutoEllipsis=true; UseMnemonic=false;
+        TextAlign=ContentAlignment.MiddleLeft;
+    }
+    private int Measure(Graphics g,string value) {
+        return TextRenderer.MeasureText(g,value,Font,new Size(int.MaxValue,Height),LineFlags).Width;
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        string value=Text??"";
+        if(value.Length==0 || Width<1 || Height<1) return;
+        // Use the font line pitch rather than GDI padded measurement; the full
+        // 36-unit header is available without crossing the divider.
+        int lineHeight=Math.Max(1,(int)Math.Floor(Font.GetHeight(e.Graphics)));
+        string first=value,second="";
+        if(Height>=2*lineHeight && Measure(e.Graphics,value)>Width) {
+            int fit=0,lastSpace=0;
+            var elements=System.Globalization.StringInfo.GetTextElementEnumerator(value);
+            while(elements.MoveNext()) {
+                int start=elements.ElementIndex;
+                string element=elements.GetTextElement();
+                int end=start+element.Length;
+                if(Measure(e.Graphics,value.Substring(0,end))>Width) break;
+                fit=end;
+                if(Char.IsWhiteSpace(value,start)) lastSpace=start;
+            }
+            int split=lastSpace>0?lastSpace:fit;
+            if(split>0 && split<value.Length) {
+                first=value.Substring(0,split).TrimEnd();
+                second=value.Substring(split).TrimStart();
+            }
+        }
+        int count=second.Length>0?2:1;
+        int y=Math.Max(0,(Height-count*lineHeight)/2);
+        Color ink=SystemInformation.HighContrast?SystemColors.WindowText:ForeColor;
+        var flags=LineFlags|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter;
+        TextRenderer.DrawText(e.Graphics,first,Font,new Rectangle(0,y,Width,Math.Min(Height-y,lineHeight)),ink,flags);
+        if(count==2 && y+lineHeight<Height)
+            TextRenderer.DrawText(e.Graphics,second,Font,new Rectangle(0,y+lineHeight,Width,Math.Min(Height-y-lineHeight,lineHeight)),ink,flags);
+    }
+}
+
 public sealed class LenovoScenePreviewCard : Panel
 {
     private double designScale=1.0;
