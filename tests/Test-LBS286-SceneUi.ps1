@@ -128,7 +128,43 @@ try {
     $tabs=$rootPanel.Controls['MainViewTabs'];$viewport=$panel.Controls['SceneTileViewport']
     Assert-Ui ($tabs.Visible -and $panel.Visible -and $tabs.Controls.Count -eq 2) 'Actual popup shows two peer tabs and default scene view'
     Assert-Ui (-not $rootPanel.Controls['EntryList'].Visible -and -not $rootPanel.Controls['RestartPanel'].Visible) 'Scene view does not expose manual execution controls'
-    Assert-Ui ($rootPanel.Controls['SettingsPanel'].Visible -and $rootPanel.Controls['DefaultPanel'].Visible -and $rootPanel.Controls['FooterPanel'].Visible) 'Shared configuration/default/footer retained'
+    Assert-Ui ($rootPanel.Controls['SettingsPanel'].Visible -and -not $rootPanel.Controls['DefaultPanel'].Visible -and -not $rootPanel.Controls['ConfigSectionPanel'].Visible -and $rootPanel.Controls['FooterPanel'].Visible) 'UX30-31 scene view removes redundant configuration rows'
+    $settingsRow=$rootPanel.Controls['SettingsPanel']
+    Assert-Ui ($viewport.Height -eq 480 -and $panel.Bottom -eq $settingsRow.Top -and $settingsRow.Top -eq 610 -and $rootPanel.Controls['SettingsDivider'].Top -eq 648 -and $settingsRow.Bottom -lt $rootPanel.Controls['FooterPanel'].Top) 'UX30 expanded grid uses former settings and restart area without overlapping footer'
+    Assert-Ui ($settingsRow.AccessibleName -ceq (Get-LocalizedString -Key 'Scenes.SettingsNavigation') -and $settingsRow.Controls['MoreSettingsButton'].Text -ceq $settingsRow.AccessibleName -and $settingsRow.Controls['MoreSettingsButton'].Left -eq 40) 'UX31 single localized settings row reserves gear position'
+    $settingsBitmap=[Drawing.Bitmap]::new($settingsRow.Width,$settingsRow.Height)
+    try {
+        $settingsRow.DrawToBitmap($settingsBitmap,[Drawing.Rectangle]::new(0,0,$settingsBitmap.Width,$settingsBitmap.Height))
+        $gearInk=0
+        for($y=10;$y -lt 28;$y++){for($x=14;$x -lt 34;$x++){
+            $pixel=$settingsBitmap.GetPixel($x,$y)
+            if($pixel.ToArgb() -ne $settingsBitmap.GetPixel(6,19).ToArgb()){$gearInk++}
+        }}
+        Assert-Ui ($gearInk -gt 12) 'UX31 actual settings raster contains vector gear'
+    } finally {$settingsBitmap.Dispose()}
+    $sceneTab=$tabs.Controls['MainView-BootScenes'];$targetTab=$tabs.Controls['MainView-BootTargets']
+    Assert-Ui ($sceneTab -is [LenovoSceneNavigationTab] -and $targetTab -is [LenovoSceneNavigationTab] -and $sceneTab.IsSceneTab -and -not $targetTab.IsSceneTab -and $sceneTab.Width -eq $targetTab.Width -and $sceneTab.Right -eq $targetTab.Left -and $sceneTab.FlatAppearance.BorderSize -eq 0 -and $targetTab.FlatAppearance.BorderSize -eq 0) 'UX32 equal native frameless tabs have distinct vector glyphs'
+    Assert-Ui ($tabs.AccessibleRole -eq [Windows.Forms.AccessibleRole]::PageTabList -and $sceneTab.AccessibilityObject.Role -eq [Windows.Forms.AccessibleRole]::PageTab -and ($sceneTab.AccessibilityObject.State -band [Windows.Forms.AccessibleStates]::Selected) -ne 0 -and ($targetTab.AccessibilityObject.State -band [Windows.Forms.AccessibleStates]::Selected) -eq 0 -and $sceneTab.TabStop -and $targetTab.TabStop) 'UX32 selected accessibility state and keyboard focusability'
+    $tabFlags=[Reflection.BindingFlags]::Instance -bor [Reflection.BindingFlags]::NonPublic
+    foreach($tab in @($sceneTab,$targetTab)){
+        [void]$tab.GetType().GetMethod('OnMouseLeave',$tabFlags).Invoke($tab,@([EventArgs]::Empty))
+    }
+    $selectedBitmap=[Drawing.Bitmap]::new($sceneTab.Width,$sceneTab.Height)
+    $inactiveBitmap=[Drawing.Bitmap]::new($targetTab.Width,$targetTab.Height)
+    try {
+        $sceneTab.DrawToBitmap($selectedBitmap,[Drawing.Rectangle]::new(0,0,$selectedBitmap.Width,$selectedBitmap.Height))
+        $targetTab.DrawToBitmap($inactiveBitmap,[Drawing.Rectangle]::new(0,0,$inactiveBitmap.Width,$inactiveBitmap.Height))
+        $activeLine=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Highlight}else{[LenovoInteractionPalette]::Active}
+        $inactiveLine=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::ControlDark}else{[Drawing.Color]::FromArgb(48,48,48)}
+        Assert-Ui ($selectedBitmap.GetPixel(90,27).ToArgb() -eq $activeLine.ToArgb() -and $selectedBitmap.GetPixel(90,25).ToArgb() -eq $activeLine.ToArgb() -and $inactiveBitmap.GetPixel(90,27).ToArgb() -eq $inactiveLine.ToArgb() -and $selectedBitmap.GetPixel(0,0).ToArgb() -ne $activeLine.ToArgb()) 'UX32 actual selected underline raster without full red frame'
+        [void]$targetTab.GetType().GetMethod('OnMouseEnter',$tabFlags).Invoke($targetTab,@([EventArgs]::Empty))
+        $targetTab.DrawToBitmap($inactiveBitmap,[Drawing.Rectangle]::new(0,0,$inactiveBitmap.Width,$inactiveBitmap.Height))
+        Assert-Ui ($inactiveBitmap.GetPixel(0,0).ToArgb() -ne $activeLine.ToArgb() -and $inactiveBitmap.GetPixel(90,27).ToArgb() -eq $inactiveLine.ToArgb()) 'UX32 inactive hover never becomes selected or red framed'
+    } finally {
+        [void]$targetTab.GetType().GetMethod('OnMouseLeave',$tabFlags).Invoke($targetTab,@([EventArgs]::Empty))
+        $selectedBitmap.Dispose();$inactiveBitmap.Dispose()
+    }
+    Assert-Ui ($panel.Controls['SceneLibraryHeading'].AccessibleDescription -ceq (Get-LocalizedString -Key 'Scenes.ExecutionUnavailable')) 'UX28 global execution limitation remains accessible'
     Assert-Ui ($viewport.Controls['SceneEmptyState'] -and (Get-UiControl $script:Popup 'SceneFirstButton').Visible) 'Genuine empty library shows first-use action'
     Assert-Ui (Test-SceneEmptyGlyphRaster $script:Popup 36) 'Empty glyph uses square raster at 100 percent'
     Assert-Ui ((Get-UiControl $script:Popup 'SceneFirstButton').Text -ceq (Get-LocalizedString -Key 'Scenes.First') -and (Get-UiControl $script:Popup 'SceneFirstButton').Text -notmatch '\+') 'First scene CTA is localized plain text'
@@ -142,6 +178,8 @@ try {
     $tabs.Controls['MainView-BootTargets'].PerformClick()
     Assert-Ui ($script:ActiveMainView -ceq 'BootTargets' -and $rootPanel.Controls['EntryList'].Visible -and $rootPanel.Controls['RestartPanel'].Visible -and -not $panel.Visible) 'Actual tab click restores classic list and power action'
     Assert-Ui ($rootPanel.Controls['EntryList'].Top -eq 116 -and $rootPanel.Controls['EntryList'].Height -eq 374) 'Manual list retains shared shell without overlap'
+    Assert-Ui ($rootPanel.Controls['DefaultPanel'].Visible -and $rootPanel.Controls['ConfigSectionPanel'].Visible -and $settingsRow.Top -eq 510 -and $settingsRow.Controls['MoreSettingsButton'].Left -eq 16 -and $settingsRow.AccessibleName -ceq (Get-LocalizedString -Key 'Settings.More') -and $rootPanel.Controls['SettingsDivider'].Top -eq 586) 'UX30-31 manual target view restores exact original settings layout'
+    Assert-Ui ($targetTab.Selected -and -not $sceneTab.Selected -and ($targetTab.AccessibilityObject.State -band [Windows.Forms.AccessibleStates]::Selected) -ne 0) 'UX32 native activation switches underline and accessible selection'
     $script:IsManageEntriesMode=$true
     Update-ManageEntriesUiState
     Assert-Ui (-not $tabs.Visible -and $rootPanel.Controls['EntryList'].Top -eq 88 -and $rootPanel.Controls['EntryList'].Height -eq 508) 'Manage draft retains original viewport and hides tab navigation'
@@ -176,7 +214,7 @@ try {
         $symbol.Checked=$true
         Assert-Ui ($editor.Tag.SelectedIcon -ceq 'game' -and @($editor.Tag.Symbols | Where-Object Checked).Count -eq 1) 'Scene editor symbol selection updates draft'
         Assert-Ui ($editor.Tag.Default -is [LenovoSceneTargetSelector] -and $editor.Tag.Next -is [LenovoSceneTargetSelector]) 'Scene editor replaces native combo chrome with dark selectors'
-        Assert-Ui ($editor.Tag.Name.Font.SizeInPoints -eq 10 -and $editor.Tag.Next.TitleFont.SizeInPoints -eq 10 -and $editor.Tag.Next.SubtitleFont.SizeInPoints -eq 9 -and $editor.Tag.PreviewTitle.Font.SizeInPoints -eq 11) 'Scene editor refined typography'
+        Assert-Ui ($editor.Tag.Name.Font.SizeInPoints -eq 10 -and $editor.Tag.Next.TitleFont.SizeInPoints -eq 10 -and $editor.Tag.Next.SubtitleFont.SizeInPoints -eq 9 -and $editor.Tag.PreviewTitle.Font.SizeInPoints -eq 10 -and -not $editor.Tag.PreviewTitle.Font.Bold) 'Scene editor refined typography'
         Assert-Ui (-not $editor.Tag.Default.TitleFont.Bold -and $editor.Tag.Next.TitleFont.Bold -and (Get-UiControl $editor 'SceneEditorDefaultHint').Text -ceq (Get-LocalizedString -Key 'Scenes.EditorDefaultHint') -and (Get-UiControl $editor 'SceneEditorNextHint').Text -ceq (Get-LocalizedString -Key 'Scenes.EditorNextHint')) 'Persistent and one-shot targets have distinct hierarchy and guidance'
         Assert-Ui ($null -eq $editor.Tag.Default.SelectedItem.Guid) 'Scene editor keep-unchanged choice retains null target'
         Assert-Ui ($editor.Tag.Next.Height -eq 42 -and $editor.Tag.Next.AccessibleRole -eq [Windows.Forms.AccessibleRole]::ComboBox) 'Scene editor selector uses two-line accessible field'
@@ -210,7 +248,7 @@ try {
             }
             Assert-Ui ($foundColor -and $foundEye) 'Scene editor closed selector raster shows half-bright category and gray hidden eye'
         } finally {$bitmap.Dispose()}
-        Assert-Ui ($editor.Tag.PreviewGlyph.Tag -ceq 'game' -and $editor.Tag.PreviewGlyph.Visible -and $editor.Tag.PreviewTitle.Text -ceq 'Gaming' -and $editor.Tag.Preview.Controls.Count -eq 12 -and $editor.Tag.PreviewGlyph.Width -eq 28) 'Scene editor live preview renders selected symbol and structured title'
+        Assert-Ui ($editor.Tag.PreviewGlyph.Tag -ceq 'game' -and $editor.Tag.PreviewGlyph.Visible -and $editor.Tag.PreviewTitle.Text -ceq 'Gaming' -and $editor.Tag.Preview.Controls.Count -eq 11 -and $editor.Tag.PreviewGlyph.Width -eq 24) 'Scene editor live preview renders selected symbol and structured title'
         Assert-Ui ($editor.Tag.Preview -is [LenovoScenePreviewCard] -and $editor.Tag.Preview.CornerRadius -eq 6 -and $editor.Tag.PreviewGlyph.Bottom -lt $editor.Tag.Preview.DividerY) 'Scene preview rounded corner and separated glyph geometry'
         Assert-Ui ($editor.Tag.PreviewDefault.Bottom -lt (Get-UiControl $editor 'SceneEditorPreviewNextLabel').Top -and $editor.Tag.PreviewNext.Bottom -lt $editor.Tag.Preview.PowerDividerY -and $editor.Tag.PreviewPowerGlyph.Top -gt $editor.Tag.Preview.PowerDividerY -and $editor.Tag.PreviewNext.Font.Size -gt $editor.Tag.PreviewPower.Font.Size -and -not $editor.Tag.PreviewPower.Font.Bold -and $editor.Tag.PreviewPowerGlyph.Tag -ceq 'restart') 'Scene preview has spaced default and next groups and a distinct power glyph row'
         $symbol=(Get-UiControl $editor 'SceneSymbol-star');$symbol.Checked=$true
@@ -277,7 +315,7 @@ try {
     Invoke-ModalAction $viewport.Controls[0].Controls['SceneAction-Edit'] {
         param($editor)
         $state=$editor.Tag
-        $status=$state.Preview.Controls['SceneCardStatus']
+        $status=$state.PreviewStatus
         Assert-Ui (-not $state.Save.Enabled) 'UX17 unchanged edit disables Save'
         Assert-Ui ($status.Text -ceq (Get-LocalizedString -Key 'Scenes.CardUnchanged')) 'UX17 unchanged edit status'
         $state.Name.Text=' Gaming '
@@ -314,8 +352,10 @@ try {
     Assert-Ui ((@($actions | ForEach-Object {$_.Bounds.ToString()}) -join '|') -ceq $script:DraftActionBounds) 'UX16 saved and draft icon positions match'
     Assert-Ui ($actions.Count -eq 3 -and @($actions | Where-Object {$_.Text -ne '' -or $_.Width -ne 28 -or $_.Height -ne 28 -or $_.Top -ne 152 -or $_.FlatAppearance.BorderSize -ne 0}).Count -eq 0 -and [Math]::Abs($actions[0].Left+$actions[2].Right-$saved.Width) -le 1 -and $actions[1].Left-$actions[0].Right -eq 8 -and $actions[2].Left-$actions[1].Right -eq 8) 'UX13 centered frameless equal icon actions'
     Assert-Ui (@($actions | Where-Object {-not $_.Enabled -or -not $_.TabStop -or -not $_.AccessibleName -or $_.AccessibleName.Contains($one)}).Count -eq 0) 'UX13 saved native icon actions retain keyboard and accessibility'
-    Assert-Ui ($saved.Controls['SceneCardStatus'].Text -ceq (Get-LocalizedString -Key 'Scenes.CardStored') -and $saved.Controls['SceneCardStatus'].Top -gt $saved.StatusDividerY -and $saved.Controls['SceneEditorPreviewPower'].Bottom -le $saved.StatusDividerY) 'UX15 separated informational status'
-    Assert-Ui ($saved.Controls['SceneEditorPreviewName'].Font.Bold -and -not $saved.Controls['SceneEditorPreviewNext'].Font.Bold -and $saved.Controls['SceneEditorPreviewNext'].Font.Size -gt $saved.Controls['SceneEditorPreviewPower'].Font.Size) 'UX19 distinct title next target and power typography'
+    Assert-Ui (-not $saved.Controls['SceneCardStatus'] -and $saved.AccessibleDescription -ceq (Get-LocalizedString -Key 'Scenes.StoredOnly')) 'UX28 saved card removes redundant visible status but retains accessible limitation'
+    $powerLabel=$saved.Controls['SceneEditorPreviewPower']
+    Assert-Ui ($powerLabel.Top-$saved.PowerDividerY -eq 8 -and $saved.StatusDividerY-$powerLabel.Bottom -eq 8 -and $saved.Controls['SceneAction-Edit'].Top -eq 152) 'UX29 equal eight-unit power padding within unchanged card'
+    Assert-Ui ($saved.Controls['SceneEditorPreviewName'].Font.SizeInPoints -eq 10 -and -not $saved.Controls['SceneEditorPreviewName'].Font.Bold -and $saved.Controls['SceneEditorPreviewName'].Left -eq 34 -and $saved.Controls['SceneEditorPreviewName'].Font.Size -gt $saved.Controls['SceneEditorPreviewNext'].Font.Size -and $saved.Controls['SceneEditorPreviewNext'].Font.Size -gt $saved.Controls['SceneEditorPreviewPower'].Font.Size) 'UX27 smaller title and reclaimed width retain typography hierarchy'
     $oldCursor=[Windows.Forms.Cursor]::Position
     try {
         foreach($action in @($actions[0],$actions[2])){
@@ -341,7 +381,7 @@ try {
     Invoke-ModalAction $viewport.Controls[0].Controls['SceneAction-Duplicate'] {
         param($editor)
         if($editor.Tag.Name.Text -cne 'Gaming'){throw 'Duplicate did not retain name'}
-        Assert-Ui ($editor.Tag.Save.Enabled -and $editor.Tag.Preview.Controls['SceneCardStatus'].Text -ceq (Get-LocalizedString -Key 'Scenes.CardDraft')) 'UX17 identical duplicate remains saveable'
+        Assert-Ui ($editor.Tag.Save.Enabled -and $editor.Tag.PreviewStatus.Text -ceq (Get-LocalizedString -Key 'Scenes.CardDraft')) 'UX17 identical duplicate remains saveable'
         Assert-Ui ($editor.Tag.SelectedPowerAction -ceq 'Shutdown') 'Scene editor duplicate retains saved power intent'
         $placeholder=Get-UiControl $script:Popup 'SceneInsertionPlaceholder'
         Assert-Ui ($placeholder -and $placeholder.Bounds -eq [Drawing.Rectangle]::new(195,4,175,184)) 'Scene editor duplicate connector targets future copy'
@@ -361,8 +401,8 @@ try {
         $scroll=$vp.Parent.Controls['SceneScroll']
         $marker=$vp.Controls['SceneInsertionPlaceholder']
         Assert-Ui (-not $vp.HorizontalScroll.Visible -and -not $vp.VerticalScroll.Visible) 'UX20-21 no native scrollbars during third tile projection'
-        Assert-Ui ($scroll.Visible -and $scroll.Maximum -eq 32 -and $scroll.Value -eq 32 -and $vp.Tag.Offset -eq 32 -and $vp.Width -eq 382) 'UX22 overflow uses dark vertical bar without shrinking viewport'
-        Assert-Ui ($marker.Bounds -eq [Drawing.Rectangle]::new(12,164,175,184) -and $vp.ClientSize.Height-$marker.Bottom -eq 12) 'UX23-25 third tile revealed with bottom padding'
+        Assert-Ui (-not $scroll.Visible -and $scroll.Maximum -eq 0 -and $scroll.Value -eq 0 -and $vp.Tag.Offset -eq 0 -and $vp.Width -eq 382 -and $vp.Height -eq 480) 'UX30 third tile fits without a scrollbar in expanded viewport'
+        Assert-Ui ($marker.Bounds -eq [Drawing.Rectangle]::new(12,196,175,184) -and $vp.ClientSize.Height-$marker.Bottom -ge 12) 'UX23-25 third tile revealed with bottom padding'
         $dim=@($script:Popup.OwnedForms | Where-Object Name -eq 'AuxiliaryOwnerDimmer')
         Assert-Ui ($dim.Count -eq 1 -and $dim[0].HighlightedRowBounds -eq $marker.RectangleToScreen($marker.ClientRectangle)) 'UX25 scrim tracks revealed marker'
         $savedCards=@($vp.Controls | Where-Object Name -eq 'SceneTile' | Sort-Object Left)
@@ -383,10 +423,10 @@ try {
         Update-SceneTiles -Panel $panel -Scale 1
         Set-SceneViewportOffset -Viewport $viewport -Offset 0
         Assert-Ui ($viewport.Controls.Count -eq 5 -and $viewport.Controls[2].Bounds -eq [Drawing.Rectangle]::new(12,196,358,184) -and $viewport.Controls[3].Bounds -eq [Drawing.Rectangle]::new(12,388,175,184) -and $viewport.Controls[4].Bounds -eq [Drawing.Rectangle]::new(195,388,175,184)) 'UX24 mixed-span ordered rows retain both exact widths'
-        Assert-Ui ($bar.Visible -and $bar.Maximum -eq 224 -and -not $viewport.HorizontalScroll.Visible -and -not $viewport.VerticalScroll.Visible) 'UX21 mixed rows have vertical-only scroll range'
+        Assert-Ui ($bar.Visible -and $bar.Maximum -eq 104 -and -not $viewport.HorizontalScroll.Visible -and -not $viewport.VerticalScroll.Visible) 'UX21 mixed rows have vertical-only scroll range'
         $expectedTrack=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Window}else{[Drawing.Color]::FromArgb(23,23,23)}
-        $expectedThumb=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}else{[Drawing.Color]::FromArgb(98,98,98)}
-        Assert-Ui ($bar.TrackColor.ToArgb() -eq $expectedTrack.ToArgb() -and $bar.ThumbColor.ToArgb() -eq $expectedThumb.ToArgb() -and $bar.ThumbHoverColor.ToArgb() -ne $bar.ThumbColor.ToArgb()) 'UX20 shared scrollbar uses dark and system-aware colors'
+        $expectedThumb=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}else{$script:ColorAccent}
+        Assert-Ui ($bar.TrackColor.ToArgb() -eq $expectedTrack.ToArgb() -and $bar.ThumbColor.ToArgb() -eq $expectedThumb.ToArgb() -and $bar.ThumbHoverColor.ToArgb() -ne $bar.ThumbColor.ToArgb() -and $bar.ThumbDragColor.ToArgb() -eq $bar.ThumbHoverColor.ToArgb()) 'UX26 shared scrollbar uses red accent, brighter drag and system-aware colors'
         $bitmap=[Drawing.Bitmap]::new($bar.Width,$bar.Height)
         try {
             $bar.DrawToBitmap($bitmap,[Drawing.Rectangle]::new(0,0,$bitmap.Width,$bitmap.Height))
@@ -399,7 +439,7 @@ try {
         Assert-Ui ($bar.Value -eq 24) 'UX21 handled wheel is not applied twice'
         $key=[Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::End)
         Invoke-SceneViewportKeyScroll -Viewport $viewport -EventArgs $key
-        Assert-Ui ($key.Handled -and $bar.Value -eq $bar.Maximum -and $viewport.Controls[4].Bottom -eq 348) 'UX23 End reaches last row and preserves bottom padding'
+        Assert-Ui ($key.Handled -and $bar.Value -eq $bar.Maximum -and $viewport.Controls[4].Bottom -eq 468) 'UX23 End reaches last row and preserves bottom padding'
         $key=[Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Home)
         Invoke-SceneViewportKeyScroll -Viewport $viewport -EventArgs $key
         Assert-Ui ($key.Handled -and $bar.Value -eq 0 -and $viewport.Controls[0].Top -eq 4) 'UX23 Home restores first row'
@@ -407,6 +447,12 @@ try {
         $thumbDown=[Windows.Forms.MouseEventArgs]::new([Windows.Forms.MouseButtons]::Left,1,3,10,0)
         $thumbMove=[Windows.Forms.MouseEventArgs]::new([Windows.Forms.MouseButtons]::Left,0,3,90,0)
         [void]$bar.GetType().GetMethod('OnMouseDown',$flags).Invoke($bar,@($thumbDown))
+        $dragBitmap=[Drawing.Bitmap]::new($bar.Width,$bar.Height)
+        try {
+            $bar.DrawToBitmap($dragBitmap,[Drawing.Rectangle]::new(0,0,$bar.Width,$bar.Height))
+            $dragInk=if([Windows.Forms.SystemInformation]::HighContrast){$expectedThumb}else{$bar.ThumbHoverColor}
+            Assert-Ui ($dragBitmap.GetPixel(3,10).ToArgb() -eq $dragInk.ToArgb()) 'UX26 actual drag raster uses active thumb ink'
+        } finally {$dragBitmap.Dispose()}
         [void]$bar.GetType().GetMethod('OnMouseMove',$flags).Invoke($bar,@($thumbMove))
         [void]$bar.GetType().GetMethod('OnMouseUp',$flags).Invoke($bar,@($thumbMove))
         Assert-Ui ($bar.Value -gt 0 -and $bar.Value -lt $bar.Maximum -and $viewport.Controls[0].Top -eq 4-$bar.Value) 'UX20 actual scrollbar drag synchronizes content'
@@ -427,7 +473,7 @@ try {
         Assert-Ui ($bar.Value -eq 73 -and $viewport.Tag.Offset -eq 73 -and (@($viewport.Controls | ForEach-Object {$_.Bounds.ToString()}) -join '|') -ceq $beforeProjection) 'UX25 nonzero scroll and all original positions restored after cancellation'
         [void](Set-PopupDpiLayoutScale -Form $script:Popup -Scale 2.5)
         Update-SceneMainViewLayout -Form $script:Popup
-        Assert-Ui ($viewport.Width -eq 955 -and $bar.Left -eq 955 -and $bar.Width -eq 20 -and $bar.Maximum -eq 560 -and $viewport.Controls[2].Width -eq 895 -and $viewport.Controls[4].Right -le $viewport.Width -and -not $viewport.HorizontalScroll.Visible) 'UX21-24 mixed overflowing grid at 250 percent DPI'
+        Assert-Ui ($viewport.Width -eq 955 -and $bar.Left -eq 955 -and $bar.Width -eq 20 -and $bar.Maximum -eq 260 -and $viewport.Height -eq 1200 -and $viewport.Controls[2].Width -eq 895 -and $viewport.Controls[4].Right -le $viewport.Width -and -not $viewport.HorizontalScroll.Visible) 'UX21-24 mixed overflowing grid at 250 percent DPI'
         Assert-Ui ($bar.Value -eq 182 -and $viewport.Tag.Offset -eq 182) 'UX25 DPI change preserves logical scroll offset'
         [void](Set-PopupDpiLayoutScale -Form $script:Popup -Scale 1)
         Update-SceneMainViewLayout -Form $script:Popup
@@ -490,6 +536,7 @@ try {
     [void](Set-PopupDpiLayoutScale -Form $script:Popup -Scale 2.5)
     Update-SceneMainViewLayout -Form $script:Popup
     Assert-Ui ($tabs.Top -eq 150 -and $tabs.Height -eq 70 -and $viewport.Controls[0].Width -eq 438) '250 percent scale uses design geometry'
+    Assert-Ui ($viewport.Height -eq 1200 -and $settingsRow.Top -eq 1525 -and $settingsRow.Controls['MoreSettingsButton'].Left -eq 100 -and $rootPanel.Controls['SettingsDivider'].Top -eq 1620 -and $panel.Bottom -eq $settingsRow.Top) 'UX30-31 expanded view and settings gear spacing scale exactly once'
     [void](Set-PopupDpiLayoutScale -Form $script:Popup -Scale 1)
     Update-SceneMainViewLayout -Form $script:Popup
     Assert-Ui ($tabs.Top -eq 60 -and $tabs.Height -eq 28 -and $viewport.Controls[0].Width -eq 175) 'Round-trip DPI does not accumulate scaling'
@@ -535,11 +582,12 @@ try {
     [void](Set-ActiveLocale -Locale de-DE -Persist)
     $probe=New-SceneEditorForm -Operation Create -Scene $null
     try {
-        Assert-Ui ((Get-LocalizedString -Key 'Scenes.CardStored') -ceq 'Noch nicht ausführbar' -and (Get-LocalizedString -Key 'Scenes.Action.Edit') -ceq 'Szene bearbeiten' -and (Get-LocalizedString -Key 'Scenes.Action.Duplicate') -ceq 'Szene duplizieren' -and (Get-LocalizedString -Key 'Scenes.Action.Delete') -ceq 'Szene löschen') 'UX13 and UX15 full German icon and status labels'
+        Assert-Ui ((Get-LocalizedString -Key 'Scenes.SettingsNavigation') -ceq 'Einstellungen' -and (Get-LocalizedString -Key 'Scenes.Action.Edit') -ceq 'Szene bearbeiten' -and (Get-LocalizedString -Key 'Scenes.Action.Duplicate') -ceq 'Szene duplizieren' -and (Get-LocalizedString -Key 'Scenes.Action.Delete') -ceq 'Szene löschen') 'UX13 and UX15 full German icon and status labels'
         Assert-Ui ($probe.Text -ceq 'Szene erstellen' -and $probe.Tag.Save.Text -ceq 'Speichern' -and $probe.Tag.Default.SelectedItem.Label -ceq 'Unverändert lassen' -and (Get-UiControl $probe 'SceneEditorOptional').Text -ceq 'Optional') 'Scene editor German approved terminology'
     } finally {$probe.Dispose()}
     Update-SceneMainViewLayout -Form $script:Popup
     Assert-Ui ($tabs.Controls['MainView-BootScenes'].Text -ceq 'Start-Szenen' -and $tabs.Controls['MainView-BootTargets'].Text -ceq 'Startziele') 'German tab localization'
+    Assert-Ui ($settingsRow.AccessibleName -ceq 'Einstellungen' -and $panel.Controls['SceneLibraryHeading'].AccessibleDescription.Contains('noch nicht verfügbar')) 'UX28-31 German global hint and compact settings localization'
     [IO.File]::WriteAllText((Get-SceneLibraryPath),'{broken')
     $panel.Tag.Context=Get-SceneLibraryContext (Get-SceneLibraryPath)
     Update-SceneMainViewLayout -Form $script:Popup
@@ -553,8 +601,8 @@ try {
     $script:Popup.Hide();$script:Popup.Show();[Windows.Forms.Application]::DoEvents()
     Assert-Ui ($script:ActiveMainView -ceq 'BootScenes' -and $panel.Visible) 'Hide and reopen retain session view'
     Assert-Ui ((Get-UiControl $script:Popup 'SceneFirstButton').Text -ceq 'Erste Szene erstellen') 'German CTA contains no plus'
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/154"
-    if($script:checks -ne 154){exit 1}
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/168"
+    if($script:checks -ne 168){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)

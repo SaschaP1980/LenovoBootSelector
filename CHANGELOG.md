@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.5 - Scene dashboard polish and underline navigation (LBS-286)
+
+- Use a red scene scrollbar thumb, compact Semibold scene title, and wider power-row padding; move draft status beside the preview heading and remove redundant visible execution status from saved cards.
+- Expand the scene viewport and consolidate scene-only settings navigation into a single localized gear row; retain the complete original Boot Targets settings layout.
+- Replace framed navigation buttons with equal-width native underline tabs, vector grid/drive icons, accessible selection and subtle hover. Preserve existing local transactions and boot/power/privilege boundaries.
+
 ## v2.0.0.4 - Scene dashboard viewport refinement (LBS-286)
 
 - Replace native gray scrollbars with a vertical-only dark shared Lenovo scrollbar and a stable reserved gutter; retain the exact two-column card sizes and balanced margins at all DPI scales.

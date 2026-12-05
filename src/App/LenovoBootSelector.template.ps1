@@ -1996,6 +1996,97 @@ public static class LenovoSceneCardStyle
     public const int HeightDesign = 184;
     public const int GapDesign = 8;
 }
+// Native Button keeps activation, tab focus and keyboard dispatch. The
+// visual navigation surface is independent of action-button hover framing.
+public sealed class LenovoSceneNavigationTab : Button
+{
+    private bool selected, hot, pressed;
+    public bool IsSceneTab { get; set; }
+    public bool Selected {
+        get { return selected; }
+        set {
+            if (selected==value) return;
+            selected=value;
+            Invalidate();
+            AccessibilityNotifyClients(AccessibleEvents.StateChange,-1);
+        }
+    }
+    public LenovoSceneNavigationTab() {
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        FlatStyle=FlatStyle.Flat; FlatAppearance.BorderSize=0;
+        UseVisualStyleBackColor=false; UseMnemonic=false;
+        Cursor=Cursors.Hand; TabStop=true;
+    }
+    protected override AccessibleObject CreateAccessibilityInstance() {
+        return new SceneTabAccessibleObject(this);
+    }
+    private sealed class SceneTabAccessibleObject : Control.ControlAccessibleObject {
+        private readonly LenovoSceneNavigationTab tab;
+        public SceneTabAccessibleObject(LenovoSceneNavigationTab owner) : base(owner) { tab=owner; }
+        public override AccessibleRole Role { get { return AccessibleRole.PageTab; } }
+        public override AccessibleStates State {
+            get {
+                return base.State | AccessibleStates.Selectable |
+                    (tab.Selected ? AccessibleStates.Selected : AccessibleStates.None);
+            }
+        }
+        public override string DefaultAction { get { return tab.AccessibleName; } }
+        public override void DoDefaultAction() { if (tab.Enabled && tab.Visible) tab.PerformClick(); }
+    }
+    protected override void OnMouseEnter(EventArgs e) { hot=true; base.OnMouseEnter(e); Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { hot=false; base.OnMouseLeave(e); Invalidate(); }
+    protected override void OnMouseDown(MouseEventArgs e) { pressed=e.Button==MouseButtons.Left; base.OnMouseDown(e); Invalidate(); }
+    protected override void OnMouseUp(MouseEventArgs e) { pressed=false; base.OnMouseUp(e); Invalidate(); }
+    protected override void OnMouseCaptureChanged(EventArgs e) { pressed=false; base.OnMouseCaptureChanged(e); Invalidate(); }
+    protected override void OnEnabledChanged(EventArgs e) { pressed=false; base.OnEnabledChanged(e); Invalidate(); }
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+    protected override void OnKeyDown(KeyEventArgs e) { if(e.KeyCode==Keys.Space) pressed=true; base.OnKeyDown(e); Invalidate(); }
+    protected override void OnKeyUp(KeyEventArgs e) { pressed=false; base.OnKeyUp(e); Invalidate(); }
+    protected override void OnPaint(PaintEventArgs e) {
+        bool hc=SystemInformation.HighContrast;
+        float scale=Math.Max(0.1f,Height/28f);
+        int underline=Math.Max(1,(int)Math.Round(3*scale));
+        int contentHeight=Math.Max(1,Height-underline);
+        Color surface=hc?SystemColors.Control:BackColor;
+        if(Enabled && (hot||pressed)) surface=hc?SystemColors.ControlLight:Color.FromArgb(42,42,42);
+        Color ink=hc?(Enabled?SystemColors.ControlText:SystemColors.GrayText):
+            (Enabled?ForeColor:LenovoInteractionPalette.Disabled);
+        e.Graphics.Clear(surface);
+        int side=Math.Max(1,(int)Math.Round(15*scale));
+        int gap=Math.Max(1,(int)Math.Round(6*scale));
+        var flags=TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis;
+        int textWidth=Math.Min(Math.Max(1,Width-side-gap-8),TextRenderer.MeasureText(e.Graphics,Text,Font,new Size(Width,contentHeight),flags).Width);
+        int left=Math.Max(0,(Width-side-gap-textWidth)/2);
+        int top=Math.Max(0,(contentHeight-side)/2);
+        var saved=e.Graphics.Save();
+        try {
+            e.Graphics.TranslateTransform(left,top);
+            e.Graphics.ScaleTransform(side/16f,side/16f);
+            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var pen=new Pen(ink,1.3f)) {
+                if(IsSceneTab) {
+                    for(int y=0;y<2;y++) for(int x=0;x<2;x++)
+                        e.Graphics.DrawRectangle(pen,1+x*8,1+y*8,6,6);
+                } else {
+                    e.Graphics.DrawRectangle(pen,1,2,14,12);
+                    e.Graphics.DrawLine(pen,1,9,15,9);
+                    e.Graphics.DrawLine(pen,4,11.5f,6,11.5f);
+                    e.Graphics.DrawLine(pen,10,11.5f,12,11.5f);
+                }
+            }
+        } finally { e.Graphics.Restore(saved); }
+        TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(left+side+gap,0,textWidth,contentHeight),ink,flags);
+        if(Focused && Enabled) {
+            var focus=new Rectangle(3,3,Math.Max(1,Width-6),Math.Max(1,contentHeight-6));
+            ControlPaint.DrawFocusRectangle(e.Graphics,focus,ink,surface);
+        }
+        Color line=hc?(Selected?SystemColors.Highlight:SystemColors.ControlDark):
+            (Selected?LenovoInteractionPalette.Active:Color.FromArgb(48,48,48));
+        using(var brush=new SolidBrush(line)) e.Graphics.FillRectangle(brush,0,contentHeight,Width,underline);
+    }
+}
+
 public sealed class LenovoScenePreviewCard : Panel
 {
     private double designScale=1.0;
@@ -2007,7 +2098,7 @@ public sealed class LenovoScenePreviewCard : Panel
     public bool ShowDividers { get; set; }
     public int DividerY { get { return (int)Math.Round(36*designScale); } }
     public int PowerDividerY { get { return (int)Math.Round(116*designScale); } }
-    public int StatusDividerY { get { return (int)Math.Round(135*designScale); } }
+    public int StatusDividerY { get { return (int)Math.Round(148*designScale); } }
     private GraphicsPath CardPath()
     {
         float w=Math.Max(1,ClientSize.Width-1), h=Math.Max(1,ClientSize.Height-1);
@@ -2385,6 +2476,7 @@ public sealed class LenovoVerticalScrollBar : Control
     public Color TrackColor { get; set; }
     public Color ThumbColor { get; set; }
     public Color ThumbHoverColor { get; set; }
+    public Color? ThumbDragColor { get; set; }
 
     public LenovoVerticalScrollBar()
     {
@@ -2451,7 +2543,7 @@ public sealed class LenovoVerticalScrollBar : Control
         Rectangle thumb = GetThumbRectangle();
         if (!thumb.IsEmpty)
         {
-            using (Brush b = new SolidBrush(Enabled && hoverThumb && !dragging && !SystemInformation.HighContrast ? ThumbHoverColor : ThumbColor))
+            using (Brush b = new SolidBrush(Enabled && !SystemInformation.HighContrast ? (dragging ? (ThumbDragColor ?? ThumbColor) : (hoverThumb ? ThumbHoverColor : ThumbColor)) : ThumbColor))
                 e.Graphics.FillRectangle(b, thumb);
         }
     }
@@ -2466,6 +2558,7 @@ public sealed class LenovoVerticalScrollBar : Control
             dragging = true;
             dragOffset = e.Y - thumb.Top;
             Capture = true;
+            Invalidate();
         }
         else if (e.Y < thumb.Top) Value -= largeChange;
         else Value += largeChange;
