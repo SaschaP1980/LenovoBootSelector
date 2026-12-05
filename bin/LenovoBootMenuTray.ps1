@@ -4991,7 +4991,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.0.3'
+$script:AppVersion = '2.0.0.4'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -20066,6 +20066,123 @@ function Show-ScenePersistenceNotice {
     Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Scenes.Title') -Heading (Get-LocalizedString -Key 'Scenes.SaveFailed') -Message (Get-LocalizedString -Key 'Scenes.SaveFailedDetail') -Kind Error
 }
 
+# ScenePresentation owns one vertical scroll coordinate. No native AutoScroll
+# or moving scrollbar gutter; child coordinates are shifted by offset deltas.
+function Set-SceneViewportOffset {
+    param([Windows.Forms.Panel]$Viewport,[int]$Offset)
+    $state=$Viewport.Tag
+    $bar=$Viewport.Parent.Controls['SceneScroll']
+    $next=[Math]::Max(0,[Math]::Min($bar.Maximum,$Offset))
+    $delta=[int]$state.Offset-$next
+    $state.Offset=$next
+    if($delta -ne 0){
+        $Viewport.SuspendLayout()
+        try {
+            foreach($child in $Viewport.Controls){$child.Top+=$delta}
+        } finally {$Viewport.ResumeLayout($false)}
+    }
+    if($bar.Value -ne $next){$bar.Value=$next}
+}
+
+function Set-SceneViewportRange {
+    param([Windows.Forms.Panel]$Viewport,[int]$ContentHeight,[double]$Scale,[int]$Offset)
+    $bar=$Viewport.Parent.Controls['SceneScroll']
+    $Viewport.Tag.ContentHeight=$ContentHeight
+    $Viewport.Tag.Scale=$Scale
+    $bar.LargeChange=[Math]::Max(1,$Viewport.ClientSize.Height)
+    $bar.SmallChange=[Math]::Max(1,[int][Math]::Round(48*$Scale))
+    $bar.Maximum=[Math]::Max(0,$ContentHeight-$Viewport.ClientSize.Height)
+    $bar.Visible=($bar.Maximum -gt 0)
+    $bar.TrackColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Window}else{[Drawing.Color]::FromArgb(23,23,23)}
+    $bar.ThumbColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}else{[Drawing.Color]::FromArgb(98,98,98)}
+    $bar.ThumbHoverColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Highlight}else{[Drawing.Color]::FromArgb(160,160,160)}
+    Set-SceneViewportOffset -Viewport $Viewport -Offset $Offset
+    $bar.Invalidate()
+}
+
+function Get-SceneViewportFromControl {
+    param([Windows.Forms.Control]$Control)
+    for($current=$Control;$current;$current=$current.Parent){
+        if($current.Name -ceq 'SceneTileViewport'){return $current}
+    }
+    return $null
+}
+
+function Show-SceneViewportControl {
+    param([Windows.Forms.Panel]$Viewport,[Windows.Forms.Control]$Control)
+    # Reveal the entire card, not merely its focused action. If an exceptionally
+    # small viewport cannot contain a card, reveal the focused control instead.
+    $card=$Control
+    while($card.Parent -and $card.Parent -ne $Viewport){$card=$card.Parent}
+    if($card.Parent -ne $Viewport){return}
+    $bounds=$card.Bounds
+    if($bounds.Height -gt $Viewport.ClientSize.Height){
+        $bounds=$Viewport.RectangleToClient($Control.RectangleToScreen($Control.ClientRectangle))
+    }
+    $offset=[int]$Viewport.Tag.Offset
+    $topPadding=[int][Math]::Round(4*$Viewport.Tag.Scale)
+    $bottomPadding=[int][Math]::Round(12*$Viewport.Tag.Scale)
+    if($bounds.Height+$topPadding+$bottomPadding -gt $Viewport.ClientSize.Height){$topPadding=0;$bottomPadding=0}
+    if($bounds.Top -lt $topPadding){$offset+=$bounds.Top-$topPadding}
+    elseif($bounds.Bottom -gt $Viewport.ClientSize.Height-$bottomPadding){$offset+=$bounds.Bottom-$Viewport.ClientSize.Height+$bottomPadding}
+    Set-SceneViewportOffset -Viewport $Viewport -Offset $offset
+}
+
+function Invoke-SceneViewportWheelScroll {
+    param([Windows.Forms.Panel]$Viewport,[Windows.Forms.MouseEventArgs]$EventArgs)
+    if(-not $Viewport -or $Viewport.IsDisposed -or -not $Viewport.Visible -or $Viewport.Tag.Busy -or $script:ActiveAuxiliaryPopup -or $script:ActiveOwnedDialog -or -not $EventArgs -or $EventArgs.Delta -eq 0){return}
+    if($EventArgs -is [Windows.Forms.HandledMouseEventArgs] -and $EventArgs.Handled){return}
+    $bar=$Viewport.Parent.Controls['SceneScroll']
+    if($bar.Maximum -le 0){return}
+    # Proportional deltas preserve high-resolution wheel/touchpad input.
+    $delta=[int][Math]::Round($EventArgs.Delta*$bar.SmallChange/120.0)
+    if($delta -eq 0){$delta=[Math]::Sign($EventArgs.Delta)}
+    Set-SceneViewportOffset -Viewport $Viewport -Offset ($Viewport.Tag.Offset-$delta)
+    if($EventArgs -is [Windows.Forms.HandledMouseEventArgs]){$EventArgs.Handled=$true}
+}
+
+function Invoke-SceneViewportKeyScroll {
+    param([Windows.Forms.Panel]$Viewport,[Windows.Forms.KeyEventArgs]$EventArgs)
+    if(-not $Viewport -or $Viewport.Tag.Busy -or $script:ActiveAuxiliaryPopup -or $script:ActiveOwnedDialog -or $EventArgs.Modifiers -ne [Windows.Forms.Keys]::None){return}
+    $bar=$Viewport.Parent.Controls['SceneScroll']
+    if($bar.Maximum -le 0){return}
+    if($EventArgs.KeyCode -eq [Windows.Forms.Keys]::PageUp){$offset=$bar.Value-$bar.LargeChange}
+    elseif($EventArgs.KeyCode -eq [Windows.Forms.Keys]::PageDown){$offset=$bar.Value+$bar.LargeChange}
+    elseif($EventArgs.KeyCode -eq [Windows.Forms.Keys]::Home){$offset=0}
+    elseif($EventArgs.KeyCode -eq [Windows.Forms.Keys]::End){$offset=$bar.Maximum}
+    else{return}
+    Set-SceneViewportOffset -Viewport $Viewport -Offset $offset
+    $EventArgs.Handled=$true;$EventArgs.SuppressKeyPress=$true
+}
+
+function Add-SceneViewportInputHandlers {
+    param([Windows.Forms.Control]$Control)
+    $Control.Add_MouseWheel({
+        param($sender,$eventArgs)
+        $vp=Get-SceneViewportFromControl -Control $sender
+        if($vp -and $vp.RectangleToScreen($vp.ClientRectangle).Contains([Windows.Forms.Cursor]::Position)){
+            Invoke-SceneViewportWheelScroll -Viewport $vp -EventArgs $eventArgs
+        }
+    })
+    if($Control -is [Windows.Forms.Button] -or $Control.Name -ceq 'SceneTileViewport'){
+        $Control.Add_PreviewKeyDown({
+            param($sender,$eventArgs)
+            if($eventArgs.KeyCode -in @([Windows.Forms.Keys]::PageUp,[Windows.Forms.Keys]::PageDown,[Windows.Forms.Keys]::Home,[Windows.Forms.Keys]::End)){$eventArgs.IsInputKey=$true}
+        })
+        $Control.Add_KeyDown({param($sender,$eventArgs) Invoke-SceneViewportKeyScroll -Viewport (Get-SceneViewportFromControl -Control $sender) -EventArgs $eventArgs})
+    }
+    if($Control -is [Windows.Forms.Button]){
+        $Control.Add_Enter({
+            param($sender,$eventArgs)
+            $vp=Get-SceneViewportFromControl -Control $sender
+            if($vp -and -not $vp.Tag.Busy -and -not $script:ActiveAuxiliaryPopup -and -not $script:ActiveOwnedDialog){
+                Show-SceneViewportControl -Viewport $vp -Control $sender
+            }
+        })
+    }
+    foreach($child in $Control.Controls){Add-SceneViewportInputHandlers -Control $child}
+}
+
 function Add-PopupSceneSection {
     param([Windows.Forms.Panel]$Root)
     $tabs=New-Object Windows.Forms.Panel
@@ -20084,7 +20201,7 @@ function Add-PopupSceneSection {
     $panel=New-Object Windows.Forms.Panel
     $panel.Name='SceneLibraryPanel';$panel.Bounds=[Drawing.Rectangle]::new(0,88,390,402)
     $panel.BackColor=$script:ColorBackground
-    $panel.Tag=[pscustomobject]@{Context=(Get-SceneLibraryContext -Path (Get-SceneLibraryPath));Fingerprint=''}
+    $panel.Tag=[pscustomobject]@{Context=(Get-SceneLibraryContext -Path (Get-SceneLibraryPath));Fingerprint='';WheelAttached=$false}
     $heading=New-Label -Text (Get-LocalizedString -Key 'Scenes.MyScenes') -Font ([Drawing.Font]::new('Segoe UI',[single]9,[Drawing.FontStyle]::Bold)) -ForeColor $script:ColorSecondary -X 16 -Y 5 -Width 210 -Height 30
     $heading.Name='SceneLibraryHeading'
     $panel.Controls.Add($heading)
@@ -20093,9 +20210,30 @@ function Add-PopupSceneSection {
     $create.Add_Click({param($sender,$eventArgs) Invoke-SceneLibraryAction -Panel $sender.Parent -Operation Create -Trigger $sender})
     $panel.Controls.Add($create)
     $viewport=New-Object Windows.Forms.Panel
-    $viewport.Name='SceneTileViewport';$viewport.Bounds=[Drawing.Rectangle]::new(0,42,390,360)
-    $viewport.AutoScroll=$true;$viewport.BackColor=$script:ColorBackground
+    # The 8-unit gutter exists even for a single row. The 358-unit grid
+    # is centered inside the remaining 382 units (12-unit side margins).
+    $viewport.Name='SceneTileViewport';$viewport.Bounds=[Drawing.Rectangle]::new(0,42,382,360)
+    $viewport.AutoScroll=$false;$viewport.BackColor=$script:ColorBackground
+    $viewport.TabStop=$true
+    $viewport.AccessibleName=Get-LocalizedString -Key 'Scenes.MyScenes'
+    $viewport.Tag=[pscustomobject]@{Offset=0;ContentHeight=0;Scale=[double]1;Busy=$false}
     $panel.Controls.Add($viewport)
+    Add-SceneViewportInputHandlers -Control $viewport
+    $scroll=New-Object LenovoVerticalScrollBar
+    $scroll.Name='SceneScroll';$scroll.Bounds=[Drawing.Rectangle]::new(382,42,8,360)
+    $scroll.AccessibleRole=[Windows.Forms.AccessibleRole]::ScrollBar
+    $scroll.AccessibleName=Get-LocalizedString -Key 'Scenes.MyScenes'
+    $scroll.Visible=$false
+    $scroll.Add_ValueChanged({
+        param($sender,$eventArgs)
+        Set-SceneViewportOffset -Viewport $sender.Parent.Controls['SceneTileViewport'] -Offset $sender.Value
+    })
+    $scroll.Add_MouseWheel({
+        param($sender,$eventArgs)
+        Invoke-SceneViewportWheelScroll -Viewport $sender.Parent.Controls['SceneTileViewport'] -EventArgs $eventArgs
+    })
+    $panel.Controls.Add($scroll)
+    $scroll.BringToFront()
     $panel.Visible=$false
     $Root.Controls.Add($panel)
 }
@@ -20107,6 +20245,20 @@ function Update-SceneMainViewLayout {
     if (-not $root) { return }
     $tabs=$root.Controls['MainViewTabs'];$panel=$root.Controls['SceneLibraryPanel']
     if (-not $tabs -or -not $panel) { return }
+    # The existing form wheel route remains untouched. Attach the peer scene
+    # route once, so wheel input over the grid also works with focus elsewhere.
+    if(-not $panel.Tag.WheelAttached){
+        $panel.Tag.WheelAttached=$true
+        $Form.Add_MouseWheel({
+            param($sender,$eventArgs)
+            $p=$sender.Controls['PopupRoot'].Controls['SceneLibraryPanel']
+            $vp=$p.Controls['SceneTileViewport'];$bar=$p.Controls['SceneScroll']
+            $point=[Windows.Forms.Cursor]::Position
+            if($vp.Visible -and ($vp.RectangleToScreen($vp.ClientRectangle).Contains($point) -or ($bar.Visible -and $bar.RectangleToScreen($bar.ClientRectangle).Contains($point)))){
+                Invoke-SceneViewportWheelScroll -Viewport $vp -EventArgs $eventArgs
+            }
+        })
+    }
     $scale=[double]$Form.Tag
     $manage=[bool]$script:IsManageEntriesMode
     $scenes=(-not $manage -and $script:ActiveMainView -ceq 'BootScenes')
@@ -20320,7 +20472,7 @@ function Get-SceneGridPlacements {
         $width=if($span -eq 2){[LenovoSceneCardStyle]::WideWidthDesign}else{[LenovoSceneCardStyle]::CompactWidthDesign}
         $height=[LenovoSceneCardStyle]::HeightDesign
         $gap=[LenovoSceneCardStyle]::GapDesign
-        [pscustomobject]@{Scene=$scene;Bounds=[Drawing.Rectangle]::new((16+([LenovoSceneCardStyle]::CompactWidthDesign+$gap)*$column),(4+($height+$gap)*$row),$width,$height)}
+        [pscustomobject]@{Scene=$scene;Bounds=[Drawing.Rectangle]::new((12+([LenovoSceneCardStyle]::CompactWidthDesign+$gap)*$column),(4+($height+$gap)*$row),$width,$height)}
         $column+=$span
         if($column -ge 2){$column=0;$row++}
     }
@@ -20333,10 +20485,11 @@ function New-SceneInsertionPreview {
     $draft=[pscustomobject]@{id='';span=$(if($Scene){[int]$Scene.span}else{1})}
     $projection=@(foreach($item in $scenes){$item;if($Operation -ceq 'Duplicate' -and $item.id -ceq $Scene.id){$draft}})
     if($Operation -ceq 'Create'){$projection+=@($draft)}
-    $state=[pscustomobject]@{Viewport=$viewport;Marker=$null;OldScroll=-$viewport.AutoScrollPosition.Y;OldMin=$viewport.AutoScrollMinSize;Controls=@()}
+    $state=[pscustomobject]@{Viewport=$viewport;Marker=$null;OldScroll=$viewport.Tag.Offset;OldHeight=$viewport.Tag.ContentHeight;OldScale=$viewport.Tag.Scale;Controls=@()}
+    $viewport.Tag.Busy=$true
     $viewport.SuspendLayout()
     try {
-        $viewport.AutoScrollPosition=[Drawing.Point]::Empty
+        Set-SceneViewportOffset -Viewport $viewport -Offset 0
         $state.Controls=@(foreach($child in $viewport.Controls){[pscustomobject]@{Control=$child;Location=$child.Location;Visible=$child.Visible}})
         $placements=@(Get-SceneGridPlacements -Scenes $projection)
         foreach($placement in $placements){
@@ -20355,10 +20508,10 @@ function New-SceneInsertionPreview {
         }
         foreach($child in $state.Controls){if($child.Control.Name -eq 'SceneEmptyState'){$child.Control.Visible=$false}}
         $bottom=$placements[-1].Bounds.Bottom
-        $viewport.AutoScrollMinSize=[Drawing.Size]::new(0,[int][Math]::Round(($bottom+12)*$Scale))
+        Set-SceneViewportRange -Viewport $viewport -ContentHeight ([int][Math]::Round(($bottom+12)*$Scale)) -Scale $Scale -Offset $state.OldScroll
     } catch { Close-SceneInsertionPreview -State $state;throw }
-    finally {$viewport.ResumeLayout($true)}
-    if($state.Marker){$viewport.ScrollControlIntoView($state.Marker)}
+    finally {$viewport.ResumeLayout($false)}
+    if($state.Marker){Show-SceneViewportControl -Viewport $viewport -Control $state.Marker}
     return $state
 }
 
@@ -20369,11 +20522,10 @@ function Close-SceneInsertionPreview {
     $viewport.SuspendLayout()
     try {
         if($State.Marker){$State.Marker.Dispose()}
-        $viewport.AutoScrollPosition=[Drawing.Point]::Empty
+        Set-SceneViewportOffset -Viewport $viewport -Offset 0
         foreach($child in $State.Controls){if(-not $child.Control.IsDisposed){$child.Control.Location=$child.Location;$child.Control.Visible=$child.Visible}}
-        $viewport.AutoScrollMinSize=$State.OldMin
-        $viewport.AutoScrollPosition=[Drawing.Point]::new(0,$State.OldScroll)
-    } finally {$viewport.ResumeLayout($true)}
+        Set-SceneViewportRange -Viewport $viewport -ContentHeight $State.OldHeight -Scale $State.OldScale -Offset $State.OldScroll
+    } finally {$viewport.Tag.Busy=$false;$viewport.ResumeLayout($false)}
 }
 
 function Update-SceneTiles {
@@ -20398,7 +20550,7 @@ function Update-SceneTiles {
     # Reconcile the latest cached projection after the editor closes.
     if ($script:ActiveAuxiliaryPopup -and $script:ActiveAuxiliaryPopup.Name -eq 'SceneEditor') {return}
     $Panel.Tag.Fingerprint=$fingerprint
-    $oldScroll=-$viewport.AutoScrollPosition.Y
+    $oldScroll=[int][Math]::Round($viewport.Tag.Offset*$Scale/$viewport.Tag.Scale)
     $focusId='';$focusAction=''
     if ($viewport.ContainsFocus) {
         foreach ($tile in $viewport.Controls) {
@@ -20407,9 +20559,10 @@ function Update-SceneTiles {
             }
         }
     }
+    $viewport.Tag.Busy=$true
     $viewport.SuspendLayout()
     try {
-        $viewport.AutoScrollPosition=[Drawing.Point]::Empty
+        Set-SceneViewportOffset -Viewport $viewport -Offset 0
         foreach ($child in @($viewport.Controls)) {
             if ($script:BootTypeToolTip) {
                 $script:BootTypeToolTip.SetToolTip($child,'')
@@ -20417,11 +20570,11 @@ function Update-SceneTiles {
             }
             $child.Dispose()
         }
-        $viewport.AutoScrollMinSize=[Drawing.Size]::Empty
+        $contentHeight=0
         if (-not $valid -or $empty) {
             $state=New-Object Windows.Forms.Panel
             $state.Name=if ($valid) {'SceneEmptyState'} else {'SceneLibraryError'}
-            $state.Bounds=[Drawing.Rectangle]::new(16,12,358,330)
+            $state.Bounds=[Drawing.Rectangle]::new(12,12,358,330)
             $heading=if ($valid) {Get-LocalizedString -Key 'Scenes.EmptyHeading'} else {Get-LocalizedString -Key 'Scenes.LibraryUnavailable'}
             $detail=if ($valid) {Get-LocalizedString -Key 'Scenes.EmptyDetail'} else {Get-LocalizedString -Key 'Scenes.LibraryUnavailableDetail'}
             if ($valid) { $state.Controls.Add((New-SceneEmptyStateGlyph -X 161 -Y 18)) }
@@ -20444,19 +20597,24 @@ function Update-SceneTiles {
             }
             Set-PopupControlPhysicalScale -Control $state -Scale $Scale -UseStoredBaseline $false
             $viewport.Controls.Add($state)
+            Add-SceneViewportInputHandlers -Control $state
+            $contentHeight=[int][Math]::Round(354*$Scale)
         } else {
             $placements=@(Get-SceneGridPlacements -Scenes $context.Scenes)
             foreach($placement in $placements){
                 $r=$placement.Bounds
                 $tile=New-SceneTile -Scene $placement.Scene -X $r.X -Y $r.Y -Width $r.Width -Scale $Scale
                 $viewport.Controls.Add($tile)
+                Add-SceneViewportInputHandlers -Control $tile
             }
             $bottom=$placements[-1].Bounds.Bottom
-            $viewport.AutoScrollMinSize=[Drawing.Size]::new(0,[int][Math]::Round(($bottom+12)*$Scale))
+            $contentHeight=[int][Math]::Round(($bottom+12)*$Scale)
         }
-        $viewport.AutoScrollPosition=[Drawing.Point]::new(0,$oldScroll)
+        $viewport.AccessibleName=$caption.Text
+        $Panel.Controls['SceneScroll'].AccessibleName=$caption.Text
+        Set-SceneViewportRange -Viewport $viewport -ContentHeight $contentHeight -Scale $Scale -Offset $oldScroll
     }
-    finally {$viewport.ResumeLayout($true)}
+    finally {$viewport.Tag.Busy=$false;$viewport.ResumeLayout($false)}
     if ($focusId) {
         foreach($tile in $viewport.Controls) {
             if ($tile.Tag -ceq $focusId -and $tile.Controls[$focusAction] -and $tile.Controls[$focusAction].CanFocus) {[void]$tile.Controls[$focusAction].Focus();break}
@@ -20949,7 +21107,7 @@ function Invoke-SceneLibraryAction {
                     if(-not $insertion.Marker){throw 'Scene insertion projection missing'}
                     $Trigger=$insertion.Marker
                 } else {
-                    $Panel.Controls['SceneTileViewport'].ScrollControlIntoView($Trigger)
+                    Show-SceneViewportControl -Viewport $Panel.Controls['SceneTileViewport'] -Control $Trigger
                 }
                 $record=Show-OwnedAuxiliaryPopup -Form (New-SceneEditorForm -Operation $Operation -Scene $scene) -Owner $Trigger
             } finally {Close-SceneInsertionPreview -State $insertion}
@@ -20965,6 +21123,11 @@ function Invoke-SceneLibraryAction {
         $Panel.Tag.Context=Get-SceneLibraryContext -Path (Get-SceneLibraryPath)
     }
     Update-SceneTiles -Panel $Panel -Scale ([double]$owner.Tag)
+    if($record -and $Operation -cin @('Create','Duplicate')){
+        $vp=$Panel.Controls['SceneTileViewport']
+        $saved=$vp.Controls | Where-Object {$_.Name -ceq 'SceneTile' -and $_.Tag -ceq $record.id} | Select-Object -First 1
+        if($saved){Show-SceneViewportControl -Viewport $vp -Control $saved}
+    }
 }
 
 function Update-StartupViewConfiguration {

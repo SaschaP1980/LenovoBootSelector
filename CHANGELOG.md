@@ -1,5 +1,10 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.4 - Scene dashboard viewport refinement (LBS-286)
+
+- Replace native gray scrollbars with a vertical-only dark shared Lenovo scrollbar and a stable reserved gutter; retain the exact two-column card sizes and balanced margins at all DPI scales.
+- Reveal the projected insertion position, preserve/restore logical scroll and ordered layout, provide wheel/touchpad, keyboard and drag scrolling, and keep the settings/footer fixed. No firmware, privilege, persistence schema or scene execution changes.
+
 ## v2.0.0.3 - Scene card icon actions and edit state (LBS-286)
 
 - Replace truncated scene management labels with a centered bottom group of frameless vector icons and localized tooltips, with native hover/focus/pressed feedback and muted disabled draft actions.
