@@ -72,6 +72,10 @@ function Get-LocalizationCatalogCore {
             'Scenes.TargetsTab' = 'Boot Targets'
             'Scenes.MyScenes' = 'My scenes'
             'Scenes.New' = 'New scene'
+            'Scenes.Mode.Edit' = 'Edit'
+            'Scenes.Mode.Done' = 'Done'
+            'Scenes.Mode.Heading' = 'Edit scenes'
+            'Scenes.Execute' = 'Execute'
             'Scenes.Create' = 'Create scene'
             'Scenes.Edit' = 'Edit'
             'Scenes.Duplicate' = 'Copy'
@@ -698,6 +702,10 @@ function Get-LocalizationCatalogCore {
             'Scenes.TargetsTab' = 'Startziele'
             'Scenes.MyScenes' = 'Meine Szenen'
             'Scenes.New' = 'Neue Szene'
+            'Scenes.Mode.Edit' = 'Bearbeiten'
+            'Scenes.Mode.Done' = 'Fertig'
+            'Scenes.Mode.Heading' = 'Szenen bearbeiten'
+            'Scenes.Execute' = 'Ausführen'
             'Scenes.Create' = 'Szene erstellen'
             'Scenes.Edit' = 'Ändern'
             'Scenes.Duplicate' = 'Kopie'
@@ -5088,7 +5096,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.0.5'
+$script:AppVersion = '2.0.0.6'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -20304,11 +20312,15 @@ function Add-PopupSceneSection {
     $panel=New-Object Windows.Forms.Panel
     $panel.Name='SceneLibraryPanel';$panel.Bounds=[Drawing.Rectangle]::new(0,88,390,522)
     $panel.BackColor=$script:ColorBackground
-    $panel.Tag=[pscustomobject]@{Context=(Get-SceneLibraryContext -Path (Get-SceneLibraryPath));Fingerprint='';WheelAttached=$false}
+    $panel.Tag=[pscustomobject]@{Context=(Get-SceneLibraryContext -Path (Get-SceneLibraryPath));Fingerprint='';WheelAttached=$false;Editing=$false}
     $heading=New-Label -Text (Get-LocalizedString -Key 'Scenes.MyScenes') -Font ([Drawing.Font]::new('Segoe UI',[single]9,[Drawing.FontStyle]::Bold)) -ForeColor $script:ColorSecondary -X 16 -Y 5 -Width 210 -Height 30
     $heading.Name='SceneLibraryHeading'
     $panel.Controls.Add($heading)
-    $create=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.New') -X 244 -Y 5 -Width 130 -Height 30
+    $mode=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.Mode.Edit') -X 274 -Y 5 -Width 100 -Height 30
+    $mode.Name='SceneModeButton'
+    $mode.Add_Click({param($sender,$eventArgs) Switch-SceneManagementMode -Panel $sender.Parent})
+    $panel.Controls.Add($mode)
+    $create=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.New') -X 142 -Y 5 -Width 124 -Height 30
     $create.Name='SceneCreateButton'
     $create.Add_Click({param($sender,$eventArgs) Invoke-SceneLibraryAction -Panel $sender.Parent -Operation Create -Trigger $sender})
     $panel.Controls.Add($create)
@@ -20376,6 +20388,16 @@ function Update-SceneMainViewLayout {
             $point=[Windows.Forms.Cursor]::Position
             if($vp.Visible -and ($vp.RectangleToScreen($vp.ClientRectangle).Contains($point) -or ($bar.Visible -and $bar.RectangleToScreen($bar.ClientRectangle).Contains($point)))){
                 Invoke-SceneViewportWheelScroll -Viewport $vp -EventArgs $eventArgs
+            }
+        })
+        $Form.Add_VisibleChanged({
+            param($sender,$eventArgs)
+            $p=$sender.Controls['PopupRoot'].Controls['SceneLibraryPanel']
+            if(-not $p -or $p.IsDisposed){return}
+            if(-not $sender.Visible){
+                if($p.Tag.Editing){$p.Tag.Editing=$false;$p.Tag.Fingerprint=''}
+            }elseif($script:ActiveMainView -ceq 'BootScenes' -and -not $script:IsManageEntriesMode){
+                Update-SceneTiles -Panel $p -Scale ([double]$sender.Tag)
             }
         })
     }
@@ -20451,6 +20473,15 @@ function Invoke-SceneMainViewChange {
     Update-SceneMainViewLayout -Form $Form
 }
 
+function Switch-SceneManagementMode {
+    param([Windows.Forms.Panel]$Panel)
+    if(-not $Panel -or -not $Panel.Visible -or $script:ActiveMainView -cne 'BootScenes' -or $script:IsManageEntriesMode -or $script:ActiveOwnedDialog -or $script:ActiveAuxiliaryPopup -or (Test-MaintenanceBusy)){return}
+    $context=$Panel.Tag.Context
+    if($context.Status -cnotin @('Missing','Loaded') -or $context.Scenes.Count -eq 0){return}
+    $Panel.Tag.Editing=-not $Panel.Tag.Editing
+    Update-SceneTiles -Panel $Panel -Scale ([double]$Panel.FindForm().Tag)
+}
+
 function Add-SceneTileLabel {
     param($Parent,[string]$Text,[int]$X,[int]$Y,[int]$Width,[int]$Height,[switch]$Bold)
     $label=New-Label -Text $Text -Font ([Drawing.Font]::new('Segoe UI',[single]$(if($Bold){9.5}else{8.5}),$(if($Bold){[Drawing.FontStyle]::Bold}else{[Drawing.FontStyle]::Regular}))) -ForeColor $script:ColorPrimary -X $X -Y $Y -Width $Width -Height $Height
@@ -20465,7 +20496,7 @@ function Add-SceneTileLabel {
 # bind management actions; draft controls are disabled and reserved cards have
 # no actions or fabricated scene content.
 function New-SceneCard {
-    param([ValidateSet('Draft','Reserved','Saved')][string]$Mode,[int]$X,[int]$Y,[int]$Width,[string]$Operation,$Scene,[Windows.Forms.ToolTip]$ToolTip)
+    param([ValidateSet('Draft','Reserved','Saved')][string]$Mode,[int]$X,[int]$Y,[int]$Width,[string]$Operation,$Scene,[Windows.Forms.ToolTip]$ToolTip,[switch]$Management)
     $hc=[Windows.Forms.SystemInformation]::HighContrast
     $primary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorPrimary}
     $secondary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorSecondary}
@@ -20518,40 +20549,53 @@ function New-SceneCard {
     [void](Add-SceneEditorLabel $card 'SceneEditorPreviewPower' '' $bodyFont $primary 36 124 ($Width-44) 16)
     # Status is not a per-card execution verdict. The draft's local change
     # state is displayed beside the editor preview heading instead.
-    $buttonWidth=28;$gap=8
-    $groupWidth=3*$buttonWidth+2*$gap
-    $groupLeft=[int][Math]::Round(($Width-$groupWidth)/2.0)
-    $i=0
-    foreach($op in @('Edit','Duplicate','Delete')){
-        $button=New-SceneUiButton -Text '' -X ($groupLeft+($buttonWidth+$gap)*$i) -Y 152 -Width $buttonWidth -Height $buttonWidth
-        $button.Name='SceneAction-'+$op
-        $button.BackColor=$card.BackColor
-        $button.ForeColor=if($hc){[Drawing.SystemColors]::ControlText}else{[LenovoInteractionPalette]::Normal}
-        $button.FlatAppearance.BorderSize=0
-        $button.FlatAppearance.MouseDownBackColor=if($hc){[Drawing.SystemColors]::ControlDark}else{[LenovoInteractionPalette]::Tint($card.BackColor)}
-        $actionLabel=Get-LocalizedString -Key ('Scenes.Action.'+$op)
-        $button.AccessibleName=$actionLabel
-        if($ToolTip){$ToolTip.SetToolTip($button,$actionLabel)}
-        $button.Add_Paint({
-            param($sender,$eventArgs)
-            $hot=$sender.Enabled -and $sender.ClientRectangle.Contains($sender.PointToClient([Windows.Forms.Cursor]::Position))
-            $ink=if([Windows.Forms.SystemInformation]::HighContrast){if($sender.Enabled){[Drawing.SystemColors]::ControlText}else{[Drawing.SystemColors]::GrayText}}elseif(-not $sender.Enabled){[LenovoInteractionPalette]::Disabled}elseif($hot -and $sender.Name -ceq 'SceneAction-Delete'){[LenovoInteractionPalette]::Hover}else{[LenovoInteractionPalette]::Normal}
-            $op=$sender.Name.Substring('SceneAction-'.Length).ToLowerInvariant()
-            Paint-SceneEditorGlyph -Icon $op -Graphics $eventArgs.Graphics -Size $sender.ClientSize -Ink $ink -GlyphFactor 1.15
-        })
-        if($Mode -eq 'Saved'){
-            $button.Tag=[pscustomobject]@{Id=$Scene.id;Operation=$op}
-            $button.AccessibleName=$actionLabel+' '+$Scene.name
-            $button.Add_Click({
+    if($Mode -ceq 'Saved' -and -not $Management){
+        # Placeholder only. No handler or enabled route until verified scene
+        # execution is implemented by its separate application owner.
+        $execute=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.Execute') -X 8 -Y 152 -Width ($Width-16) -Height 28
+        $execute.Name='SceneExecuteButton'
+        $execute.Enabled=$false;$execute.TabStop=$false;$execute.Cursor=[Windows.Forms.Cursors]::Default
+        $execute.ForeColor=if($hc){[Drawing.SystemColors]::GrayText}else{[LenovoInteractionPalette]::Disabled}
+        $execute.AccessibleName=$execute.Text+' '+$Scene.name
+        $execute.AccessibleDescription=Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'
+        if($ToolTip){$ToolTip.SetToolTip($execute,$execute.AccessibleDescription)}
+        $card.Controls.Add($execute)
+    }else{
+        $buttonWidth=28;$gap=8
+        $groupWidth=3*$buttonWidth+2*$gap
+        $groupLeft=[int][Math]::Round(($Width-$groupWidth)/2.0)
+        $i=0
+        foreach($op in @('Edit','Duplicate','Delete')){
+            $button=New-SceneUiButton -Text '' -X ($groupLeft+($buttonWidth+$gap)*$i) -Y 152 -Width $buttonWidth -Height $buttonWidth
+            $button.Name='SceneAction-'+$op
+            $button.BackColor=$card.BackColor
+            $button.ForeColor=if($hc){[Drawing.SystemColors]::ControlText}else{[LenovoInteractionPalette]::Normal}
+            $button.FlatAppearance.BorderSize=0
+            $button.FlatAppearance.MouseDownBackColor=if($hc){[Drawing.SystemColors]::ControlDark}else{[LenovoInteractionPalette]::Tint($card.BackColor)}
+            $actionLabel=Get-LocalizedString -Key ('Scenes.Action.'+$op)
+            $button.AccessibleName=$actionLabel
+            if($ToolTip){$ToolTip.SetToolTip($button,$actionLabel)}
+            $button.Add_Paint({
                 param($sender,$eventArgs)
-                $panel=$sender.FindForm().Controls['PopupRoot'].Controls['SceneLibraryPanel']
-                Invoke-SceneLibraryAction -Panel $panel -Operation $sender.Tag.Operation -Id $sender.Tag.Id -Trigger $sender.Parent
+                $hot=$sender.Enabled -and $sender.ClientRectangle.Contains($sender.PointToClient([Windows.Forms.Cursor]::Position))
+                $ink=if([Windows.Forms.SystemInformation]::HighContrast){if($sender.Enabled){[Drawing.SystemColors]::ControlText}else{[Drawing.SystemColors]::GrayText}}elseif(-not $sender.Enabled){[LenovoInteractionPalette]::Disabled}elseif($hot -and $sender.Name -ceq 'SceneAction-Delete'){[LenovoInteractionPalette]::Hover}else{[LenovoInteractionPalette]::Normal}
+                $op=$sender.Name.Substring('SceneAction-'.Length).ToLowerInvariant()
+                Paint-SceneEditorGlyph -Icon $op -Graphics $eventArgs.Graphics -Size $sender.ClientSize -Ink $ink -GlyphFactor 1.15
             })
-        }else{
-            $button.Enabled=$false;$button.TabStop=$false;$button.Cursor=[Windows.Forms.Cursors]::Default
-            $button.ForeColor=if($hc){[Drawing.SystemColors]::GrayText}else{[LenovoInteractionPalette]::Disabled}
+            if($Mode -eq 'Saved'){
+                $button.Tag=[pscustomobject]@{Id=$Scene.id;Operation=$op}
+                $button.AccessibleName=$actionLabel+' '+$Scene.name
+                $button.Add_Click({
+                    param($sender,$eventArgs)
+                    $panel=$sender.FindForm().Controls['PopupRoot'].Controls['SceneLibraryPanel']
+                    Invoke-SceneLibraryAction -Panel $panel -Operation $sender.Tag.Operation -Id $sender.Tag.Id -Trigger $sender.Parent
+                })
+            }else{
+                $button.Enabled=$false;$button.TabStop=$false;$button.Cursor=[Windows.Forms.Cursors]::Default
+                $button.ForeColor=if($hc){[Drawing.SystemColors]::GrayText}else{[LenovoInteractionPalette]::Disabled}
+            }
+            $card.Controls.Add($button);$i++
         }
-        $card.Controls.Add($button);$i++
     }
     foreach($label in @($card.Controls | Where-Object {$_ -is [Windows.Forms.Label] })){
         $label.AccessibleName=$label.Text
@@ -20586,8 +20630,8 @@ function Set-SceneCardContent {
 }
 
 function New-SceneTile {
-    param($Scene,[int]$X,[int]$Y,[int]$Width,[double]$Scale)
-    $tile=New-SceneCard -Mode Saved -X $X -Y $Y -Width $Width -Scene $Scene -ToolTip $script:BootTypeToolTip
+    param($Scene,[int]$X,[int]$Y,[int]$Width,[double]$Scale,[switch]$Management)
+    $tile=New-SceneCard -Mode Saved -X $X -Y $Y -Width $Width -Scene $Scene -ToolTip $script:BootTypeToolTip -Management:$Management
     $tile.Tag=$Scene.id
     $default=if($Scene.defaultIntent -ceq 'KeepUnchanged'){Get-LocalizedString -Key 'Scenes.EditorKeepDefault'}else{Get-SceneTargetText -Guid $Scene.defaultTarget}
     Set-SceneCardContent -Card $tile -Title $Scene.name -Icon $Scene.icon -DefaultText $default -NextText (Get-SceneTargetText -Guid $Scene.nextTarget) -PowerAction $Scene.powerAction -ToolTip $script:BootTypeToolTip
@@ -20670,18 +20714,25 @@ function Update-SceneTiles {
     $locale=Get-ActiveLocale
     $caption=$Panel.Controls['SceneLibraryHeading']
     $create=$Panel.Controls['SceneCreateButton']
-    $caption.Text=Get-LocalizedString -Key 'Scenes.MyScenes'
+    $mode=$Panel.Controls['SceneModeButton']
+    $valid=($context.Status -cin @('Missing','Loaded'))
+    $empty=($valid -and $context.Scenes.Count -eq 0)
+    if(-not $valid -or $empty){$Panel.Tag.Editing=$false}
+    $editing=[bool]$Panel.Tag.Editing
+    $caption.Text=Get-LocalizedString -Key $(if($editing){'Scenes.Mode.Heading'}else{'Scenes.MyScenes'})
+    $caption.Width=[int][Math]::Round($(if($editing){120}else{210})*$Scale)
+    $caption.AccessibleName=$caption.Text
     $caption.AccessibleDescription=Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'
     if($script:BootTypeToolTip){$script:BootTypeToolTip.SetToolTip($caption,$caption.AccessibleDescription)}
+    $mode.Text=Get-LocalizedString -Key $(if($editing){'Scenes.Mode.Done'}else{'Scenes.Mode.Edit'})
+    $mode.AccessibleName=$mode.Text
+    $mode.Enabled=($valid -and -not $empty);$mode.Visible=$mode.Enabled;$mode.TabStop=$mode.Enabled
     $create.Text=Get-LocalizedString -Key 'Scenes.New';$create.AccessibleName=$create.Text
-    $valid=($context.Status -cin @('Missing','Loaded'))
-    $create.Enabled=$valid
-    $empty=($valid -and $context.Scenes.Count -eq 0)
-    $create.Visible=(-not $empty)
+    $create.Enabled=($valid -and $editing);$create.Visible=$create.Enabled;$create.TabStop=$create.Enabled
     # Rebuild only for real presentation changes; never read firmware or the
     # scene file on a background refresh. Preserve scroll/focus where possible.
     $projection=@(foreach($scene in $context.Scenes){$t=Get-SceneIntentText $scene;@($scene.id,$t.Default,$t.Next)})
-    $fingerprint=ConvertTo-Json -Compress -Depth 6 -InputObject @($context.Status,$context.Token,$locale,$Scale,$projection)
+    $fingerprint=ConvertTo-Json -Compress -Depth 6 -InputObject @($context.Status,$context.Token,$locale,$Scale,$editing,$projection)
     if ($Panel.Tag.Fingerprint -ceq $fingerprint) {return}
     # Keep the originating tile/button alive for the shared modal cutout.
     # Reconcile the latest cached projection after the editor closes.
@@ -20740,7 +20791,7 @@ function Update-SceneTiles {
             $placements=@(Get-SceneGridPlacements -Scenes $context.Scenes)
             foreach($placement in $placements){
                 $r=$placement.Bounds
-                $tile=New-SceneTile -Scene $placement.Scene -X $r.X -Y $r.Y -Width $r.Width -Scale $Scale
+                $tile=New-SceneTile -Scene $placement.Scene -X $r.X -Y $r.Y -Width $r.Width -Scale $Scale -Management:$editing
                 $viewport.Controls.Add($tile)
                 Add-SceneViewportInputHandlers -Control $tile
             }
@@ -21036,8 +21087,7 @@ function New-SceneEditorForm {
     $body.Controls.Add($header)
     $accent=New-Object Windows.Forms.Panel
     $accent.Bounds=[Drawing.Rectangle]::new(0,0,3,46);$accent.BackColor=if($hc){[Drawing.SystemColors]::Highlight}else{$script:ColorAccent};$header.Controls.Add($accent)
-    [void](Add-SceneEditorLabel $header 'SceneEditorTitle' $form.Text $heading $primary 15 3 325 24)
-    [void](Add-SceneEditorLabel $header 'SceneEditorBrand' 'Lenovo Boot Selector' $small $secondary 15 27 325 16)
+    [void](Add-SceneEditorLabel $header 'SceneEditorTitle' $form.Text $heading $primary 15 7 325 30)
     [void](Add-SceneEditorLabel $body 'SceneEditorNameLabel' (Get-LocalizedString -Key 'Scenes.Name') $bold $primary 16 48 250 20)
     $counter=Add-SceneEditorLabel $body 'SceneEditorCounter' '0 / 40' $small $secondary 274 48 100 20
     $counter.TextAlign=[Drawing.ContentAlignment]::MiddleRight
@@ -21232,6 +21282,9 @@ function Invoke-SceneLibraryAction {
     if ($script:ActiveOwnedDialog -or $script:ActiveAuxiliaryPopup -or $script:IsManageEntriesMode -or (Test-MaintenanceBusy)) {return}
     $context=$Panel.Tag.Context
     if ($context.Status -cnotin @('Missing','Loaded')) {return}
+    # Admission is mode-aware even if a stale native action is invoked.
+    if(-not $Panel.Visible -or $script:ActiveMainView -cne 'BootScenes' -or $Operation -cnotin @('Create','Edit','Duplicate','Delete')){return}
+    if(-not $Panel.Tag.Editing -and -not ($Operation -ceq 'Create' -and $context.Scenes.Count -eq 0)){return}
     $owner=$Panel.FindForm()
     try {
         $scene=if($Operation -cne 'Create'){Get-SceneByIdCore -Scenes $context.Scenes -Id $Id}else{$null}
