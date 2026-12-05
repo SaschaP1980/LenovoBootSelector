@@ -1,5 +1,12 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.1 - Boot Scenes editor visual refinement (LBS-286)
+
+- Refine the editor-only scene preview with clearer target hierarchy, grouped spacing and a distinct power-intent icon and label.
+- Replace the empty dashed insertion placeholder with a neutral noninteractive skeleton while preserving the original tile projection and modal ownership.
+- Improve symbol legibility and mutually exclusive power-intent selection, clarify persistent versus one-shot target guidance, shorten transient USB-checking copy while preserving accessible status, and enlarge footer hit areas within the existing editor footprint.
+- Extend native WinForms regression coverage for the presentation changes. Saved scene identity, data format, local transactions and all boot, power and privilege boundaries remain unchanged.
+
 ## v2.0.0.0 - Boot Scenes foundation (LBS-286)
 
 - Introduce peer Boot Scenes and Boot Targets views with configurable startup view and session continuity, while retaining the existing verified manual boot and power actions.

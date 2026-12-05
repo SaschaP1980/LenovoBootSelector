@@ -2001,6 +2001,7 @@ public sealed class LenovoScenePreviewCard : Panel
     }
     public int CornerRadius { get { return Math.Max(1,(int)Math.Round(LenovoSceneCardStyle.CornerRadiusDesign*designScale)); } }
     public int DividerY { get { return (int)Math.Round(43*designScale); } }
+    public int PowerDividerY { get { return (int)Math.Round(127*designScale); } }
     private GraphicsPath CardPath()
     {
         float w=Math.Max(1,ClientSize.Width-1), h=Math.Max(1,ClientSize.Height-1);
@@ -2030,8 +2031,7 @@ public sealed class LenovoScenePreviewCard : Panel
         int inset=(int)Math.Round(8*designScale);
         using(var pen=new Pen(SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(65,65,65))) {
             e.Graphics.DrawLine(pen,inset,DividerY,Math.Max(inset,Width-inset),DividerY);
-            int y=(int)Math.Round(111*designScale);
-            e.Graphics.DrawLine(pen,inset,y,Math.Max(inset,Width-inset),y);
+            e.Graphics.DrawLine(pen,inset,PowerDividerY,Math.Max(inset,Width-inset),PowerDividerY);
         }
     }
 }
