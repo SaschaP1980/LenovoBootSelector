@@ -21,6 +21,16 @@ function New-SceneUiButton {
     return $button
 }
 
+function New-SceneIconTextAction {
+    param([string]$Text,[string]$Glyph,[int]$X,[int]$Y,[int]$Width)
+    $button=New-Object LenovoSceneActionButton
+    $button.Text=$Text;$button.AccessibleName=$Text;$button.Glyph=$Glyph
+    $button.Font=[Drawing.Font]::new('Segoe UI',[single]8.5,[Drawing.FontStyle]::Regular)
+    $button.BackColor=$script:ColorBackground
+    $button.Bounds=[Drawing.Rectangle]::new($X,$Y,$Width,28)
+    return $button
+}
+
 function Get-SceneIconText {
     param([string]$Icon)
     switch ($Icon) {
@@ -241,11 +251,11 @@ function Add-PopupSceneSection {
     $heading=New-Label -Text (Get-LocalizedString -Key 'Scenes.MyScenes') -Font ([Drawing.Font]::new('Segoe UI',[single]9,[Drawing.FontStyle]::Bold)) -ForeColor $script:ColorSecondary -X 16 -Y 5 -Width 210 -Height 30
     $heading.Name='SceneLibraryHeading'
     $panel.Controls.Add($heading)
-    $mode=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.Mode.Edit') -X 274 -Y 5 -Width 100 -Height 30
+    $mode=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Mode.Edit') -Glyph 'edit' -X 264 -Y 6 -Width 110
     $mode.Name='SceneModeButton'
     $mode.Add_Click({param($sender,$eventArgs) Switch-SceneManagementMode -Panel $sender.Parent})
     $panel.Controls.Add($mode)
-    $create=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.New') -X 142 -Y 5 -Width 124 -Height 30
+    $create=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.New') -Glyph 'plus' -X 140 -Y 6 -Width 116
     $create.Name='SceneCreateButton'
     $create.Add_Click({param($sender,$eventArgs) Invoke-SceneLibraryAction -Panel $sender.Parent -Operation Create -Trigger $sender})
     $panel.Controls.Add($create)
@@ -457,7 +467,7 @@ function New-SceneCard {
         Paint-SceneEditorGlyph -Icon ([string]$sender.Tag) -Graphics $eventArgs.Graphics -Size $sender.ClientSize -Ink $ink -GlyphFactor 1.15
     })
     $card.Controls.Add($glyph)
-    [void](Add-SceneEditorLabel $card 'SceneEditorPreviewName' '' $titleFont $primary 34 4 ($Width-42) 28)
+    [void](Add-SceneEditorLabel $card 'SceneEditorPreviewName' '' $titleFont $primary 34 0 ($Width-42) 36)
     [void](Add-SceneEditorLabel $card 'SceneEditorPreviewDefaultLabel' (Get-LocalizedString -Key 'Scenes.Default') $smallFont $secondary 8 40 ($Width-16) 16)
     [void](Add-SceneEditorLabel $card 'SceneEditorPreviewDefault' '' $bodyFont $primary 8 56 ($Width-16) 16)
     [void](Add-SceneEditorLabel $card 'SceneEditorPreviewNextLabel' (Get-LocalizedString -Key 'Scenes.Next') $smallFont $secondary 8 76 ($Width-16) 16)
@@ -477,10 +487,10 @@ function New-SceneCard {
     if($Mode -ceq 'Saved' -and -not $Management){
         # Placeholder only. No handler or enabled route until verified scene
         # execution is implemented by its separate application owner.
-        $execute=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.Execute') -X 8 -Y 152 -Width ($Width-16) -Height 28
+        $execute=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Execute') -Glyph 'play' -X 8 -Y 152 -Width ($Width-16)
         $execute.Name='SceneExecuteButton'
         $execute.Enabled=$false;$execute.TabStop=$false;$execute.Cursor=[Windows.Forms.Cursors]::Default
-        $execute.ForeColor=if($hc){[Drawing.SystemColors]::GrayText}else{[LenovoInteractionPalette]::Disabled}
+        $execute.ForeColor=if($hc){[Drawing.SystemColors]::GrayText}else{[Drawing.Color]::FromArgb(146,146,146)}
         $execute.AccessibleName=$execute.Text+' '+$Scene.name
         $execute.AccessibleDescription=Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'
         if($ToolTip){$ToolTip.SetToolTip($execute,$execute.AccessibleDescription)}
@@ -651,6 +661,8 @@ function Update-SceneTiles {
     if($script:BootTypeToolTip){$script:BootTypeToolTip.SetToolTip($caption,$caption.AccessibleDescription)}
     $mode.Text=Get-LocalizedString -Key $(if($editing){'Scenes.Mode.Done'}else{'Scenes.Mode.Edit'})
     $mode.AccessibleName=$mode.Text
+    $mode.Glyph=if($editing){'check'}else{'edit'}
+    $mode.Emphasized=$editing
     $mode.Enabled=($valid -and -not $empty);$mode.Visible=$mode.Enabled;$mode.TabStop=$mode.Enabled
     $create.Text=Get-LocalizedString -Key 'Scenes.New';$create.AccessibleName=$create.Text
     $create.Enabled=($valid -and $editing);$create.Visible=$create.Enabled;$create.TabStop=$create.Enabled
@@ -738,7 +750,14 @@ function Update-SceneTiles {
 # Shared native card and editor presentation primitives.
 function Add-SceneEditorLabel {
     param($Parent,[string]$Name,[string]$Text,[Drawing.Font]$Font,[Drawing.Color]$Ink,[int]$X,[int]$Y,[int]$Width,[int]$Height)
-    $label=New-Label -Text $Text -Font $Font -ForeColor $Ink -X $X -Y $Y -Width $Width -Height $Height
+    if($Name -ceq 'SceneEditorPreviewName'){
+        $label=New-Object LenovoSceneTitleLabel
+        $label.Text=$Text;$label.Font=$Font;$label.ForeColor=$Ink
+        $label.BackColor=[Drawing.Color]::Transparent
+        $label.Bounds=[Drawing.Rectangle]::new($X,$Y,$Width,$Height)
+    }else{
+        $label=New-Label -Text $Text -Font $Font -ForeColor $Ink -X $X -Y $Y -Width $Width -Height $Height
+    }
     $label.Name=$Name
     $label.UseMnemonic=$false
     $label.AutoEllipsis=$true
