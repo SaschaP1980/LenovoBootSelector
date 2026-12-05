@@ -223,7 +223,7 @@ try {
         $first=Get-UiControl $script:Popup 'SceneFirstButton'
         Assert-Ui ($script:ActiveAuxiliaryPopup -eq $editor -and $dim.Count -eq 1 -and -not [Lbs286OwnerProbe]::IsWindowEnabled($script:Popup.Handle) -and [Lbs286OwnerProbe]::IsWindowEnabled($editor.Handle)) 'Scene editor uses shared auxiliary modal input interlock'
         $placeholder=Get-UiControl $script:Popup 'SceneInsertionPlaceholder'
-        Assert-Ui ($placeholder -and $placeholder.Bounds -eq [Drawing.Rectangle]::new(16,4,175,184) -and $dim[0].HighlightedRowBounds -eq $placeholder.RectangleToScreen($placeholder.ClientRectangle)) 'Scene editor first insertion uses future tile position'
+        Assert-Ui ($placeholder -and $placeholder.Bounds -eq [Drawing.Rectangle]::new(12,4,175,184) -and $dim[0].HighlightedRowBounds -eq $placeholder.RectangleToScreen($placeholder.ClientRectangle)) 'Scene editor first insertion uses future tile position'
         $bitmap=[Drawing.Bitmap]::new($placeholder.Width,$placeholder.Height)
         try {
             $placeholder.DrawToBitmap($bitmap,[Drawing.Rectangle]::new(0,0,$bitmap.Width,$bitmap.Height))
@@ -334,7 +334,7 @@ try {
     Invoke-ModalAction (Get-UiControl $script:Popup 'SceneCreateButton') {
         param($editor)
         $placeholder=Get-UiControl $script:Popup 'SceneInsertionPlaceholder'
-        Assert-Ui ($placeholder -and $placeholder.Bounds -eq [Drawing.Rectangle]::new(199,4,175,184)) 'Scene editor new scene insertion follows ordered grid packing'
+        Assert-Ui ($placeholder -and $placeholder.Bounds -eq [Drawing.Rectangle]::new(195,4,175,184)) 'Scene editor new scene insertion follows ordered grid packing'
         $editor.CancelButton.PerformClick()
     }
     Assert-Ui (-not (Get-UiControl $script:Popup 'SceneInsertionPlaceholder') -and $viewport.Controls.Count -eq 1 -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $before) 'Scene editor insertion cancellation restores grid and exact bytes'
@@ -344,12 +344,100 @@ try {
         Assert-Ui ($editor.Tag.Save.Enabled -and $editor.Tag.Preview.Controls['SceneCardStatus'].Text -ceq (Get-LocalizedString -Key 'Scenes.CardDraft')) 'UX17 identical duplicate remains saveable'
         Assert-Ui ($editor.Tag.SelectedPowerAction -ceq 'Shutdown') 'Scene editor duplicate retains saved power intent'
         $placeholder=Get-UiControl $script:Popup 'SceneInsertionPlaceholder'
-        Assert-Ui ($placeholder -and $placeholder.Bounds -eq [Drawing.Rectangle]::new(199,4,175,184)) 'Scene editor duplicate connector targets future copy'
+        Assert-Ui ($placeholder -and $placeholder.Bounds -eq [Drawing.Rectangle]::new(195,4,175,184)) 'Scene editor duplicate connector targets future copy'
         $editor.Tag.Save.PerformClick()
     }
     $ctx=Get-SceneLibraryContext (Get-SceneLibraryPath)
     Assert-Ui ($ctx.Scenes.Count -eq 2 -and $ctx.Scenes[0].name -ceq $ctx.Scenes[1].name -and $ctx.Scenes[1].id -cne $one) 'Actual duplicate permits identical display names'
     Assert-Ui ($viewport.Controls[0].Top -eq $viewport.Controls[1].Top -and $viewport.Controls[0].Right -lt $viewport.Controls[1].Left) 'Two-column card layout'
+    $bar=$panel.Controls['SceneScroll']
+    $twoBounds=@($viewport.Controls | ForEach-Object {$_.Bounds.ToString()}) -join '|'
+    Assert-Ui ($viewport.Width -eq 382 -and $bar -is [LenovoVerticalScrollBar] -and $bar.Left -eq 382 -and $bar.Width -eq 8 -and $bar.Maximum -eq 0 -and -not $bar.Visible -and -not $viewport.AutoScroll) 'UX22 stable reserved gutter without overflow'
+    Assert-Ui ($viewport.Controls[0].Left -eq 12 -and $viewport.ClientSize.Width-$viewport.Controls[1].Right -eq 12 -and $viewport.Controls[1].Left-$viewport.Controls[0].Right -eq 8) 'UX24 symmetric content margins and exact grid gap'
+    $fixedPositions=@($rootPanel.Controls | Where-Object {$_ -ne $panel} | Sort-Object Name | ForEach-Object {$_.Name+':'+$_.Bounds.ToString()}) -join '|'
+    Invoke-ModalAction (Get-UiControl $script:Popup 'SceneCreateButton') {
+        param($editor)
+        $vp=Get-UiControl $script:Popup 'SceneTileViewport'
+        $scroll=$vp.Parent.Controls['SceneScroll']
+        $marker=$vp.Controls['SceneInsertionPlaceholder']
+        Assert-Ui (-not $vp.HorizontalScroll.Visible -and -not $vp.VerticalScroll.Visible) 'UX20-21 no native scrollbars during third tile projection'
+        Assert-Ui ($scroll.Visible -and $scroll.Maximum -eq 32 -and $scroll.Value -eq 32 -and $vp.Tag.Offset -eq 32 -and $vp.Width -eq 382) 'UX22 overflow uses dark vertical bar without shrinking viewport'
+        Assert-Ui ($marker.Bounds -eq [Drawing.Rectangle]::new(12,164,175,184) -and $vp.ClientSize.Height-$marker.Bottom -eq 12) 'UX23-25 third tile revealed with bottom padding'
+        $dim=@($script:Popup.OwnedForms | Where-Object Name -eq 'AuxiliaryOwnerDimmer')
+        Assert-Ui ($dim.Count -eq 1 -and $dim[0].HighlightedRowBounds -eq $marker.RectangleToScreen($marker.ClientRectangle)) 'UX25 scrim tracks revealed marker'
+        $savedCards=@($vp.Controls | Where-Object Name -eq 'SceneTile' | Sort-Object Left)
+        Assert-Ui ($savedCards.Count -eq 2 -and $savedCards[1].Left-$savedCards[0].Left -eq 183 -and $savedCards[0].Width -eq 175 -and $savedCards[1].Width -eq 175) 'UX24 overflow preserves columns and card width'
+        $editor.CancelButton.PerformClick()
+    }
+    Assert-Ui ($bar.Maximum -eq 0 -and $bar.Value -eq 0 -and -not $bar.Visible -and (@($viewport.Controls | ForEach-Object {$_.Bounds.ToString()}) -join '|') -ceq $twoBounds -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $ctx.Token) 'UX25 cancel restores exact two-card layout and bytes'
+    # Populate only the cached presentation with a mixed-span, multi-row library.
+    # Actual persisted data is untouched, and normal modal transactions resume
+    # after restoring the original context.
+    $originalContext=$panel.Tag.Context
+    $wide=New-LocalSceneRecord -Name 'Wide' -Icon work -DefaultIntent KeepUnchanged -NextTarget $a -Span 2
+    $third=New-LocalSceneRecord -Name 'Third' -Icon game -DefaultIntent KeepUnchanged -NextTarget $b
+    $fourth=New-LocalSceneRecord -Name 'Fourth' -Icon tools -DefaultIntent KeepUnchanged -NextTarget $a
+    try {
+        $panel.Tag.Context=[pscustomobject]@{Status='Loaded';Token=$originalContext.Token;Scenes=@($originalContext.Scenes)+@($wide,$third,$fourth)}
+        $panel.Tag.Fingerprint=''
+        Update-SceneTiles -Panel $panel -Scale 1
+        Set-SceneViewportOffset -Viewport $viewport -Offset 0
+        Assert-Ui ($viewport.Controls.Count -eq 5 -and $viewport.Controls[2].Bounds -eq [Drawing.Rectangle]::new(12,196,358,184) -and $viewport.Controls[3].Bounds -eq [Drawing.Rectangle]::new(12,388,175,184) -and $viewport.Controls[4].Bounds -eq [Drawing.Rectangle]::new(195,388,175,184)) 'UX24 mixed-span ordered rows retain both exact widths'
+        Assert-Ui ($bar.Visible -and $bar.Maximum -eq 224 -and -not $viewport.HorizontalScroll.Visible -and -not $viewport.VerticalScroll.Visible) 'UX21 mixed rows have vertical-only scroll range'
+        $expectedTrack=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Window}else{[Drawing.Color]::FromArgb(23,23,23)}
+        $expectedThumb=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}else{[Drawing.Color]::FromArgb(98,98,98)}
+        Assert-Ui ($bar.TrackColor.ToArgb() -eq $expectedTrack.ToArgb() -and $bar.ThumbColor.ToArgb() -eq $expectedThumb.ToArgb() -and $bar.ThumbHoverColor.ToArgb() -ne $bar.ThumbColor.ToArgb()) 'UX20 shared scrollbar uses dark and system-aware colors'
+        $bitmap=[Drawing.Bitmap]::new($bar.Width,$bar.Height)
+        try {
+            $bar.DrawToBitmap($bitmap,[Drawing.Rectangle]::new(0,0,$bitmap.Width,$bitmap.Height))
+            Assert-Ui ($bitmap.GetPixel(0,0).ToArgb() -eq $expectedTrack.ToArgb() -and $bitmap.GetPixel(3,10).ToArgb() -eq $expectedThumb.ToArgb()) 'UX20 actual scrollbar raster has dark track and thumb'
+        } finally {$bitmap.Dispose()}
+        $wheel=[Windows.Forms.HandledMouseEventArgs]::new([Windows.Forms.MouseButtons]::None,0,20,20,-60)
+        Invoke-SceneViewportWheelScroll -Viewport $viewport -EventArgs $wheel
+        Assert-Ui ($wheel.Handled -and $bar.Value -eq 24 -and $viewport.Controls[0].Top -eq -20) 'UX21 proportional touchpad delta updates vertical offset only'
+        Invoke-SceneViewportWheelScroll -Viewport $viewport -EventArgs $wheel
+        Assert-Ui ($bar.Value -eq 24) 'UX21 handled wheel is not applied twice'
+        $key=[Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::End)
+        Invoke-SceneViewportKeyScroll -Viewport $viewport -EventArgs $key
+        Assert-Ui ($key.Handled -and $bar.Value -eq $bar.Maximum -and $viewport.Controls[4].Bottom -eq 348) 'UX23 End reaches last row and preserves bottom padding'
+        $key=[Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Home)
+        Invoke-SceneViewportKeyScroll -Viewport $viewport -EventArgs $key
+        Assert-Ui ($key.Handled -and $bar.Value -eq 0 -and $viewport.Controls[0].Top -eq 4) 'UX23 Home restores first row'
+        $flags=[Reflection.BindingFlags]::Instance -bor [Reflection.BindingFlags]::NonPublic
+        $thumbDown=[Windows.Forms.MouseEventArgs]::new([Windows.Forms.MouseButtons]::Left,1,3,10,0)
+        $thumbMove=[Windows.Forms.MouseEventArgs]::new([Windows.Forms.MouseButtons]::Left,0,3,90,0)
+        [void]$bar.GetType().GetMethod('OnMouseDown',$flags).Invoke($bar,@($thumbDown))
+        [void]$bar.GetType().GetMethod('OnMouseMove',$flags).Invoke($bar,@($thumbMove))
+        [void]$bar.GetType().GetMethod('OnMouseUp',$flags).Invoke($bar,@($thumbMove))
+        Assert-Ui ($bar.Value -gt 0 -and $bar.Value -lt $bar.Maximum -and $viewport.Controls[0].Top -eq 4-$bar.Value) 'UX20 actual scrollbar drag synchronizes content'
+        Set-SceneViewportOffset -Viewport $viewport -Offset 0
+        [void]$viewport.Controls[4].Controls['SceneAction-Edit'].Focus()
+        Assert-Ui ($viewport.Controls[4].Top -ge 0 -and $viewport.Controls[4].Bottom -le $viewport.Height -and $bar.Value -gt 0) 'UX23 keyboard focus reveals last card'
+        [void]$panel.Controls['SceneCreateButton'].Focus()
+        Set-SceneViewportOffset -Viewport $viewport -Offset 73
+        $beforeProjection=@($viewport.Controls | ForEach-Object {$_.Bounds.ToString()}) -join '|'
+        $projection=New-SceneInsertionPreview -Panel $panel -Operation Duplicate -Scene $wide -Scale 1
+        try {
+            Assert-Ui ($projection.Marker.Width -eq 358 -and $projection.Marker.Left -eq 12 -and $projection.Marker.Top -ge 0 -and $projection.Marker.Bottom -le $viewport.Height -and $bar.Value -gt 73) 'UX25 wide duplicate projection is fully revealed'
+            $leftTile=$viewport.Controls | Where-Object {$_.Name -ceq 'SceneTile' -and $_.Tag -ceq $originalContext.Scenes[0].id} | Select-Object -First 1
+            $rightTile=$viewport.Controls | Where-Object {$_.Name -ceq 'SceneTile' -and $_.Tag -ceq $originalContext.Scenes[1].id} | Select-Object -First 1
+            $wideTile=$viewport.Controls | Where-Object {$_.Name -ceq 'SceneTile' -and $_.Tag -ceq $wide.id} | Select-Object -First 1
+            Assert-Ui ($leftTile.Left -eq 12 -and $rightTile.Left -eq 195 -and $wideTile.Width -eq 358) 'UX24 projection preserves existing column geometry'
+        } finally {Close-SceneInsertionPreview -State $projection}
+        Assert-Ui ($bar.Value -eq 73 -and $viewport.Tag.Offset -eq 73 -and (@($viewport.Controls | ForEach-Object {$_.Bounds.ToString()}) -join '|') -ceq $beforeProjection) 'UX25 nonzero scroll and all original positions restored after cancellation'
+        [void](Set-PopupDpiLayoutScale -Form $script:Popup -Scale 2.5)
+        Update-SceneMainViewLayout -Form $script:Popup
+        Assert-Ui ($viewport.Width -eq 955 -and $bar.Left -eq 955 -and $bar.Width -eq 20 -and $bar.Maximum -eq 560 -and $viewport.Controls[2].Width -eq 895 -and $viewport.Controls[4].Right -le $viewport.Width -and -not $viewport.HorizontalScroll.Visible) 'UX21-24 mixed overflowing grid at 250 percent DPI'
+        Assert-Ui ($bar.Value -eq 182 -and $viewport.Tag.Offset -eq 182) 'UX25 DPI change preserves logical scroll offset'
+        [void](Set-PopupDpiLayoutScale -Form $script:Popup -Scale 1)
+        Update-SceneMainViewLayout -Form $script:Popup
+        Assert-Ui ($bar.Value -eq 73 -and $viewport.Width -eq 382 -and $viewport.Controls[2].Width -eq 358 -and $viewport.Controls[4].Left -eq 195) 'UX25 DPI round trip restores geometry and logical offset'
+        Assert-Ui ((@($rootPanel.Controls | Where-Object {$_ -ne $panel} | Sort-Object Name | ForEach-Object {$_.Name+':'+$_.Bounds.ToString()}) -join '|') -ceq $fixedPositions) 'UX23 shared header settings and footer positions unchanged by scroll'
+    } finally {
+        $panel.Tag.Context=$originalContext;$panel.Tag.Fingerprint=''
+        Update-SceneTiles -Panel $panel -Scale 1
+    }
+    Assert-Ui ($viewport.Controls.Count -eq 2 -and $bar.Value -eq 0 -and -not $bar.Visible -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $ctx.Token) 'UX25 mixed viewport interactions never write scene library'
     $two=$ctx.Scenes[1].id
     Invoke-ModalAction $viewport.Controls[0].Controls['SceneAction-Edit'] {
         param($editor)
@@ -465,8 +553,8 @@ try {
     $script:Popup.Hide();$script:Popup.Show();[Windows.Forms.Application]::DoEvents()
     Assert-Ui ($script:ActiveMainView -ceq 'BootScenes' -and $panel.Visible) 'Hide and reopen retain session view'
     Assert-Ui ((Get-UiControl $script:Popup 'SceneFirstButton').Text -ceq 'Erste Szene erstellen') 'German CTA contains no plus'
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/128"
-    if($script:checks -ne 128){exit 1}
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/154"
+    if($script:checks -ne 154){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)
