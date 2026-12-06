@@ -253,7 +253,20 @@ function Set-LenovoRegularDialogDpiLayout {
                 $maxText=0
                 foreach ($label in $labels) { $maxText=[Math]::Max($maxText,[int][Math]::Ceiling($graphics.MeasureString($label,$button.Font).Width)) }
                 $feedbackReserve=if ($button.Tag -is [string[]]) { Px 24 } else { 0 }
-                $buttonWidths+= [Math]::Min(($width-2*$pad),[Math]::Max((Px 110),($maxText+(Px 24)+$feedbackReserve)))
+                $textReserve=Px 24
+                # Scene footer actions paint a vector glyph plus text themselves.
+                # Reserve the actual native renderer's inset, glyph and gap,
+                # rather than sizing them as ordinary text-only buttons.
+                if ($button.GetType().Name -ceq 'LenovoSceneActionButton') {
+                    $paintScale=[Math]::Max(0.1,$buttonHeight/36.0)
+                    $textReserve=2*[Math]::Max(1,[int][Math]::Round(10*$paintScale))+[Math]::Max(1,[int][Math]::Round(16*$paintScale))+[Math]::Max(1,[int][Math]::Round(6*$paintScale))+(Px 4)
+                    $flags=[Windows.Forms.TextFormatFlags]::SingleLine -bor [Windows.Forms.TextFormatFlags]::VerticalCenter -bor [Windows.Forms.TextFormatFlags]::NoPadding -bor [Windows.Forms.TextFormatFlags]::NoPrefix
+                    foreach ($label in $labels) {
+                        $native=[Windows.Forms.TextRenderer]::MeasureText($graphics,$label,$button.Font,[Drawing.Size]::new(32767,$buttonHeight),$flags).Width
+                        $maxText=[Math]::Max($maxText,$native)
+                    }
+                }
+                $buttonWidths+= [Math]::Min(($width-2*$pad),[Math]::Max((Px 110),($maxText+$textReserve+$feedbackReserve)))
             }
             $total=0
             foreach ($w in $buttonWidths) { $total+=$w }

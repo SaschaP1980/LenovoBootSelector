@@ -1,7 +1,7 @@
 #requires -version 5.1
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-foreach ($p in @('src\Core\PortablePreferences.ps1','src\Core\SceneLibrary.ps1','src\Core\SceneReadiness.ps1','src\Core\FirmwareParsing.ps1','src\Infrastructure\TaskBroker.ps1','src\Infrastructure\SceneReadback.ps1','src\Application\SceneReadinessService.ps1','src\Infrastructure\PreferencesFileRepository.ps1','src\Application\SceneLibraryService.ps1')) { . (Join-Path $root $p) }
+foreach ($p in @('src\Core\PortablePreferences.ps1','src\Core\SceneLibrary.ps1','src\Core\SceneReadiness.ps1','src\Core\FirmwareParsing.ps1','src\Core\StorageResolution.ps1','src\Infrastructure\TaskBroker.ps1','src\Infrastructure\SceneReadback.ps1','src\Application\SceneReadinessService.ps1','src\Infrastructure\PreferencesFileRepository.ps1','src\Application\SceneLibraryService.ps1')) { . (Join-Path $root $p) }
 $script:passed=0
 function Assert-Scene([bool]$Value,[string]$Name) {
     if (-not $Value) { throw "FAIL $Name" }
@@ -152,7 +152,18 @@ try {
     $facts.Entries[0].RawDescription='USB HDD';$facts.UsbResolution='None'
     Assert-Scene ((New-SceneReadinessPlanCore $one $facts $now).Reason -ceq 'UsbUnavailable') 'No USB boot medium blocks generic USB target'
     $facts.UsbResolution='Candidate';$facts.UsbCandidateCount=1;$facts.UsbDiskCount=2
-    Assert-Scene ((New-SceneReadinessPlanCore $one $facts $now).Reason -ceq 'StorageUnknown') 'Generic USB target cannot map across multiple disks'
+    Assert-Scene ((New-SceneReadinessPlanCore $one $facts $now).Readiness -ceq 'Available') 'LBS286 v2011 exactly one boot candidate among two USB disks is conditionally available'
+    $facts.UsbDiskCount=3
+    Assert-Scene ((New-SceneReadinessPlanCore $one $facts $now).Readiness -ceq 'Available') 'LBS286 v2011 extra nonboot USB disks do not invalidate one candidate'
+    $facts.UsbResolution='Ambiguous';$facts.UsbCandidateCount=2
+    Assert-Scene ((New-SceneReadinessPlanCore $one $facts $now).Reason -ceq 'StorageUnknown') 'Multiple boot candidates remain unknown'
+    $facts.UsbResolution='Candidate';$facts.UsbDiskCount=0;$facts.UsbCandidateCount=1
+    Assert-Scene ((New-SceneReadinessPlanCore $one $facts $now).Reason -ceq 'StorageUnknown') 'Inconsistent candidate with zero USB disks remains unknown'
+    $facts.UsbResolution='Medium';$facts.UsbDiskCount=1;$facts.UsbCandidateCount=0
+    Assert-Scene ((New-SceneReadinessPlanCore $one $facts $now).Reason -ceq 'UsbUnavailable') 'Single nonboot USB medium remains unavailable'
+    $facts.UsbResolution='Unavailable'
+    Assert-Scene ((New-SceneReadinessPlanCore $one $facts $now).Reason -ceq 'StorageUnknown') 'Unreadable storage remains unknown'
+    $facts.UsbResolution='Candidate';$facts.UsbCandidateCount=1
     $facts.UsbDiskCount=1
     Assert-Scene ((New-SceneReadinessPlanCore $one $facts $now).Readiness -ceq 'Available') 'Single fresh USB candidate allows conditional snapshot readiness only'
     $facts.StorageUtc=$now.AddSeconds(-31)
@@ -208,6 +219,29 @@ try {
     $review=Get-SceneReadinessPreviewPlan -Path $path -Context $ctx -Id $one.id
     Assert-Scene ($review.Plan.Readiness -ceq 'Available' -and $review.Plan.SnapshotKind -ceq 'Protected' -and $review.Plan.CurrentDefaultGuid -ceq $a -and $review.Plan.IntendedDefaultGuid -ceq $a -and $review.Plan.CurrentNextKind -ceq 'FirmwareOrder' -and $review.CanRefresh) 'Actual preview consumer resolves stored scene against protected evidence'
     Assert-Scene ((Get-SceneLibraryContext $path).Token -ceq $ctx.Token -and $script:FixtureDiagnostic.readiness -ceq 'Available' -and $script:FixtureDiagnostic.requestId -and @($script:FixtureDiagnostic.Keys).Count -eq 5) 'Preview leaves local data unchanged and records privacy-bounded event'
+    # Reproduce the owner observation through the real StorageResolution and
+    # SceneReadinessService consumers, not a second USB classifier.
+    $usbSnapshot=[pscustomobject]@{Available=$true;Disks=@(
+        [pscustomobject]@{Number=0;Model='Fixture internal';BusType='NVMe';PartitionStyle='GPT';Partitions=@()},
+        [pscustomobject]@{Number=1;Model='Fixture boot';BusType='USB';PartitionStyle='GPT';Partitions=@([pscustomobject]@{GptType='c12a7328-f81f-11d2-ba4b-00a0c93ec93b'})},
+        [pscustomobject]@{Number=2;Model='Fixture data';BusType='USB';PartitionStyle='GPT';Partitions=@()}
+    )}
+    $script:StorageContext=Resolve-StorageContextCore -Snapshot $usbSnapshot
+    $script:SceneStorageObservation=[pscustomobject]@{Context=$script:StorageContext;ObservedUtc=$observed}
+    $usbText=$entriesText.Replace('description Windows Boot Manager','description USB HDD')
+    [IO.File]::WriteAllText($entriesPath,$usbText)
+    $script:FirmwareCacheText=$usbText;$script:SystemStatusEntriesObservedHash=Get-SystemStatusObservationHash $usbText
+    try {
+        $usbFacts=Get-ScenePlanningFacts -LibraryToken $ctx.Token
+        $usbReview=Get-SceneReadinessPreviewPlan -Path $path -Context $ctx -Id $one.id
+        Assert-Scene ($usbFacts.UsbResolution -ceq 'Candidate' -and $usbFacts.UsbCandidateCount -eq 1 -and $usbFacts.UsbDiskCount -eq 2) 'Actual storage and planning owners preserve one-of-many candidate observation'
+        Assert-Scene ($usbReview.Plan.Readiness -ceq 'Available' -and $usbReview.Plan.SnapshotKind -ceq 'Protected' -and $usbReview.Plan.NextGuid -ceq $a -and $usbReview.Plan.SnapshotToken) 'Actual protected scene consumer accepts one-of-many boot candidate without remapping'
+        Assert-Scene ((Get-SceneLibraryContext $path).Token -ceq $ctx.Token) 'USB scene review remains read only'
+    } finally {
+        [IO.File]::WriteAllText($entriesPath,$entriesText)
+        $script:FirmwareCacheText=$entriesText;$script:SystemStatusEntriesObservedHash=$entriesHash
+        $script:StorageContext=$null;$script:SceneStorageObservation=$null
+    }
     $script:BootNextPendingGuid=$b;$writerReads=$script:FixtureWriterReads
     $blocked=Get-ScenePlanningFacts -LibraryToken $ctx.Token -Protected
     Assert-Scene ($blocked.Busy -and $blocked.InspectionBlocked -and -not $blocked.CanRefresh -and $script:FixtureWriterReads -eq $writerReads) 'Pending mutation blocks inspection and protected observation'
@@ -219,6 +253,6 @@ try {
     $newCtx=Complete-SceneLibraryChange $path $ctx Edit -Id $one.id -Record $newRecord
     $staleReview=Get-SceneReadinessPreviewPlan -Path $path -Context $ctx -Id $one.id
     Assert-Scene ($staleReview.Plan.Reason -ceq 'LibraryChanged' -and $staleReview.Plan.Readiness -ceq 'Invalid' -and -not $staleReview.Plan.SnapshotToken -and (Get-SceneLibraryContext $path).Token -ceq $newCtx.Token) 'Stale scene selection is never silently rebound or written'
-    Write-Host "LBS286 SCENE LIBRARY TOTAL $script:passed/72"
-    if ($script:passed -ne 72) { exit 1 }
+    Write-Host "LBS286 SCENE LIBRARY TOTAL $script:passed/80"
+    if ($script:passed -ne 80) { exit 1 }
 } finally { [IO.Directory]::Delete($dir,$true) }

@@ -766,8 +766,40 @@ try {
     $script:Popup.Hide();$script:Popup.Show();[Windows.Forms.Application]::DoEvents()
     Assert-Ui ($script:ActiveMainView -ceq 'BootScenes' -and $panel.Visible) 'Hide and reopen retain session view'
     Assert-Ui ((Get-UiControl $script:Popup 'SceneFirstButton').Text -ceq 'Erste Szene erstellen') 'German CTA contains no plus'
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/214"
-    if($script:checks -ne 214){exit 1}
+    # Real regular-dialog layout at both language/DPI combinations.
+    # Measure the complete text with the native renderer's flags and its
+    # actual glyph, gap and inset reserve, not just the requested width.
+    $once=$true;$fits=$true;$accessible=$true
+    foreach($locale in @('de-DE','en-US')){
+        [void](Set-ActiveLocale -Locale $locale -Persist)
+        foreach($scale in @(1.0,2.5)){
+            $plan=New-SceneReadinessPlanCore -Record $null -Facts $null
+            $plan.Readiness='Unknown';$plan.Reason='StorageUnknown';$plan.ObservedUtc=[datetime]::UtcNow
+            $form=New-SceneReadinessPreviewForm -Plan $plan -CanRefresh $true
+            try {
+                Set-LenovoDialogDpiLayout -Form $form -Scale $scale -WorkingArea ([Drawing.Rectangle]::new(0,0,1800,1200))
+                $heading=Get-UiControl $form 'SceneReadinessHeading';$detail=Get-UiControl $form 'SceneReadinessDetail'
+                $button=Get-UiControl $form 'SceneReadinessRefresh'
+                $firstLine=($detail.Text -split '\r?\n')[0]
+                $stateOnce=($heading.Text -ceq (Get-LocalizedString -Key 'Scenes.Readiness.State.Unknown') -and $firstLine -cne $heading.Text -and $detail.Text.Contains((Get-LocalizedString -Key 'Scenes.Readiness.Reason.StorageUnknown')))
+                $paintScale=[Math]::Max(0.1,$button.Height/36.0)
+                $reserve=2*[Math]::Max(1,[int][Math]::Round(10*$paintScale))+[Math]::Max(1,[int][Math]::Round(16*$paintScale))+[Math]::Max(1,[int][Math]::Round(6*$paintScale))
+                $flags=[Windows.Forms.TextFormatFlags]::SingleLine -bor [Windows.Forms.TextFormatFlags]::VerticalCenter -bor [Windows.Forms.TextFormatFlags]::NoPadding -bor [Windows.Forms.TextFormatFlags]::NoPrefix -bor [Windows.Forms.TextFormatFlags]::EndEllipsis
+                $graphics=$button.CreateGraphics()
+                try {$needed=[Windows.Forms.TextRenderer]::MeasureText($graphics,$button.Text,$button.Font,[Drawing.Size]::new(32767,$button.Height),$flags).Width}
+                finally {$graphics.Dispose()}
+                $labelFits=($button.Width-$reserve -ge $needed -and $button.Right -le $button.Parent.ClientSize.Width -and $button.Left -ge 0 -and $button.Bottom -le $button.Parent.ClientSize.Height)
+                Write-Host "LBS286_V2011_NATIVE locale=$locale scale=$scale stateOnce=$stateOnce fullLabel=$labelFits available=$($button.Width-$reserve) required=$needed"
+                $once=$once -and $stateOnce;$fits=$fits -and $labelFits
+                $accessible=$accessible -and ($button.Text -ceq (Get-LocalizedString -Key 'Scenes.Readiness.Refresh') -and $button.AccessibleName -ceq $button.Text -and $form.AcceptButton.Name -ceq 'SceneReadinessClose' -and $form.CancelButton.Name -ceq 'SceneReadinessClose' -and (Get-SceneReadinessDescription -Plan $plan).StartsWith($heading.Text+[Environment]::NewLine))
+            } finally {$form.Dispose()}
+        }
+    }
+    [void](Set-ActiveLocale -Locale de-DE -Persist)
+    Assert-Ui ($once -and $fits) 'LBS286 v2011 no repeated preview status and full localized Refresh button text at 100 and 250 percent'
+    Assert-Ui $accessible 'LBS286 v2011 full accessible state/action and safe Close preserved'
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/216"
+    if($script:checks -ne 216){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)
