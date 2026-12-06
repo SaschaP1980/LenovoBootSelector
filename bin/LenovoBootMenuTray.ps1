@@ -127,7 +127,8 @@ function Get-LocalizationCatalogCore {
             'Scenes.EditorInsertionPreview' = 'Future scene position'
             'Scenes.EditorSelected' = 'Selected: {Symbol}'
             'Scenes.EditorKeepDefault' = 'Keep unchanged'
-            'Scenes.EditorDefaultHint' = 'Persistent default; keep or replace it.'
+            'Scenes.EditorDefaultHint' = 'The current default boot target is kept.'
+            'Scenes.EditorDefaultSetHint' = 'Sets the persistent default when the scene runs.'
             'Scenes.EditorUsbChecking' = 'USB check in progress'
             'Scenes.EditorNextHint' = 'Applies to the next boot only.'
             'Scenes.EditorPreview' = 'Live preview'
@@ -757,7 +758,8 @@ function Get-LocalizationCatalogCore {
             'Scenes.EditorInsertionPreview' = 'Zukünftige Szenenposition'
             'Scenes.EditorSelected' = 'Ausgewählt: {Symbol}'
             'Scenes.EditorKeepDefault' = 'Unverändert lassen'
-            'Scenes.EditorDefaultHint' = 'Dauerhafter Standard; beibehalten oder ändern.'
+            'Scenes.EditorDefaultHint' = 'Das bisherige Standard-Startziel bleibt erhalten.'
+            'Scenes.EditorDefaultSetHint' = 'Setzt beim Ausführen den dauerhaften Standard.'
             'Scenes.EditorUsbChecking' = 'USB-Prüfung läuft'
             'Scenes.EditorNextHint' = 'Gilt nur für den nächsten Start.'
             'Scenes.EditorPreview' = 'Live-Vorschau'
@@ -4785,6 +4787,78 @@ public sealed class LenovoScenePreviewCard : Panel
     }
 }
 
+// Scene-specific rounded selection surfaces; focus and selection admission
+// stay with the existing native controls. Popup list rows remain rectangular.
+public static class LenovoSceneChoiceSurface
+{
+    public const int RadiusDesign=4;
+    private static GraphicsPath Path(Rectangle b,float radius) {
+        float w=Math.Max(1,b.Width-1),h=Math.Max(1,b.Height-1);
+        float d=Math.Min(Math.Min(w,h),Math.Max(1,radius*2));
+        float x=b.Left,y=b.Top;
+        var p=new GraphicsPath();
+        p.AddArc(x,y,d,d,180,90); p.AddArc(x+w-d,y,d,d,270,90);
+        p.AddArc(x+w-d,y+h-d,d,d,0,90); p.AddArc(x,y+h-d,d,d,90,90); p.CloseFigure();
+        return p;
+    }
+    public static void PaintField(Graphics g,Rectangle bounds,Color background,Color fill,Color border,float scale) {
+        var state=g.Save();
+        try {
+            using(var bg=new SolidBrush(background)) g.FillRectangle(bg,bounds);
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var path=Path(bounds,RadiusDesign*scale)) {
+                using(var brush=new SolidBrush(fill)) g.FillPath(brush,path);
+                using(var pen=new Pen(border)) g.DrawPath(pen,path);
+            }
+        }finally{g.Restore(state);}
+    }
+    // Preserve native radio painting, text, focus cues and pressed/checked
+    // state; change only the outside corners and perimeter.
+    public static void RoundRadioEdges(Graphics g,RadioButton radio,bool hover) {
+        if(SystemInformation.HighContrast || radio.Parent==null) return;
+        var state=g.Save();
+        try {
+            Rectangle b=radio.ClientRectangle;
+            using(var path=Path(b,RadiusDesign*radio.Height/32f)) {
+                g.SetClip(path,CombineMode.Exclude);
+                using(var bg=new SolidBrush(radio.Parent.BackColor)) g.FillRectangle(bg,b);
+                g.Restore(state); state=g.Save();
+                if(radio.FlatAppearance.BorderSize>0 || hover) {
+                    g.SmoothingMode=SmoothingMode.AntiAlias;
+                    Color border=radio.Checked?radio.FlatAppearance.BorderColor: hover?LenovoInteractionPalette.Hover:radio.FlatAppearance.BorderColor;
+                    using(var pen=new Pen(border)) g.DrawPath(pen,path);
+                }
+            }
+        }finally{g.Restore(state);}
+    }
+}
+
+// One target-value renderer shared by saved and draft scene cards. The
+// native label's full Text and accessibility remain authoritative.
+public sealed class LenovoSceneTargetValueLabel : Label
+{
+    private Color dotAccent=Color.Empty;
+    public Color DotAccent { get { return dotAccent; } set { dotAccent=value; Invalidate(); } }
+    public LenovoSceneTargetValueLabel() {
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        AutoSize=false; AutoEllipsis=true; UseMnemonic=false; TextAlign=ContentAlignment.MiddleLeft;
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        if(dotAccent.IsEmpty) { base.OnPaint(e); return; }
+        var card=Parent as LenovoScenePreviewCard;
+        double scale=card==null?1:card.DesignScale;
+        int side=Math.Max(1,(int)Math.Round(8*scale)), gap=Math.Max(1,(int)Math.Round(5*scale));
+        Color ink=SystemInformation.HighContrast?SystemColors.WindowText:dotAccent;
+        var state=e.Graphics.Save();
+        try {
+            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var brush=new SolidBrush(ink)) e.Graphics.FillEllipse(brush,0,(Height-side)/2f,side,side);
+        }finally{e.Graphics.Restore(state);}
+        TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(side+gap,0,Math.Max(1,Width-side-gap),Height),
+            ForeColor,TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+    }
+}
+
 public sealed class LenovoSceneTargetChoice
 {
     public string Guid { get; set; }
@@ -4794,14 +4868,13 @@ public sealed class LenovoSceneTargetChoice
     public string Symbol { get; set; }
     public Color Accent { get; set; }
     public bool Hidden { get; set; }
-    public Color DisplayAccent {
-        get {
-            if (!Hidden) return Accent;
-            return Color.FromArgb((int)Math.Round(Accent.R * 0.5, MidpointRounding.AwayFromZero),
-                (int)Math.Round(Accent.G * 0.5, MidpointRounding.AwayFromZero),
-                (int)Math.Round(Accent.B * 0.5, MidpointRounding.AwayFromZero));
-        }
+    public static Color ResolveDisplayAccent(Color accent,bool hidden) {
+        if (!hidden) return accent;
+        return Color.FromArgb((int)Math.Round(accent.R * 0.5, MidpointRounding.AwayFromZero),
+            (int)Math.Round(accent.G * 0.5, MidpointRounding.AwayFromZero),
+            (int)Math.Round(accent.B * 0.5, MidpointRounding.AwayFromZero));
     }
+    public Color DisplayAccent { get { return ResolveDisplayAccent(Accent,Hidden); } }
     public override string ToString() { return Label ?? String.Empty; }
 }
 
@@ -4916,7 +4989,9 @@ public sealed class LenovoSceneTargetSelector : Button
             (chosen ? SelectedSurface : hover ? LenovoInteractionPalette.ButtonHoverSurface(BackColor) : BackColor);
         Color ink=hc ? ((chosen || hover) ? SystemColors.HighlightText : SystemColors.WindowText) : PrimaryInk;
         Color secondary=hc ? ink : SecondaryInk;
-        using (var brush=new SolidBrush(surface)) g.FillRectangle(brush,b);
+        Color border=hc?SystemColors.WindowText:(focus?Color.FromArgb(184,184,184):hover?LenovoInteractionPalette.Hover:Color.FromArgb(80,80,80));
+        if(field && !hc) LenovoSceneChoiceSurface.PaintField(g,b,Parent==null?BackColor:Parent.BackColor,surface,border,Height/42f);
+        else using (var brush=new SolidBrush(surface)) g.FillRectangle(brush,b);
         if (chosen) using (var brush=new SolidBrush(hc ? SystemColors.HighlightText : AccentColor))
             g.FillRectangle(brush,b.Left,b.Top,U(3),b.Height);
         LenovoSceneTargetChoice item=index>=0 && index<items.Count ? items[index] : null;
@@ -4957,8 +5032,7 @@ public sealed class LenovoSceneTargetSelector : Button
             }
         }
         if (field || focus) {
-            Color border=hc?SystemColors.WindowText:(focus?Color.FromArgb(184,184,184):hover?LenovoInteractionPalette.Hover:Color.FromArgb(80,80,80));
-            using (var pen=new Pen(border)) g.DrawRectangle(pen,b.Left,b.Top,Math.Max(0,b.Width-1),Math.Max(0,b.Height-1));
+            if(!field || hc) using (var pen=new Pen(border)) g.DrawRectangle(pen,b.Left,b.Top,Math.Max(0,b.Width-1),Math.Max(0,b.Height-1));
             if (focus) ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(b,-U(3),-U(3)),ink,surface);
         }
     }
@@ -5317,7 +5391,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.0.8'
+$script:AppVersion = '2.0.0.9'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -20388,6 +20462,20 @@ function Get-SceneTargetText {
     return Get-LocalizedString -Key 'Scenes.TargetNotListed'
 }
 
+function Get-SceneEntryAccent {
+    param($Entry)
+    if($Entry.PSObject.Properties['Accent'] -and $Entry.Accent -is [Drawing.Color]){return $Entry.Accent}
+    return $script:ColorSecondary
+}
+
+function Get-SceneTargetAccent {
+    param([string]$Guid)
+    if(-not $Guid){return [Drawing.Color]::Empty}
+    $resolved=Resolve-SceneTargetCore -Entries @($script:CurrentEntries) -Guid $Guid
+    if($resolved.Status -cne 'Present'){return $script:ColorWarning}
+    return [LenovoSceneTargetChoice]::ResolveDisplayAccent((Get-SceneEntryAccent $resolved.Entry),(Test-GuidInList -Guid $Guid -List $script:HiddenEntryGuids))
+}
+
 function Get-SceneIntentText {
     param($Scene)
     $default=if ($Scene.defaultIntent -ceq 'KeepUnchanged') { Get-LocalizedString -Key 'Scenes.EditorKeepDefault' } else { Get-SceneTargetText -Guid $Scene.defaultTarget }
@@ -20839,7 +20927,7 @@ function New-SceneCard {
 }
 
 function Set-SceneCardContent {
-    param([LenovoScenePreviewCard]$Card,[string]$Title,[string]$Icon,[string]$DefaultText,[string]$NextText,[string]$PowerAction,[Windows.Forms.ToolTip]$ToolTip)
+    param([LenovoScenePreviewCard]$Card,[string]$Title,[string]$Icon,[string]$DefaultText,[string]$NextText,[string]$PowerAction,[Windows.Forms.ToolTip]$ToolTip,[Drawing.Color]$DefaultAccent=[Drawing.Color]::Empty,[Drawing.Color]$NextAccent=[Drawing.Color]::Empty)
     $labels=$Card.Controls
     $name=$labels['SceneEditorPreviewName'];$glyph=$labels['SceneEditorPreviewGlyph']
     $hasIcon=$Icon -cnotin @('','none')
@@ -20850,7 +20938,9 @@ function Set-SceneCardContent {
     $name.Text=if($Title){$Title}else{Get-LocalizedString -Key 'Scenes.Name'}
     $name.ForeColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}elseif($Title){$script:ColorPrimary}else{$script:ColorSecondary}
     $labels['SceneEditorPreviewDefault'].Text=$DefaultText
+    $labels['SceneEditorPreviewDefault'].DotAccent=$DefaultAccent
     $labels['SceneEditorPreviewNext'].Text=$NextText
+    $labels['SceneEditorPreviewNext'].DotAccent=$NextAccent
     $power=$labels['SceneEditorPreviewPower'];$powerGlyph=$labels['SceneEditorPreviewPowerGlyph']
     $power.Text=if($PowerAction -cin @('Restart','Shutdown')){Get-LocalizedString -Key ('Scenes.Power.'+$PowerAction)}else{'—'}
     $powerGlyph.Tag=$PowerAction.ToLowerInvariant();$powerGlyph.Visible=($PowerAction -cin @('Restart','Shutdown'));$powerGlyph.Invalidate()
@@ -20868,7 +20958,8 @@ function New-SceneTile {
     $tile=New-SceneCard -Mode Saved -X $X -Y $Y -Width $Width -Scene $Scene -ToolTip $script:BootTypeToolTip -Management:$Management
     $tile.Tag=$Scene.id
     $default=if($Scene.defaultIntent -ceq 'KeepUnchanged'){Get-LocalizedString -Key 'Scenes.EditorKeepDefault'}else{Get-SceneTargetText -Guid $Scene.defaultTarget}
-    Set-SceneCardContent -Card $tile -Title $Scene.name -Icon $Scene.icon -DefaultText $default -NextText (Get-SceneTargetText -Guid $Scene.nextTarget) -PowerAction $Scene.powerAction -ToolTip $script:BootTypeToolTip
+    $defaultAccent=if($Scene.defaultIntent -ceq 'KeepUnchanged'){[Drawing.Color]::Empty}else{Get-SceneTargetAccent -Guid $Scene.defaultTarget}
+    Set-SceneCardContent -Card $tile -Title $Scene.name -Icon $Scene.icon -DefaultText $default -NextText (Get-SceneTargetText -Guid $Scene.nextTarget) -PowerAction $Scene.powerAction -ToolTip $script:BootTypeToolTip -DefaultAccent $defaultAccent -NextAccent (Get-SceneTargetAccent -Guid $Scene.nextTarget)
     Set-PopupControlPhysicalScale -Control $tile -Scale $Scale -UseStoredBaseline $false
     $tile.DesignScale=$Scale
     $tile.AccessibleDescription=Get-LocalizedString -Key 'Scenes.StoredOnly'
@@ -20967,7 +21058,11 @@ function Update-SceneTiles {
     $create.Enabled=($valid -and $editing);$create.Visible=$create.Enabled;$create.TabStop=$create.Enabled
     # Rebuild only for real presentation changes; never read firmware or the
     # scene file on a background refresh. Preserve scroll/focus where possible.
-    $projection=@(foreach($scene in $context.Scenes){$t=Get-SceneIntentText $scene;@($scene.id,$t.Default,$t.Next)})
+    $projection=@(foreach($scene in $context.Scenes){
+        $t=Get-SceneIntentText $scene
+        $defaultInk=if($scene.defaultIntent -ceq 'KeepUnchanged'){[Drawing.Color]::Empty}else{Get-SceneTargetAccent -Guid $scene.defaultTarget}
+        @($scene.id,$t.Default,$t.Next,$defaultInk.ToArgb(),(Get-SceneTargetAccent -Guid $scene.nextTarget).ToArgb())
+    })
     $fingerprint=ConvertTo-Json -Compress -Depth 6 -InputObject @($context.Status,$context.Token,$locale,$Scale,$editing,$projection)
     if ($Panel.Tag.Fingerprint -ceq $fingerprint) {return}
     # Keep the originating tile/button alive for the shared modal cutout.
@@ -21054,6 +21149,11 @@ function Add-SceneEditorLabel {
         $label.Text=$Text;$label.Font=$Font;$label.ForeColor=$Ink
         $label.BackColor=[Drawing.Color]::Transparent
         $label.Bounds=[Drawing.Rectangle]::new($X,$Y,$Width,$Height)
+    }elseif($Name -cin @('SceneEditorPreviewDefault','SceneEditorPreviewNext')){
+        $label=New-Object LenovoSceneTargetValueLabel
+        $label.Text=$Text;$label.Font=$Font;$label.ForeColor=$Ink
+        $label.BackColor=[Drawing.Color]::Transparent
+        $label.Bounds=[Drawing.Rectangle]::new($X,$Y,$Width,$Height)
     }elseif($Name -ceq 'SceneCardStatus'){
         $label=New-Object LenovoSceneStatusLabel
         $label.Text=$Text;$label.Font=$Font;$label.ForeColor=$Ink
@@ -21083,10 +21183,9 @@ function Paint-SceneEditorSymbol {
     $hc=[Windows.Forms.SystemInformation]::HighContrast
     $hot=$Button.Enabled -and $Button.ClientRectangle.Contains($Button.PointToClient([Windows.Forms.Cursor]::Position))
     $ink=if($hc){if($Button.Checked){[Drawing.SystemColors]::HighlightText}else{[Drawing.SystemColors]::ControlText}}elseif($hot){[LenovoInteractionPalette]::Hover}elseif($Button.Checked){[LenovoInteractionPalette]::Hover}else{$script:ColorSecondary}
+    $hoverFrame=$hot -and -not $Button.Checked -and -not $hc -and ([Windows.Forms.Control]::MouseButtons -band [Windows.Forms.MouseButtons]::Left) -eq 0
+    [LenovoSceneChoiceSurface]::RoundRadioEdges($Graphics,$Button,$hoverFrame)
     Paint-SceneEditorGlyph -Icon ([string]$Button.Tag) -Graphics $Graphics -Size $Button.ClientSize -Ink $ink -GlyphFactor 1.0
-    if($hot -and -not $Button.Checked -and -not $hc -and ([Windows.Forms.Control]::MouseButtons -band [Windows.Forms.MouseButtons]::Left) -eq 0){
-        [LenovoInteractionPalette]::DrawHoverFrame($Graphics,$Button.ClientRectangle,0)
-    }
     if($Button.Focused -and $Button.Enabled){
         $r=$Button.ClientRectangle;$r.Inflate(-3,-3)
         [Windows.Forms.ControlPaint]::DrawFocusRectangle($Graphics,$r,$ink,$Button.BackColor)
@@ -21203,7 +21302,7 @@ function Add-SceneTargetChoices {
         $hidden=Test-GuidInList -Guid $guidValue -List $script:HiddenEntryGuids
         if($hidden){$label+=' ('+(Get-LocalizedString -Key 'Scenes.HiddenInTargets')+')'}
         $symbol=if($entry.PSObject.Properties['Symbol'] -and $entry.Symbol){[string]$entry.Symbol}else{[string][char]0x2192}
-        $accent=if($entry.PSObject.Properties['Accent'] -and $entry.Accent -is [Drawing.Color]){$entry.Accent}else{$script:ColorSecondary}
+        $accent=Get-SceneEntryAccent $entry
         $Combo.Items.Add((New-SceneTargetChoice -Guid $guidValue -Title $title -Subtitle $displaySubtitle -Label $label -Symbol $symbol -Accent $accent -Hidden ([bool]$hidden)))
     }
     # Keep an unavailable stored identity as a deliberate retain-only option.
@@ -21277,6 +21376,9 @@ function Update-SceneEditorPreview {
     $power=@($state.PowerButtons | Where-Object Checked)
     $state.SelectedPowerAction=if($power.Count -eq 1){[string]$power[0].Tag}else{''}
     $state.PowerHint.Text=Get-LocalizedString -Key $(if($state.SelectedPowerAction -ceq 'Shutdown'){'Scenes.Power.ShutdownHint'}else{'Scenes.Power.RestartHint'})
+    $state.DefaultHint.Text=Get-LocalizedString -Key $(if($default -and $default.Guid){'Scenes.EditorDefaultSetHint'}else{'Scenes.EditorDefaultHint'})
+    $state.ToolTip.SetToolTip($state.DefaultHint,$state.DefaultHint.Text)
+    $state.DefaultHint.AccessibleName=$state.DefaultHint.Text
     $state.ValidatedRecord=Get-SceneEditorValidatedRecord -State $state
     $state.IsDirty=($state.Operation -cne 'Edit' -or (Test-SceneEditorRecordChanged -Record $state.ValidatedRecord -Original $state.Original))
     $state.Save.Enabled=($null -ne $state.ValidatedRecord -and $state.IsDirty -and $selected.Count -eq 1 -and $power.Count -eq 1)
@@ -21289,7 +21391,9 @@ function Update-SceneEditorPreview {
     $state.SelectedLabel.Text=Get-LocalizedString -Key 'Scenes.EditorSelected' -Values @{Symbol=$(if($selected.Count){$selected[0].AccessibleName}else{'—'})}
     $defaultText=if($default){$default.Title+$(if($default.Hidden){' ('+(Get-LocalizedString -Key 'Scenes.EditorHidden')+')'}else{''})}else{'—'}
     $nextText=if($next){$next.Title+$(if($next.Hidden){' ('+(Get-LocalizedString -Key 'Scenes.EditorHidden')+')'}else{''})}else{'—'}
-    Set-SceneCardContent -Card $state.Preview -Title $name -Icon $state.SelectedIcon -DefaultText $defaultText -NextText $nextText -PowerAction $state.SelectedPowerAction -ToolTip $state.ToolTip
+    $defaultAccent=if($default -and $default.Guid){$default.DisplayAccent}else{[Drawing.Color]::Empty}
+    $nextAccent=if($next -and $next.Guid){$next.DisplayAccent}else{[Drawing.Color]::Empty}
+    Set-SceneCardContent -Card $state.Preview -Title $name -Icon $state.SelectedIcon -DefaultText $defaultText -NextText $nextText -PowerAction $state.SelectedPowerAction -ToolTip $state.ToolTip -DefaultAccent $defaultAccent -NextAccent $nextAccent
     foreach($combo in @($state.Default,$state.Next)){
         $fullText=if($combo.SelectedItem){[string]$combo.SelectedItem.Label}else{''}
         $combo.AccessibleDescription=$fullText
@@ -21411,7 +21515,7 @@ function New-SceneEditorForm {
     }
     [void](Add-SceneEditorLabel $body 'SceneEditorDefaultLabel' (Get-LocalizedString -Key 'Scenes.Default') $bold $primary 16 180 358 20)
     $default=New-SceneCombo -Parent $body -Name 'SceneDefaultInput' -Label (Get-LocalizedString -Key 'Scenes.Default') -Y 200 -Font $regular -SubtitleFont $small -GlyphFont $glyphFont
-    [void](Add-SceneEditorLabel $body 'SceneEditorDefaultHint' (Get-LocalizedString -Key 'Scenes.EditorDefaultHint') $small $secondary 16 244 358 16)
+    $defaultHint=Add-SceneEditorLabel $body 'SceneEditorDefaultHint' (Get-LocalizedString -Key 'Scenes.EditorDefaultHint') $small $secondary 16 244 358 16
     [void](Add-SceneEditorLabel $body 'SceneEditorNextLabel' (Get-LocalizedString -Key 'Scenes.Next') $bold $primary 16 268 358 16)
     $next=New-SceneCombo -Parent $body -Name 'SceneNextInput' -Label (Get-LocalizedString -Key 'Scenes.Next') -Y 284 -Font $targetFont -SubtitleFont $small -GlyphFont $glyphFont
     [void](Add-SceneEditorLabel $body 'SceneEditorNextHint' (Get-LocalizedString -Key 'Scenes.EditorNextHint') $small $secondary 16 328 358 16)
@@ -21444,6 +21548,8 @@ function New-SceneEditorForm {
         $radio.Add_Paint({
             param($sender,$eventArgs)
             $scale=$sender.Height/32.0
+            $hot=$sender.Enabled -and $sender.ClientRectangle.Contains($sender.PointToClient([Windows.Forms.Cursor]::Position))
+            [LenovoSceneChoiceSurface]::RoundRadioEdges($eventArgs.Graphics,$sender,$hot)
             $ink=if([Windows.Forms.SystemInformation]::HighContrast){if($sender.Checked){[Drawing.SystemColors]::HighlightText}else{[Drawing.SystemColors]::ControlText}}else{$script:ColorSecondary}
             $saved=$eventArgs.Graphics.Save()
             try {
@@ -21470,12 +21576,16 @@ function New-SceneEditorForm {
         $powerRow.Controls.Add($radio);$powerButtons+=@($radio);$i++
     }
     $powerHint=Add-SceneEditorLabel $body 'SceneEditorPowerHint' '' $small $secondary 16 416 358 16
-    [void](Add-SceneEditorLabel $body 'SceneEditorPreviewTitle' (Get-LocalizedString -Key 'Scenes.EditorPreview') $bold $primary 16 436 142 16)
-    $previewStatus=Add-SceneEditorLabel $body 'SceneCardStatus' '' $small $secondary 162 436 212 16
+    $previewDivider=New-Object Windows.Forms.Panel
+    $previewDivider.Name='SceneEditorPreviewDivider';$previewDivider.Bounds=[Drawing.Rectangle]::new(16,435,358,1)
+    $previewDivider.BackColor=if($hc){[Drawing.SystemColors]::ControlText}else{[Drawing.Color]::FromArgb(52,52,52)}
+    $body.Controls.Add($previewDivider)
+    [void](Add-SceneEditorLabel $body 'SceneEditorPreviewTitle' (Get-LocalizedString -Key 'Scenes.EditorPreview') $bold $primary 16 440 142 16)
+    $previewStatus=Add-SceneEditorLabel $body 'SceneCardStatus' '' $small $secondary 162 440 212 16
     $previewStatus.TextAlign=[Drawing.ContentAlignment]::MiddleRight
     # Exact counterpart of the future/saved card at its persisted span.
     $cardWidth=if($Scene -and [int]$Scene.span -eq 2){[LenovoSceneCardStyle]::WideWidthDesign}else{[LenovoSceneCardStyle]::CompactWidthDesign}
-    $preview=New-SceneCard -Mode Draft -X ([int][Math]::Round((390-$cardWidth)/2.0)) -Y 456 -Width $cardWidth -ToolTip $tip
+    $preview=New-SceneCard -Mode Draft -X ([int][Math]::Round((390-$cardWidth)/2.0)) -Y 458 -Width $cardWidth -ToolTip $tip
     $previewGlyph=$preview.Controls['SceneEditorPreviewGlyph']
     $previewTitle=$preview.Controls['SceneEditorPreviewName']
     $previewDefault=$preview.Controls['SceneEditorPreviewDefault']
@@ -21498,7 +21608,7 @@ function New-SceneEditorForm {
     $close.Bounds=[Drawing.Rectangle]::new(350,7,30,30)
     $header.TabIndex=$body.Controls.Count
     $draftId=if($Operation -ceq 'Edit'){$Scene.id}else{[guid]::NewGuid().ToString('D')}
-    $form.Tag=[pscustomobject]@{DraftId=$draftId;ValidatedRecord=$null;IsDirty=$false;Root=$body;Body=$body;Close=$close;Scale=0;Name=$name;Symbols=$symbols;PowerButtons=$powerButtons;SelectedPowerAction='';PowerHint=$powerHint;PreviewPower=$previewPower;PreviewPowerGlyph=$previewPowerGlyph;SelectedIcon='';SelectedLabel=$selectedLabel;Counter=$counter;Default=$default;Next=$next;Preview=$preview;PreviewStatus=$previewStatus;PreviewTitle=$previewTitle;PreviewGlyph=$previewGlyph;PreviewDefault=$previewDefault;PreviewNext=$previewNext;Save=$save;ToolTip=$tip;Result=$null;Operation=$Operation;Original=$Scene}
+    $form.Tag=[pscustomobject]@{DraftId=$draftId;ValidatedRecord=$null;IsDirty=$false;Root=$body;Body=$body;Close=$close;Scale=0;Name=$name;Symbols=$symbols;PowerButtons=$powerButtons;SelectedPowerAction='';PowerHint=$powerHint;DefaultHint=$defaultHint;PreviewPower=$previewPower;PreviewPowerGlyph=$previewPowerGlyph;SelectedIcon='';SelectedLabel=$selectedLabel;Counter=$counter;Default=$default;Next=$next;Preview=$preview;PreviewStatus=$previewStatus;PreviewTitle=$previewTitle;PreviewGlyph=$previewGlyph;PreviewDefault=$previewDefault;PreviewNext=$previewNext;Save=$save;ToolTip=$tip;Result=$null;Operation=$Operation;Original=$Scene}
     $name.Add_TextChanged({param($sender,$eventArgs) Update-SceneEditorPreview -Form $sender.FindForm()})
     foreach($combo in @($default,$next)){$combo.Add_SelectedIndexChanged({param($sender,$eventArgs) Update-SceneEditorPreview -Form $sender.FindForm()})}
     foreach($radio in @($symbols)+@($powerButtons)){

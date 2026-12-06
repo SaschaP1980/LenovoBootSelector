@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.9 - Final scene visual consolidation (LBS-286)
+
+- Show category dots beside concrete standard and next target values in saved and draft scene cards, sharing existing target color semantics.
+- Harmonize rounded scene choice surfaces, contextual default guidance and Live Preview separation without changing card geometry or native focus behavior.
+- Keep scene execution, firmware, local transactions and application-wide focus redesign unchanged.
+
 ## v2.0.0.8 - Scene editor polish (LBS-286)
 
 - Keep fitting titles at 10pt and render genuine two-line titles at 9pt without changing card geometry.
