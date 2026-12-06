@@ -22,12 +22,15 @@ function New-SceneUiButton {
 }
 
 function New-SceneIconTextAction {
-    param([string]$Text,[string]$Glyph,[int]$X,[int]$Y,[int]$Width)
+    param([string]$Text,[string]$Glyph,[int]$X,[int]$Y,[int]$Width,[int]$Height=28,[switch]$Footer,[switch]$Primary)
     $button=New-Object LenovoSceneActionButton
+    $button.FooterAction=[bool]$Footer;$button.PrimaryAction=[bool]$Primary
     $button.Text=$Text;$button.AccessibleName=$Text;$button.Glyph=$Glyph
     $button.Font=[Drawing.Font]::new('Segoe UI',[single]8.5,[Drawing.FontStyle]::Regular)
-    $button.BackColor=$script:ColorBackground
-    $button.Bounds=[Drawing.Rectangle]::new($X,$Y,$Width,28)
+    $button.BackColor=if($Primary){$script:ColorAccent}elseif($Footer){$script:ColorSurface}else{$script:ColorBackground}
+    $button.ForeColor=$script:ColorPrimary
+    $button.FlatAppearance.BorderColor=[Drawing.Color]::FromArgb(82,82,82)
+    $button.Bounds=[Drawing.Rectangle]::new($X,$Y,$Width,$Height)
     return $button
 }
 
@@ -490,7 +493,7 @@ function New-SceneCard {
         $execute=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Execute') -Glyph 'play' -X 8 -Y 152 -Width ($Width-16)
         $execute.Name='SceneExecuteButton'
         $execute.Enabled=$false;$execute.TabStop=$false;$execute.Cursor=[Windows.Forms.Cursors]::Default
-        $execute.ForeColor=if($hc){[Drawing.SystemColors]::GrayText}else{[Drawing.Color]::FromArgb(146,146,146)}
+        $execute.ForeColor=if($hc){[Drawing.SystemColors]::GrayText}else{[LenovoInteractionPalette]::DisabledText}
         $execute.AccessibleName=$execute.Text+' '+$Scene.name
         $execute.AccessibleDescription=Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'
         if($ToolTip){$ToolTip.SetToolTip($execute,$execute.AccessibleDescription)}
@@ -755,6 +758,11 @@ function Add-SceneEditorLabel {
         $label.Text=$Text;$label.Font=$Font;$label.ForeColor=$Ink
         $label.BackColor=[Drawing.Color]::Transparent
         $label.Bounds=[Drawing.Rectangle]::new($X,$Y,$Width,$Height)
+    }elseif($Name -ceq 'SceneCardStatus'){
+        $label=New-Object LenovoSceneStatusLabel
+        $label.Text=$Text;$label.Font=$Font;$label.ForeColor=$Ink
+        $label.BackColor=[Drawing.Color]::Transparent
+        $label.Bounds=[Drawing.Rectangle]::new($X,$Y,$Width,$Height)
     }else{
         $label=New-Label -Text $Text -Font $Font -ForeColor $Ink -X $X -Y $Y -Width $Width -Height $Height
     }
@@ -765,12 +773,28 @@ function Add-SceneEditorLabel {
     return $label
 }
 
+function Set-SceneEditorSymbolVisual {
+    param([Windows.Forms.RadioButton]$Button)
+    $hc=[Windows.Forms.SystemInformation]::HighContrast
+    $Button.FlatAppearance.BorderSize=if($Button.Checked){1}else{0}
+    $Button.FlatAppearance.BorderColor=if($hc){[Drawing.SystemColors]::Highlight}else{$script:ColorAccent}
+    $Button.BackColor=if($hc){[Drawing.SystemColors]::Control}elseif($Button.Checked){$script:ColorSelectedRow}else{$Button.Parent.BackColor}
+    $Button.Invalidate()
+}
+
 function Paint-SceneEditorSymbol {
     param([Windows.Forms.RadioButton]$Button,[Drawing.Graphics]$Graphics)
     $hc=[Windows.Forms.SystemInformation]::HighContrast
     $hot=$Button.Enabled -and $Button.ClientRectangle.Contains($Button.PointToClient([Windows.Forms.Cursor]::Position))
     $ink=if($hc){if($Button.Checked){[Drawing.SystemColors]::HighlightText}else{[Drawing.SystemColors]::ControlText}}elseif($hot){[LenovoInteractionPalette]::Hover}elseif($Button.Checked){[LenovoInteractionPalette]::Hover}else{$script:ColorSecondary}
     Paint-SceneEditorGlyph -Icon ([string]$Button.Tag) -Graphics $Graphics -Size $Button.ClientSize -Ink $ink -GlyphFactor 1.0
+    if($hot -and -not $Button.Checked -and -not $hc -and ([Windows.Forms.Control]::MouseButtons -band [Windows.Forms.MouseButtons]::Left) -eq 0){
+        [LenovoInteractionPalette]::DrawHoverFrame($Graphics,$Button.ClientRectangle,0)
+    }
+    if($Button.Focused -and $Button.Enabled){
+        $r=$Button.ClientRectangle;$r.Inflate(-3,-3)
+        [Windows.Forms.ControlPaint]::DrawFocusRectangle($Graphics,$r,$ink,$Button.BackColor)
+    }
 }
 
 function Paint-SceneEditorGlyph {
@@ -911,7 +935,7 @@ function Set-SceneSaveButtonVisual {
         $Button.FlatAppearance.MouseOverBackColor=[LenovoInteractionPalette]::PrimaryHover
     }else{
         $Button.BackColor=$script:ColorSurface
-        $Button.ForeColor=[LenovoInteractionPalette]::Disabled
+        $Button.ForeColor=[LenovoInteractionPalette]::DisabledText
         $Button.FlatAppearance.BorderColor=[Drawing.Color]::FromArgb(66,66,66)
         $Button.FlatAppearance.MouseOverBackColor=$Button.BackColor
     }
@@ -963,6 +987,7 @@ function Update-SceneEditorPreview {
     Set-SceneSaveButtonVisual -Button $state.Save
     $status=$state.PreviewStatus
     $status.Text=Get-LocalizedString -Key $(if($state.Operation -cne 'Edit'){'Scenes.CardDraft'}elseif($state.IsDirty){'Scenes.CardDirty'}else{'Scenes.CardUnchanged'})
+    $status.StatusKind=if($state.Operation -cne 'Edit'){'draft'}elseif($state.IsDirty){'dirty'}else{'unchanged'}
     $status.AccessibleName=$status.Text
     $state.ToolTip.SetToolTip($status,$status.Text)
     $state.SelectedLabel.Text=Get-LocalizedString -Key 'Scenes.EditorSelected' -Values @{Symbol=$(if($selected.Count){$selected[0].AccessibleName}else{'—'})}
@@ -1076,7 +1101,9 @@ function New-SceneEditorForm {
         $radio.Add_Paint({param($sender,$eventArgs) Paint-SceneEditorSymbol -Button $sender -Graphics $eventArgs.Graphics})
         $radio.Add_MouseEnter({$this.Invalidate()});$radio.Add_MouseLeave({$this.Invalidate()})
         $tip.SetToolTip($radio,$radio.AccessibleName)
-        $symbolRow.Controls.Add($radio);$symbols+=@($radio);$i++
+        $symbolRow.Controls.Add($radio)
+        Set-SceneEditorSymbolVisual -Button $radio
+        $symbols+=@($radio);$i++
     }
     $selectedLabel=Add-SceneEditorLabel $body 'SceneEditorSelected' '' $small $secondary 16 160 358 14
     $selectedLabel.TextAlign=[Drawing.ContentAlignment]::MiddleCenter
@@ -1127,22 +1154,22 @@ function New-SceneEditorForm {
                 $eventArgs.Graphics.TranslateTransform([single](4*$scale),0)
                 Paint-SceneEditorGlyph -Icon ([string]$sender.Tag).ToLowerInvariant() -Graphics $eventArgs.Graphics -Size ([Drawing.Size]::new([int](32*$scale),$sender.Height)) -Ink $ink
             } finally {$eventArgs.Graphics.Restore($saved)}
-            # A radio indicator, distinct from the power glyph, makes this a
-            # mutually exclusive configuration choice rather than a live action.
-            $g=$eventArgs.Graphics
-            $hc=[Windows.Forms.SystemInformation]::HighContrast
-            $indicatorInk=if($hc){if($sender.Checked){[Drawing.SystemColors]::HighlightText}else{[Drawing.SystemColors]::ControlText}}elseif($sender.Checked){[LenovoInteractionPalette]::Hover}else{$script:ColorSecondary}
-            $diameter=[single](12*$scale)
-            $x=[single]($sender.ClientSize.Width-20*$scale)
-            $y=[single](($sender.ClientSize.Height-$diameter)/2)
-            $pen=[Drawing.Pen]::new($indicatorInk,[single]([Math]::Max(1,$scale)))
-            $brush=[Drawing.SolidBrush]::new($indicatorInk)
-            $saved=$g.Save()
-            try {
-                $g.SmoothingMode=[Drawing.Drawing2D.SmoothingMode]::AntiAlias
-                $g.DrawEllipse($pen,$x,$y,$diameter,$diameter)
-                if($sender.Checked){$g.FillEllipse($brush,($x+3*$scale),($y+3*$scale),([single](6*$scale)),([single](6*$scale)))}
-            } finally {$pen.Dispose();$brush.Dispose();$g.Restore($saved)}
+            # Keep the native exclusive RadioButton state, but render only a
+            # selected check; an unchecked choice has no redundant indicator.
+            if($sender.Checked){
+                $g=$eventArgs.Graphics
+                $hc=[Windows.Forms.SystemInformation]::HighContrast
+                $indicatorInk=if($hc){[Drawing.SystemColors]::HighlightText}else{[LenovoInteractionPalette]::Hover}
+                $x=[single]($sender.ClientSize.Width-20*$scale)
+                $y=[single](($sender.ClientSize.Height-12*$scale)/2)
+                $pen=[Drawing.Pen]::new($indicatorInk,[single]([Math]::Max(1,1.6*$scale)))
+                $saved=$g.Save()
+                try {
+                    $g.SmoothingMode=[Drawing.Drawing2D.SmoothingMode]::AntiAlias
+                    $pen.StartCap=[Drawing.Drawing2D.LineCap]::Round;$pen.EndCap=$pen.StartCap
+                    $g.DrawLines($pen,[Drawing.PointF[]]@([Drawing.PointF]::new($x,$y+6*$scale),[Drawing.PointF]::new($x+4*$scale,$y+10*$scale),[Drawing.PointF]::new($x+12*$scale,$y+2*$scale)))
+                } finally {$pen.Dispose();$g.Restore($saved)}
+            }
         })
         $powerRow.Controls.Add($radio);$powerButtons+=@($radio);$i++
     }
@@ -1164,9 +1191,9 @@ function New-SceneEditorForm {
     $footer.Name='SceneEditorFooter';$footer.Bounds=[Drawing.Rectangle]::new(0,644,390,46)
     $footer.BackColor=if($hc){[Drawing.SystemColors]::Control}else{[Drawing.Color]::FromArgb(16,16,16)}
     $body.Controls.Add($footer)
-    $cancel=New-SceneUiButton -Text (Get-LocalizedString -Key 'Common.Cancel') -X 16 -Y 4 -Width 174 -Height 36
+    $cancel=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Common.Cancel') -Glyph 'x' -X 16 -Y 4 -Width 174 -Height 36 -Footer
     $cancel.Name='SceneEditorCancel';$cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel;$footer.Controls.Add($cancel)
-    $save=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.EditorSave') -X 200 -Y 4 -Width 174 -Height 36 -Primary
+    $save=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.EditorSave') -Glyph 'check' -X 200 -Y 4 -Width 174 -Height 36 -Footer -Primary
     $save.Name='SceneEditorSave';$footer.Controls.Add($save)
     $save.Add_EnabledChanged({Set-SceneSaveButtonVisual -Button $this})
     foreach($button in @($cancel,$save)){$button.UseVisualStyleBackColor=$false}
@@ -1181,8 +1208,12 @@ function New-SceneEditorForm {
     foreach($radio in @($symbols)+@($powerButtons)){
         $radio.Add_CheckedChanged({
             param($sender,$eventArgs)
-            $sender.FlatAppearance.BorderColor=if([Windows.Forms.SystemInformation]::HighContrast){if($sender.Checked){[Drawing.SystemColors]::Highlight}else{[Drawing.SystemColors]::ControlText}}elseif($sender.Checked){$script:ColorAccent}else{[Drawing.Color]::FromArgb(69,69,69)}
-            $sender.Invalidate()
+            if($sender.Parent.Name -ceq 'SceneEditorSymbols'){
+                Set-SceneEditorSymbolVisual -Button $sender
+            }else{
+                $sender.FlatAppearance.BorderColor=if([Windows.Forms.SystemInformation]::HighContrast){if($sender.Checked){[Drawing.SystemColors]::Highlight}else{[Drawing.SystemColors]::ControlText}}elseif($sender.Checked){$script:ColorAccent}else{[Drawing.Color]::FromArgb(69,69,69)}
+                $sender.Invalidate()
+            }
             Update-SceneEditorPreview -Form $sender.FindForm()
         })
     }
