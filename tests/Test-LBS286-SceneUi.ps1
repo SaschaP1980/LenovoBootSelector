@@ -237,6 +237,7 @@ try {
         Assert-Ui ($editor.Tag.Name.MaxLength -eq 40 -and $editor.Tag.Name.BackColor -ne [Drawing.SystemColors]::Window) 'Scene editor dark bounded name input'
         Assert-Ui (@($editor.Tag.Symbols).Count -eq 7 -and @($editor.Tag.Symbols | Where-Object Checked).Count -eq 1 -and $editor.Tag.SelectedIcon -ceq 'none') 'Scene editor exposes seven mutually exclusive native symbols'
         Assert-Ui (-not $editor.Tag.Save.Enabled -and $editor.Tag.Default.SelectedIndex -eq 0 -and $editor.Tag.Next.SelectedIndex -eq -1) 'Scene editor requires explicit next target'
+        Assert-Ui ($editor.Tag.PreviewDefault.DotAccent.IsEmpty -and $editor.Tag.PreviewNext.DotAccent.IsEmpty) 'UX45 keep and unselected values have no category dot'
         $editor.Tag.Name.Text='Gaming'
         Assert-Ui ((Get-UiControl $editor 'SceneEditorCounter').Text -ceq '6 / 40') 'Scene editor counter follows name'
         $symbol=Get-UiControl $editor 'SceneSymbol-game'
@@ -278,6 +279,33 @@ try {
             }
             Assert-Ui ($foundColor -and $foundEye) 'Scene editor closed selector raster shows half-bright category and gray hidden eye'
         } finally {$bitmap.Dispose()}
+        $dotBitmap=[Drawing.Bitmap]::new($editor.Tag.PreviewNext.Width,$editor.Tag.PreviewNext.Height)
+        try{
+            $editor.Tag.PreviewNext.DrawToBitmap($dotBitmap,[Drawing.Rectangle]::new(0,0,$dotBitmap.Width,$dotBitmap.Height))
+            $dotPixels=0
+            for($y=4;$y -lt $dotBitmap.Height-3;$y++){for($x=0;$x -lt 9;$x++){if($dotBitmap.GetPixel($x,$y).ToArgb() -eq $expectedInk.ToArgb()){$dotPixels++}}}
+            Assert-Ui ($dotPixels -ge 5) 'UX45 hidden target category dot in actual draft raster'
+        }finally{$dotBitmap.Dispose()}
+        Assert-Ui ($editor.Tag.PreviewNext.DotAccent -eq $expectedInk -and $editor.Tag.PreviewDefault.DotAccent.IsEmpty) 'UX45 draft uses exact hidden selector color with keep dot-free'
+        $editor.Tag.Default.SelectedIndex=2
+        Assert-Ui ($editor.Tag.PreviewDefault.DotAccent -eq $editor.Tag.Default.SelectedItem.DisplayAccent -and $editor.Tag.DefaultHint.Text -ceq (Get-LocalizedString -Key 'Scenes.EditorDefaultSetHint') -and $editor.Tag.PreviewNext.DotAccent -eq $expectedInk) 'UX45-47 concrete standard adds own dot and contextual hint independently'
+        $editor.Tag.Default.SelectedIndex=0
+        Assert-Ui ($editor.Tag.PreviewDefault.DotAccent.IsEmpty -and $editor.Tag.DefaultHint.Text -ceq (Get-LocalizedString -Key 'Scenes.EditorDefaultHint')) 'UX47 reverting standard clears dot and restores keep guidance'
+        $sep=Get-UiControl $editor 'SceneEditorPreviewDivider'
+        $heading=Get-UiControl $editor 'SceneEditorPreviewTitle'
+        Assert-Ui ($sep.Top -gt $editor.Tag.PowerHint.Bottom -and $heading.Top-$sep.Bottom -ge 4 -and $editor.Tag.Preview.Top -gt $heading.Bottom -and $editor.Tag.Preview.Bottom -lt $editor.Tag.Save.Parent.Top) 'UX48 preview separator and spacing retain complete card and footer'
+        $rounded=@($editor.Tag.Default,$editor.Tag.Next,$symbol,$editor.Tag.PowerButtons[1])
+        $roundedOk=$true
+        if(-not [Windows.Forms.SystemInformation]::HighContrast){
+            foreach($control in $rounded){
+                $bmp=[Drawing.Bitmap]::new($control.Width,$control.Height)
+                try{
+                    $control.DrawToBitmap($bmp,[Drawing.Rectangle]::new(0,0,$bmp.Width,$bmp.Height))
+                    if($bmp.GetPixel(0,0).ToArgb() -ne $control.Parent.BackColor.ToArgb() -or $bmp.GetPixel([int]($bmp.Width/2),0).ToArgb() -eq $control.Parent.BackColor.ToArgb()){$roundedOk=$false}
+                }finally{$bmp.Dispose()}
+            }
+        }
+        Assert-Ui ($roundedOk -and [LenovoSceneChoiceSurface]::RadiusDesign -eq 4 -and $symbol -is [Windows.Forms.RadioButton] -and $editor.Tag.Default -is [LenovoSceneTargetSelector]) 'UX46 native rounded choice corners retain control types'
         Assert-Ui ($editor.Tag.PreviewGlyph.Tag -ceq 'game' -and $editor.Tag.PreviewGlyph.Visible -and $editor.Tag.PreviewTitle.Text -ceq 'Gaming' -and $editor.Tag.Preview.Controls.Count -eq 11 -and $editor.Tag.PreviewGlyph.Width -eq 24) 'Scene editor live preview renders selected symbol and structured title'
         Assert-Ui ($editor.Tag.Preview -is [LenovoScenePreviewCard] -and $editor.Tag.Preview.CornerRadius -eq 6 -and $editor.Tag.PreviewGlyph.Bottom -lt $editor.Tag.Preview.DividerY) 'Scene preview rounded corner and separated glyph geometry'
         Assert-Ui ($editor.Tag.PreviewDefault.Bottom -lt (Get-UiControl $editor 'SceneEditorPreviewNextLabel').Top -and $editor.Tag.PreviewNext.Bottom -lt $editor.Tag.Preview.PowerDividerY -and $editor.Tag.PreviewPowerGlyph.Top -gt $editor.Tag.Preview.PowerDividerY -and $editor.Tag.PreviewNext.Font.Size -gt $editor.Tag.PreviewPower.Font.Size -and -not $editor.Tag.PreviewPower.Font.Bold -and $editor.Tag.PreviewPowerGlyph.Tag -ceq 'restart') 'Scene preview has spaced default and next groups and a distinct power glyph row'
@@ -378,6 +406,23 @@ try {
     $saved=$viewport.Controls[0]
     $savedBounds=@(foreach($k in @('SceneEditorPreviewName','SceneEditorPreviewGlyph','SceneEditorPreviewDefault','SceneEditorPreviewNext','SceneEditorPreviewPower')){$saved.Controls[$k].Bounds.ToString()}) -join '|'
     Assert-Ui ($saved -is [LenovoScenePreviewCard] -and $saved.Size -eq $script:DraftCardBounds -and $savedBounds -ceq $script:DraftCardContentBounds -and $saved.Controls['SceneEditorPreviewPower'].Text -ceq (Get-LocalizedString -Key 'Scenes.Power.Shutdown')) 'UX02 saved and draft share exact content layout and actual power intent'
+    Assert-Ui ($saved.Controls['SceneEditorPreviewDefault'].DotAccent.IsEmpty -and $saved.Controls['SceneEditorPreviewNext'].DotAccent -eq (Get-SceneTargetAccent -Guid $b)) 'UX45 saved card matches draft category and no keep dot'
+    $savedNext=$saved.Controls['SceneEditorPreviewNext']
+    $savedInk=$savedNext.DotAccent
+    $savedBitmap=[Drawing.Bitmap]::new($savedNext.Width,$savedNext.Height)
+    try{
+        $savedNext.DrawToBitmap($savedBitmap,[Drawing.Rectangle]::new(0,0,$savedBitmap.Width,$savedBitmap.Height))
+        $n=0
+        for($y=4;$y -lt $savedBitmap.Height-3;$y++){for($x=0;$x -lt 9;$x++){if($savedBitmap.GetPixel($x,$y).ToArgb() -eq $savedInk.ToArgb()){$n++}}}
+        Assert-Ui ($n -ge 5 -and $savedNext.AccessibleName -ceq $savedNext.Text) 'UX45 saved dot paints actual category without changing accessible text'
+    }finally{$savedBitmap.Dispose()}
+    $entry=$script:CurrentEntries | Where-Object Guid -eq $b | Select-Object -First 1
+    $oldAccent=$entry.Accent
+    try{
+        $entry.Accent=[Drawing.Color]::FromArgb(210,160,40)
+        Update-SceneMainViewLayout -Form $script:Popup
+        Assert-Ui ($viewport.Controls[0].Controls['SceneEditorPreviewNext'].DotAccent -eq (Get-SceneTargetAccent -Guid $b) -and $viewport.Controls[0].Controls['SceneEditorPreviewNext'].DotAccent -ne $savedInk) 'UX45 cached color-only refresh rebuilds card without scene mutation'
+    }finally{$entry.Accent=$oldAccent;Update-SceneMainViewLayout -Form $script:Popup}
     Assert-Ui ($ctx.Scenes[0].icon -ceq 'game') 'Scene editor saves selected symbol without changing identity semantics'
     Assert-Ui ($ctx.Scenes[0].powerAction -ceq 'Shutdown') 'Scene editor saves shutdown intent locally'
     $one=$ctx.Scenes[0].id
@@ -609,6 +654,7 @@ try {
     Update-SceneMainViewLayout -Form $script:Popup
     $missingText=@($viewport.Controls[0].Controls | ForEach-Object {$_.Text}) -join ' '
     Assert-Ui ($missingText.Contains((Get-LocalizedString -Key 'Scenes.TargetNotListed')) -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Scenes[0].nextTarget -ceq $b) 'Missing target preserved and truthfully presented'
+    Assert-Ui ($viewport.Controls[0].Controls['SceneEditorPreviewNext'].DotAccent -eq $script:ColorWarning) 'UX45 missing stored target uses existing warning ink, not fabricated category'
     $before=$ctx.Token
     [void](Set-PopupDpiLayoutScale -Form $script:Popup -Scale 2.5)
     Update-SceneMainViewLayout -Form $script:Popup
@@ -650,6 +696,8 @@ try {
         Complete-SceneEditorDpiLayout -Form $probe -Scale 2.5 -WorkingArea $area
         $icons=@(foreach($op in @('Edit','Duplicate','Delete')){$probe.Tag.Preview.Controls['SceneAction-'+$op]})
         Assert-Ui ($icons[0].Width -eq 70 -and $icons[0].Height -eq 70 -and [Math]::Abs($icons[0].Left+$icons[2].Right-$probe.Tag.Preview.Width) -le 2 -and $icons[2].Bottom -le $probe.Tag.Preview.Height) 'UX13 centered icon group scales to 250 percent'
+        $probe.Tag.Next.SelectedIndex=0
+        Assert-Ui ($probe.Tag.PreviewNext.DotAccent -eq $probe.Tag.Next.SelectedItem.DisplayAccent -and $probe.Tag.Preview.DesignScale -eq 2.5 -and $probe.Tag.PreviewNext.Width -gt 300) 'UX45 target color and scale retained at 250 percent'
         Assert-Ui ($probe.Tag.Preview.Height -eq 460 -and $probe.Tag.PreviewPowerGlyph.Top -gt $probe.Tag.Preview.PowerDividerY -and $probe.Tag.Save.Height -eq 90 -and $probe.Tag.PowerButtons[0].Height -eq 80) 'Scene editor preview and footer preserve scaled spacing at 250 percent'
         Assert-Ui ($probe.ClientSize.Height -le $area.Height -and $probe.ClientSize.Width -le $area.Width -and $probe.Tag.Root.AutoScroll -and $probe.Tag.Root.AutoScrollMinSize.Height -eq 1725 -and $probe.Tag.Preview.CornerRadius -eq 15 -and $probe.Tag.Name.Parent.Width -eq 895 -and $probe.Tag.Name.Left -ge 15) 'Scene editor 250 percent layout retains scroll access on constrained work area'
     } finally {$probe.Dispose()}
@@ -676,6 +724,10 @@ try {
     $probe=New-SceneEditorForm -Operation Create -Scene $null
     try {
         Assert-Ui ((Get-LocalizedString -Key 'Scenes.SettingsNavigation') -ceq 'Einstellungen' -and (Get-LocalizedString -Key 'Scenes.Action.Edit') -ceq 'Szene bearbeiten' -and (Get-LocalizedString -Key 'Scenes.Action.Duplicate') -ceq 'Szene duplizieren' -and (Get-LocalizedString -Key 'Scenes.Action.Delete') -ceq 'Szene löschen') 'UX13 and UX15 full German icon and status labels'
+        Assert-Ui ($probe.Tag.DefaultHint.Text -ceq 'Das bisherige Standard-Startziel bleibt erhalten.') 'UX47 localized German keep hint'
+        $probe.Tag.Default.SelectedIndex=1
+        Assert-Ui ($probe.Tag.DefaultHint.Text -ceq 'Setzt beim Ausführen den dauerhaften Standard.') 'UX47 localized German concrete hint'
+        $probe.Tag.Default.SelectedIndex=0
         Assert-Ui ($probe.Text -ceq 'Szene erstellen' -and $probe.Tag.Save.Text -ceq 'Speichern' -and $probe.Tag.Default.SelectedItem.Label -ceq 'Unverändert lassen' -and (Get-UiControl $probe 'SceneEditorOptional').Text -ceq 'Optional') 'Scene editor German approved terminology'
     } finally {$probe.Dispose()}
     Update-SceneMainViewLayout -Form $script:Popup
@@ -694,8 +746,8 @@ try {
     $script:Popup.Hide();$script:Popup.Show();[Windows.Forms.Application]::DoEvents()
     Assert-Ui ($script:ActiveMainView -ceq 'BootScenes' -and $panel.Visible) 'Hide and reopen retain session view'
     Assert-Ui ((Get-UiControl $script:Popup 'SceneFirstButton').Text -ceq 'Erste Szene erstellen') 'German CTA contains no plus'
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/194"
-    if($script:checks -ne 194){exit 1}
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/208"
+    if($script:checks -ne 208){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)

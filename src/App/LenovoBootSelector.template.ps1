@@ -2357,6 +2357,78 @@ public sealed class LenovoScenePreviewCard : Panel
     }
 }
 
+// Scene-specific rounded selection surfaces; focus and selection admission
+// stay with the existing native controls. Popup list rows remain rectangular.
+public static class LenovoSceneChoiceSurface
+{
+    public const int RadiusDesign=4;
+    private static GraphicsPath Path(Rectangle b,float radius) {
+        float w=Math.Max(1,b.Width-1),h=Math.Max(1,b.Height-1);
+        float d=Math.Min(Math.Min(w,h),Math.Max(1,radius*2));
+        float x=b.Left,y=b.Top;
+        var p=new GraphicsPath();
+        p.AddArc(x,y,d,d,180,90); p.AddArc(x+w-d,y,d,d,270,90);
+        p.AddArc(x+w-d,y+h-d,d,d,0,90); p.AddArc(x,y+h-d,d,d,90,90); p.CloseFigure();
+        return p;
+    }
+    public static void PaintField(Graphics g,Rectangle bounds,Color background,Color fill,Color border,float scale) {
+        var state=g.Save();
+        try {
+            using(var bg=new SolidBrush(background)) g.FillRectangle(bg,bounds);
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var path=Path(bounds,RadiusDesign*scale)) {
+                using(var brush=new SolidBrush(fill)) g.FillPath(brush,path);
+                using(var pen=new Pen(border)) g.DrawPath(pen,path);
+            }
+        }finally{g.Restore(state);}
+    }
+    // Preserve native radio painting, text, focus cues and pressed/checked
+    // state; change only the outside corners and perimeter.
+    public static void RoundRadioEdges(Graphics g,RadioButton radio,bool hover) {
+        if(SystemInformation.HighContrast || radio.Parent==null) return;
+        var state=g.Save();
+        try {
+            Rectangle b=radio.ClientRectangle;
+            using(var path=Path(b,RadiusDesign*radio.Height/32f)) {
+                g.SetClip(path,CombineMode.Exclude);
+                using(var bg=new SolidBrush(radio.Parent.BackColor)) g.FillRectangle(bg,b);
+                g.Restore(state); state=g.Save();
+                if(radio.FlatAppearance.BorderSize>0 || hover) {
+                    g.SmoothingMode=SmoothingMode.AntiAlias;
+                    Color border=radio.Checked?radio.FlatAppearance.BorderColor: hover?LenovoInteractionPalette.Hover:radio.FlatAppearance.BorderColor;
+                    using(var pen=new Pen(border)) g.DrawPath(pen,path);
+                }
+            }
+        }finally{g.Restore(state);}
+    }
+}
+
+// One target-value renderer shared by saved and draft scene cards. The
+// native label's full Text and accessibility remain authoritative.
+public sealed class LenovoSceneTargetValueLabel : Label
+{
+    private Color dotAccent=Color.Empty;
+    public Color DotAccent { get { return dotAccent; } set { dotAccent=value; Invalidate(); } }
+    public LenovoSceneTargetValueLabel() {
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        AutoSize=false; AutoEllipsis=true; UseMnemonic=false; TextAlign=ContentAlignment.MiddleLeft;
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        if(dotAccent.IsEmpty) { base.OnPaint(e); return; }
+        var card=Parent as LenovoScenePreviewCard;
+        double scale=card==null?1:card.DesignScale;
+        int side=Math.Max(1,(int)Math.Round(8*scale)), gap=Math.Max(1,(int)Math.Round(5*scale));
+        Color ink=SystemInformation.HighContrast?SystemColors.WindowText:dotAccent;
+        var state=e.Graphics.Save();
+        try {
+            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var brush=new SolidBrush(ink)) e.Graphics.FillEllipse(brush,0,(Height-side)/2f,side,side);
+        }finally{e.Graphics.Restore(state);}
+        TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(side+gap,0,Math.Max(1,Width-side-gap),Height),
+            ForeColor,TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+    }
+}
+
 public sealed class LenovoSceneTargetChoice
 {
     public string Guid { get; set; }
@@ -2366,14 +2438,13 @@ public sealed class LenovoSceneTargetChoice
     public string Symbol { get; set; }
     public Color Accent { get; set; }
     public bool Hidden { get; set; }
-    public Color DisplayAccent {
-        get {
-            if (!Hidden) return Accent;
-            return Color.FromArgb((int)Math.Round(Accent.R * 0.5, MidpointRounding.AwayFromZero),
-                (int)Math.Round(Accent.G * 0.5, MidpointRounding.AwayFromZero),
-                (int)Math.Round(Accent.B * 0.5, MidpointRounding.AwayFromZero));
-        }
+    public static Color ResolveDisplayAccent(Color accent,bool hidden) {
+        if (!hidden) return accent;
+        return Color.FromArgb((int)Math.Round(accent.R * 0.5, MidpointRounding.AwayFromZero),
+            (int)Math.Round(accent.G * 0.5, MidpointRounding.AwayFromZero),
+            (int)Math.Round(accent.B * 0.5, MidpointRounding.AwayFromZero));
     }
+    public Color DisplayAccent { get { return ResolveDisplayAccent(Accent,Hidden); } }
     public override string ToString() { return Label ?? String.Empty; }
 }
 
@@ -2488,7 +2559,9 @@ public sealed class LenovoSceneTargetSelector : Button
             (chosen ? SelectedSurface : hover ? LenovoInteractionPalette.ButtonHoverSurface(BackColor) : BackColor);
         Color ink=hc ? ((chosen || hover) ? SystemColors.HighlightText : SystemColors.WindowText) : PrimaryInk;
         Color secondary=hc ? ink : SecondaryInk;
-        using (var brush=new SolidBrush(surface)) g.FillRectangle(brush,b);
+        Color border=hc?SystemColors.WindowText:(focus?Color.FromArgb(184,184,184):hover?LenovoInteractionPalette.Hover:Color.FromArgb(80,80,80));
+        if(field && !hc) LenovoSceneChoiceSurface.PaintField(g,b,Parent==null?BackColor:Parent.BackColor,surface,border,Height/42f);
+        else using (var brush=new SolidBrush(surface)) g.FillRectangle(brush,b);
         if (chosen) using (var brush=new SolidBrush(hc ? SystemColors.HighlightText : AccentColor))
             g.FillRectangle(brush,b.Left,b.Top,U(3),b.Height);
         LenovoSceneTargetChoice item=index>=0 && index<items.Count ? items[index] : null;
@@ -2529,8 +2602,7 @@ public sealed class LenovoSceneTargetSelector : Button
             }
         }
         if (field || focus) {
-            Color border=hc?SystemColors.WindowText:(focus?Color.FromArgb(184,184,184):hover?LenovoInteractionPalette.Hover:Color.FromArgb(80,80,80));
-            using (var pen=new Pen(border)) g.DrawRectangle(pen,b.Left,b.Top,Math.Max(0,b.Width-1),Math.Max(0,b.Height-1));
+            if(!field || hc) using (var pen=new Pen(border)) g.DrawRectangle(pen,b.Left,b.Top,Math.Max(0,b.Width-1),Math.Max(0,b.Height-1));
             if (focus) ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(b,-U(3),-U(3)),ink,surface);
         }
     }
