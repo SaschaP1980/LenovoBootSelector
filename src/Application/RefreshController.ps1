@@ -63,6 +63,9 @@ function Apply-BackgroundRefreshResult {
 
     if ($requestedStorage -and $Result.StorageContext) {
         $script:StorageContext = $Result.StorageContext
+        # Bind storage to this exact completed read; the earlier manager time
+        # conservatively bounds the age of the later storage observation.
+        $script:SceneStorageObservation = [pscustomobject]@{Context=$script:StorageContext;ObservedUtc=$Result.ManagerObservedUtc}
     }
 
     $state = Get-FirmwareBootState -UseExistingCache

@@ -76,6 +76,35 @@ function Get-LocalizationCatalogCore {
             'Scenes.Mode.Done' = 'Done'
             'Scenes.Mode.Heading' = 'Edit scenes'
             'Scenes.Execute' = 'Execute'
+            'Scenes.Readiness.Action' = 'Review: {Status}'
+            'Scenes.Readiness.Title' = 'Scene preview — read only'
+            'Scenes.Readiness.State.Available' = 'Ready'
+            'Scenes.Readiness.State.Checking' = 'Checking'
+            'Scenes.Readiness.State.Unavailable' = 'Blocked'
+            'Scenes.Readiness.State.Unknown' = 'Unknown'
+            'Scenes.Readiness.State.Invalid' = 'Invalid'
+            'Scenes.Readiness.Reason.Ready' = 'The observed state supports this saved plan. This is not execution approval or a guarantee of boot success.'
+            'Scenes.Readiness.Reason.Busy' = 'A system operation or refresh is active. Review again when it has finished.'
+            'Scenes.Readiness.Reason.SystemUnavailable' = 'System functions are not ready or need setup, repair or reinitialization.'
+            'Scenes.Readiness.Reason.EvidenceUnknown' = 'Current protected evidence could not be reconciled. Use Refresh to obtain a new observation.'
+            'Scenes.Readiness.Reason.StaleEvidence' = 'The observed system state is too old. Refresh and review again.'
+            'Scenes.Readiness.Reason.WriterUnknown' = 'Protected boot-writer or snapshot evidence could not be confirmed.'
+            'Scenes.Readiness.Reason.CurrentStateUnknown' = 'The current default or next boot state is not verified.'
+            'Scenes.Readiness.Reason.TargetMissing' = 'A saved target identity is missing from the verified inventory.'
+            'Scenes.Readiness.Reason.TargetAmbiguous' = 'The saved target identity is ambiguous.'
+            'Scenes.Readiness.Reason.TargetUnauthorized' = 'A saved target is not in the protected allowlist.'
+            'Scenes.Readiness.Reason.UsbUnavailable' = 'No USB boot candidate was confirmed.'
+            'Scenes.Readiness.Reason.StorageUnknown' = 'USB evidence is unavailable, stale or ambiguous. A generic firmware target is not a physical disk identity.'
+            'Scenes.Readiness.Reason.InvalidScene' = 'The saved scene is invalid.'
+            'Scenes.Readiness.Reason.LibraryChanged' = 'The saved library changed. Close this preview and select the scene again.'
+            'Scenes.Readiness.Observed' = 'Firmware observation: {Time}'
+            'Scenes.Readiness.NoObservation' = 'No current verified firmware observation'
+            'Scenes.Readiness.Current' = 'Current'
+            'Scenes.Readiness.Planned' = 'Planned'
+            'Scenes.Readiness.Power.Restart' = 'Would restart Windows only during future verified execution.'
+            'Scenes.Readiness.Power.Shutdown' = 'Would shut down Windows; the next target applies on the next power-on.'
+            'Scenes.Readiness.ReadOnly' = 'Nothing is applied here. Closing has no side effects. Refresh only reads system evidence; review the new snapshot afterwards.'
+            'Scenes.Readiness.Refresh' = 'Refresh evidence'
             'Scenes.Create' = 'Create scene'
             'Scenes.Edit' = 'Edit'
             'Scenes.Duplicate' = 'Copy'
@@ -111,7 +140,7 @@ function Get-LocalizationCatalogCore {
             'Scenes.HiddenInTargets' = 'hidden in Boot Targets'
             'Scenes.SelectedView' = 'Selected view'
             'Scenes.SettingsNavigation' = 'Settings'
-            'Scenes.ExecutionUnavailable' = 'Scenes can be configured and saved. Running scenes is not available yet.'
+            'Scenes.ExecutionUnavailable' = 'Scenes can be configured, saved and reviewed. Running scenes is not available yet.'
             'Scenes.DeleteConfirm' = 'Delete scene “{Name}”? Only this saved scene is removed.'
             'Scenes.UiHeading' = 'User interface'
             'Scenes.StartupView' = 'Startup view'
@@ -707,6 +736,35 @@ function Get-LocalizationCatalogCore {
             'Scenes.Mode.Done' = 'Fertig'
             'Scenes.Mode.Heading' = 'Szenen bearbeiten'
             'Scenes.Execute' = 'Ausführen'
+            'Scenes.Readiness.Action' = 'Prüfen: {Status}'
+            'Scenes.Readiness.Title' = 'Szenenvorschau – nur Prüfung'
+            'Scenes.Readiness.State.Available' = 'Bereit'
+            'Scenes.Readiness.State.Checking' = 'Prüfung'
+            'Scenes.Readiness.State.Unavailable' = 'Blockiert'
+            'Scenes.Readiness.State.Unknown' = 'Unklar'
+            'Scenes.Readiness.State.Invalid' = 'Ungültig'
+            'Scenes.Readiness.Reason.Ready' = 'Der beobachtete Zustand unterstützt diesen gespeicherten Plan. Das ist keine Ausführungsfreigabe und keine Garantie für einen erfolgreichen Start.'
+            'Scenes.Readiness.Reason.Busy' = 'Ein Systemvorgang oder eine Aktualisierung läuft. Prüfe danach erneut.'
+            'Scenes.Readiness.Reason.SystemUnavailable' = 'Die Systemfunktionen sind nicht bereit oder müssen eingerichtet, repariert oder neu initialisiert werden.'
+            'Scenes.Readiness.Reason.EvidenceUnknown' = 'Der aktuelle geschützte Nachweis konnte nicht abgeglichen werden. Aktualisiere den Zustand für eine neue Beobachtung.'
+            'Scenes.Readiness.Reason.StaleEvidence' = 'Der beobachtete Systemzustand ist zu alt. Aktualisiere ihn und prüfe erneut.'
+            'Scenes.Readiness.Reason.WriterUnknown' = 'Geschützte Schreibvorgangs- oder Snapshot-Nachweise konnten nicht bestätigt werden.'
+            'Scenes.Readiness.Reason.CurrentStateUnknown' = 'Das aktuelle Standard- oder nächste Startziel ist nicht bestätigt.'
+            'Scenes.Readiness.Reason.TargetMissing' = 'Ein gespeichertes Startziel fehlt im bestätigten Bestand.'
+            'Scenes.Readiness.Reason.TargetAmbiguous' = 'Die Identität des gespeicherten Startziels ist mehrdeutig.'
+            'Scenes.Readiness.Reason.TargetUnauthorized' = 'Ein gespeichertes Startziel fehlt in der geschützten Zulassungsliste.'
+            'Scenes.Readiness.Reason.UsbUnavailable' = 'Kein USB-Startkandidat wurde bestätigt.'
+            'Scenes.Readiness.Reason.StorageUnknown' = 'Der USB-Nachweis fehlt, ist veraltet oder mehrdeutig. Ein generisches Firmwareziel ist keine physische Laufwerksidentität.'
+            'Scenes.Readiness.Reason.InvalidScene' = 'Die gespeicherte Szene ist ungültig.'
+            'Scenes.Readiness.Reason.LibraryChanged' = 'Die Szenenbibliothek wurde geändert. Schließe die Vorschau und wähle die Szene erneut.'
+            'Scenes.Readiness.Observed' = 'Firmware-Beobachtung: {Time}'
+            'Scenes.Readiness.NoObservation' = 'Keine aktuelle bestätigte Firmware-Beobachtung'
+            'Scenes.Readiness.Current' = 'Aktuell'
+            'Scenes.Readiness.Planned' = 'Vorgesehen'
+            'Scenes.Readiness.Power.Restart' = 'Windows würde erst bei einer späteren verifizierten Ausführung neu starten.'
+            'Scenes.Readiness.Power.Shutdown' = 'Windows würde herunterfahren; das nächste Startziel gilt beim nächsten Einschalten.'
+            'Scenes.Readiness.ReadOnly' = 'Hier wird nichts angewendet. Schließen hat keine Nebenwirkungen. Aktualisieren liest nur Systemnachweise; prüfe danach die neue Beobachtung.'
+            'Scenes.Readiness.Refresh' = 'Nachweise aktualisieren'
             'Scenes.Create' = 'Szene erstellen'
             'Scenes.Edit' = 'Ändern'
             'Scenes.Duplicate' = 'Kopie'
@@ -742,7 +800,7 @@ function Get-LocalizationCatalogCore {
             'Scenes.HiddenInTargets' = 'in Startziele ausgeblendet'
             'Scenes.SelectedView' = 'Ausgewählte Ansicht'
             'Scenes.SettingsNavigation' = 'Einstellungen'
-            'Scenes.ExecutionUnavailable' = 'Szenen können konfiguriert und gespeichert werden. Das Ausführen von Szenen ist noch nicht verfügbar.'
+            'Scenes.ExecutionUnavailable' = 'Szenen können konfiguriert, gespeichert und geprüft werden. Das Ausführen von Szenen ist noch nicht verfügbar.'
             'Scenes.DeleteConfirm' = 'Szene „{Name}“ löschen? Nur diese gespeicherte Szene wird entfernt.'
             'Scenes.UiHeading' = 'Benutzeroberfläche'
             'Scenes.StartupView' = 'Startansicht'
@@ -2035,6 +2093,130 @@ function Resolve-SceneTargetCore {
     if ($matches.Count -eq 1) { return [pscustomobject]@{Status='Present';Entry=$matches[0]} }
     if ($matches.Count -gt 1) { return [pscustomobject]@{Status='Ambiguous';Entry=$null} }
     return [pscustomobject]@{Status='Missing';Entry=$null}
+}
+
+# Existing firmware parsing owns description resolution. Detect duplicate
+# GUID records before consuming its intentionally keyed description map.
+function Test-SceneInventoryIdentityCore {
+    param([AllowEmptyString()][string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
+    $seen=@{}
+    foreach ($line in ($Text -split '\r?\n')) {
+        if ($line -match '^\s*(identifier|Bezeichner)\s+') {
+            $guid=Parse-GuidFromLine $line
+            if (-not $guid -or $seen.ContainsKey($guid)) { return $false }
+            $seen[$guid]=$true
+        }
+    }
+    return ($seen.Count -gt 0)
+}
+
+# LBS-286 Part 3: pure snapshot planning, never an execution or authorization route.
+# The caller owns protected observations. A ready snapshot is not consent.
+function Test-SceneObservationAgeCore {
+    param($ObservedUtc,[datetime]$NowUtc,[int]$MaximumSeconds=30)
+    if ($null -eq $ObservedUtc) { return $false }
+    try {
+        $observed=if ($ObservedUtc -is [datetime]) { $ObservedUtc.ToUniversalTime() } else { [datetime]::Parse([string]$ObservedUtc,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() }
+        $age=($NowUtc.ToUniversalTime()-$observed).TotalSeconds
+        return ($age -ge 0 -and $age -le $MaximumSeconds)
+    } catch { return $false }
+}
+
+function Resolve-SceneReadinessTargetCore {
+    param([string]$Guid,$Facts,[datetime]$NowUtc)
+    $resolved=Resolve-SceneTargetCore -Entries @($Facts.Entries) -Guid $Guid
+    if ($resolved.Status -ceq 'Missing') { return 'TargetMissing' }
+    if ($resolved.Status -cne 'Present') { return 'TargetAmbiguous' }
+    $allowed=@($Facts.AllowedGuids | Where-Object { [string]$_ -ieq $Guid })
+    if ($allowed.Count -ne 1) { return $(if ($allowed.Count -eq 0) {'TargetUnauthorized'} else {'TargetAmbiguous'}) }
+    # The generic USB firmware entry is not a physical disk identifier.
+    # Require a fresh, unambiguous storage observation without claiming mapping.
+    if ([string]$resolved.Entry.RawDescription -ceq 'USB HDD') {
+        if (-not (Test-SceneObservationAgeCore $Facts.StorageUtc $NowUtc)) { return 'StorageUnknown' }
+        if ($Facts.UsbResolution -cin @('None','Medium')) { return 'UsbUnavailable' }
+        if ($Facts.UsbResolution -cne 'Candidate' -or $Facts.UsbCandidateCount -ne 1 -or $Facts.UsbDiskCount -ne 1) { return 'StorageUnknown' }
+    } elseif ([string]$resolved.Entry.RawDescription -cin @('USB FDD','USB CD')) {
+        return 'StorageUnknown'
+    }
+    return 'Ready'
+}
+
+function New-SceneReadinessPlanCore {
+    param($Record,$Facts,[datetime]$NowUtc=[datetime]::UtcNow)
+    # Copy canonical record values; never return mutable source record/entry references.
+    $plan=[pscustomobject][ordered]@{
+        Readiness='Unknown';Reason='EvidenceUnknown';SceneId='';Name='';DefaultIntent=''
+        IntendedDefaultGuid=$null;NextGuid=$null;PowerAction=''
+        CurrentDefaultKind='Unknown';CurrentDefaultGuid=$null
+        CurrentNextKind='Unknown';CurrentNextGuid=$null
+        ObservedUtc=$null;EvaluatedUtc=$NowUtc.ToUniversalTime();SnapshotKind='Cached';SnapshotToken=''
+    }
+    try { $scene=ConvertTo-SceneRecordCore $Record } catch {
+        $plan.Readiness='Invalid';$plan.Reason='InvalidScene';return $plan
+    }
+    $plan.SceneId=[string]$scene.id;$plan.Name=[string]$scene.name
+    $plan.DefaultIntent=[string]$scene.defaultIntent;$plan.IntendedDefaultGuid=$scene.defaultTarget
+    $plan.NextGuid=[string]$scene.nextTarget;$plan.PowerAction=[string]$scene.powerAction
+    if (-not $Facts) { return $plan }
+    if ($Facts.SnapshotKind -ceq 'Protected') { $plan.SnapshotKind='Protected' }
+    if ($Facts.Busy -eq $true -or $Facts.CapabilityState -cin @('Busy','Checking')) {
+        $plan.Readiness='Checking';$plan.Reason='Busy';return $plan
+    }
+    if ($Facts.CapabilityState -cin @('SetupRequired','RepairRequired','ReinitializeRequired')) {
+        $plan.Readiness='Unavailable';$plan.Reason='SystemUnavailable';return $plan
+    }
+    if ($Facts.CapabilityState -cne 'Ready' -or $Facts.FirmwareVerified -isnot [bool] -or -not $Facts.FirmwareVerified -or
+        $Facts.DriftVerified -isnot [bool] -or -not $Facts.DriftVerified -or $Facts.LastRefresh -ceq 'error') { return $plan }
+    foreach ($time in @($Facts.ReadinessUtc,$Facts.EntriesUtc,$Facts.ManagerUtc)) {
+        if (-not (Test-SceneObservationAgeCore $time $NowUtc)) { $plan.Reason='StaleEvidence';return $plan }
+    }
+    if ($plan.SnapshotKind -ceq 'Protected' -and ($Facts.WriterVerified -isnot [bool] -or -not $Facts.WriterVerified)) {
+        $plan.Reason='WriterUnknown';return $plan
+    }
+    $plan.ObservedUtc=$Facts.ManagerUtc
+    if ($Facts.DefaultVerified -is [bool] -and $Facts.DefaultVerified -and (Test-SceneObservationAgeCore $Facts.DefaultUtc $NowUtc)) {
+        if ($Facts.DefaultEvidence -ceq 'none' -and -not $Facts.CurrentDefaultGuid) { $plan.CurrentDefaultKind='None' }
+        elseif ($Facts.DefaultEvidence -ceq 'configured' -and $Facts.CurrentDefaultGuid) {
+            $current=@($Facts.Entries | Where-Object { [string]$_.Guid -ieq [string]$Facts.CurrentDefaultGuid })
+            $allowed=@($Facts.AllowedGuids | Where-Object { [string]$_ -ieq [string]$Facts.CurrentDefaultGuid })
+            if ($current.Count -eq 1 -and $allowed.Count -eq 1) {
+                $plan.CurrentDefaultKind='Value';$plan.CurrentDefaultGuid=[string]$Facts.CurrentDefaultGuid
+            }
+        }
+    }
+    if ($Facts.NextVerified -is [bool] -and $Facts.NextVerified) {
+        if (-not $Facts.CurrentNextGuid) { $plan.CurrentNextKind='FirmwareOrder' }
+        else {
+            $current=@($Facts.Entries | Where-Object { [string]$_.Guid -ieq [string]$Facts.CurrentNextGuid })
+            $allowed=@($Facts.AllowedGuids | Where-Object { [string]$_ -ieq [string]$Facts.CurrentNextGuid })
+            if ($current.Count -eq 1 -and $allowed.Count -eq 1) {
+                $plan.CurrentNextKind='Value';$plan.CurrentNextGuid=[string]$Facts.CurrentNextGuid
+            }
+        }
+    }
+    if ($plan.CurrentDefaultKind -ceq 'Unknown' -or $plan.CurrentNextKind -ceq 'Unknown') { $plan.Reason='CurrentStateUnknown';return $plan }
+    if ($scene.defaultIntent -ceq 'KeepUnchanged') { $plan.IntendedDefaultGuid=$plan.CurrentDefaultGuid }
+    $targets=@($scene.nextTarget)
+    if ($scene.defaultIntent -ceq 'SetTarget') { $targets+=@($scene.defaultTarget) }
+    foreach ($target in $targets) {
+        $result=Resolve-SceneReadinessTargetCore -Guid $target -Facts $Facts -NowUtc $NowUtc
+        if ($result -cne 'Ready') {
+            $plan.Reason=$result
+            if ($result -cin @('TargetMissing','TargetUnauthorized','UsbUnavailable')) { $plan.Readiness='Unavailable' }
+            return $plan
+        }
+    }
+    # Binding for future comparison only. Never reuse this token as admission,
+    # consent, or evidence that a boot target will actually boot.
+    if (-not $Facts.EvidenceToken -or -not $Facts.LibraryToken) { return $plan }
+    $plan.SnapshotToken=ConvertTo-Json -Compress -Depth 6 -InputObject ([ordered]@{
+        record=$scene;library=[string]$Facts.LibraryToken;evidence=[string]$Facts.EvidenceToken
+        defaultKind=$plan.CurrentDefaultKind;default=$plan.CurrentDefaultGuid
+        nextKind=$plan.CurrentNextKind;next=$plan.CurrentNextGuid
+    })
+    $plan.Readiness='Available';$plan.Reason='Ready'
+    return $plan
 }
 
 # LBS-143: pure, fail-closed boot ownership decision core.
@@ -4628,6 +4810,7 @@ public sealed class LenovoSceneActionButton : Button
                     case "plus": e.Graphics.DrawLine(pen,3,8,13,8); e.Graphics.DrawLine(pen,8,3,8,13); break;
                     case "check": e.Graphics.DrawLines(pen,new PointF[]{new PointF(2,8),new PointF(6,12),new PointF(14,4)}); break;
                     case "play": e.Graphics.DrawPolygon(pen,new PointF[]{new PointF(4,2),new PointF(13,8),new PointF(4,14)}); break;
+                    case "inspect": e.Graphics.DrawEllipse(pen,2,2,8,8); e.Graphics.DrawLine(pen,9,9,14,14); break;
                     case "x": e.Graphics.DrawLine(pen,3,3,13,13); e.Graphics.DrawLine(pen,13,3,3,13); break;
                 }
             }
@@ -5391,7 +5574,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.0.9'
+$script:AppVersion = '2.0.0.10'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -5411,6 +5594,7 @@ $script:NextBootFirmwareReadVerified = $false
 $script:LastStatusText = ''
 $script:ExitRequested = $false
 $script:StorageContext = $null
+$script:SceneStorageObservation = $null
 $script:AutostartCheckbox = $null
 $script:AutostartTextLabel = $null
 $script:AutostartMenuItem = $null
@@ -13500,6 +13684,54 @@ function Get-RestartReadbackEvidence {
     [pscustomobject]@{Guid=$state.SelectedGuid;DisplayOrder=@($state.DisplayOrder);OriginStamp=[string]$Result.RestartOriginStamp;ObservedUtc=$utc;ManagerText=$manager;EntriesText=$entries;ManagerHash=[string]$Result.ManagerObservedHash;EntriesHash=[string]$Result.EntriesObservedHash;EntriesUtc=[datetime]::ParseExact([string]$Result.EntriesObservedUtc,'o',[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()}
 }
 
+# LBS-286 Part 3: observe existing protected state; never start a task.
+# These observations are for a read-only plan, not restart admission evidence.
+function Read-SceneProtectedPlanningObservation {
+    param([string]$ManagerHash,[string]$EntriesHash)
+    $meta=Get-TaskBrokerMetadata
+    if (-not $meta -or -not (Test-TaskBrokerMetadataCompatible)) { throw 'Scene planning metadata unavailable.' }
+    $metadataText=Read-TaskBrokerTextFile -Path $script:TaskBrokerMetadataPath
+    $live=$metadataText | ConvertFrom-Json
+    if (-not (Test-TaskBrokerMetadataContract -Metadata $live) -or
+        (ConvertTo-Json -Compress -Depth 12 -InputObject $live) -cne (ConvertTo-Json -Compress -Depth 12 -InputObject $meta)) {
+        throw 'Scene planning metadata changed.'
+    }
+    $before=Get-RestartWriterFingerprint
+    $manager=Read-TaskBrokerTextFile -Path ([string]$meta.managerFile)
+    $entries=Read-TaskBrokerTextFile -Path ([string]$meta.firmwareFile)
+    if (-not (Test-SystemStatusObservationMatch $manager $ManagerHash) -or -not (Test-SystemStatusObservationMatch $entries $EntriesHash)) {
+        throw 'Scene planning snapshots changed.'
+    }
+    # Reuse the canonical default reader. It publishes status-only observation
+    # fields; restore the caller's existing status snapshot after our reads.
+    $previousKind=$script:SystemStatusDefaultEvidence
+    $previousUtc=$script:SystemStatusDefaultObservedUtc
+    try {
+        $default=Get-TaskBrokerDefaultTargetGuid
+        $kind=$script:SystemStatusDefaultEvidence
+        $observed=$script:SystemStatusDefaultObservedUtc
+        $second=Get-TaskBrokerDefaultTargetGuid
+        if ([string]$second -cne [string]$default -or $kind -cne $script:SystemStatusDefaultEvidence) {
+            throw 'Scene planning default observation changed.'
+        }
+    } finally {
+        $script:SystemStatusDefaultEvidence=$previousKind
+        $script:SystemStatusDefaultObservedUtc=$previousUtc
+    }
+    $after=Get-RestartWriterFingerprint
+    if ($before.Fingerprint -cne $after.Fingerprint -or $before.Origin -cne $after.Origin -or
+        (Read-TaskBrokerTextFile -Path $script:TaskBrokerMetadataPath) -cne $metadataText -or
+        -not (Test-SystemStatusObservationMatch (Read-TaskBrokerTextFile -Path ([string]$meta.managerFile)) $ManagerHash) -or
+        -not (Test-SystemStatusObservationMatch (Read-TaskBrokerTextFile -Path ([string]$meta.firmwareFile)) $EntriesHash)) {
+        throw 'Scene planning evidence changed during observation.'
+    }
+    return [pscustomobject]@{
+        DefaultGuid=$default;DefaultKind=$kind;DefaultUtc=$observed
+        WriterToken=([string]$after.Fingerprint+'|'+[string]$after.Origin)
+        AllowedGuids=@($live.targets | ForEach-Object {[string]$_.guid})
+    }
+}
+
 function Resolve-SystemFunctionsCapabilities {
     [CmdletBinding()]
     param(
@@ -13616,6 +13848,135 @@ function Get-CurrentSystemFunctionsCapabilities {
     catch {
         return (Resolve-SystemFunctionsCapabilities -FactsValid $false -InstallationPresent $false -MetadataCompatible $false -SessionReady $null -MaintenanceBusy $false -MaintenanceMode '' -DriftDetected $false -EntryCount 0)
     }
+}
+
+# LBS-286 Part 3: read-only planning coordinator. Reuses existing capabilities,
+# protected readers, refresh and provenance owners. No mutation or power route.
+function Test-SceneInspectionBlocked {
+    return [bool]($script:ExitRequested -or $script:RestartVerification -or
+        $script:BootNextPendingGuid -or $script:DefaultTargetChangePending -or
+        $script:IsManageEntriesMode -or $script:PreferencesUiActive -or
+        $script:TaskBrokerInstallInProgress -or $script:TaskBrokerRemoveInProgress -or
+        (Test-MaintenanceBusy))
+}
+
+function Get-ScenePlanningFacts {
+    param([string]$LibraryToken,[switch]$Protected)
+    $now=[datetime]::UtcNow
+    $facts=[pscustomobject][ordered]@{
+        CapabilityState='Unknown';Busy=$false;InspectionBlocked=$false;CanRefresh=$false
+        FirmwareVerified=$false;DriftVerified=$false;LastRefresh=[string]$script:SystemStatusLastRefresh
+        ReadinessUtc=$script:SystemStatusReadinessObservedUtc;EntriesUtc=$script:SystemStatusEntriesObservedUtc
+        ManagerUtc=$script:SystemStatusManagerObservedUtc;DefaultUtc=$script:SystemStatusDefaultObservedUtc
+        DefaultVerified=$false;DefaultEvidence=[string]$script:SystemStatusDefaultEvidence
+        CurrentDefaultGuid=$script:DefaultGuid;NextVerified=$false;CurrentNextGuid=$script:SelectedGuid
+        Entries=@();AllowedGuids=@();StorageUtc=$null;UsbResolution='Unavailable';UsbCandidateCount=0;UsbDiskCount=0
+        SnapshotKind=$(if($Protected){'Protected'}else{'Cached'});WriterVerified=$false
+        EvidenceToken='';LibraryToken=$LibraryToken
+    }
+    try {
+        $facts.InspectionBlocked=Test-SceneInspectionBlocked
+        $facts.Busy=[bool]($facts.InspectionBlocked -or ($script:BackgroundRefreshState -and
+            ((Test-BackgroundRefreshActive -State $script:BackgroundRefreshState) -or $script:BackgroundRefreshState.PendingRequest)))
+        # No readiness probe on ordinary dashboard rendering or navigation.
+        $caps=if ($Protected) {Get-CurrentSystemFunctionsCapabilities} else {$script:SystemStatusCapabilities}
+        if ($caps) {$facts.CapabilityState=[string]$caps.State}
+        $facts.CanRefresh=[bool]($caps -and $caps.CanRefresh -eq $true -and -not $facts.Busy)
+        if ($facts.Busy -or $facts.CapabilityState -cne 'Ready') { return $facts }
+        $meta=$script:TaskBrokerMetadata
+        if (-not $meta -or -not $caps.MetadataCompatible) { return $facts }
+        $facts.AllowedGuids=@($meta.targets | ForEach-Object {[string]$_.guid})
+        if (-not (Test-SystemStatusObservationMatch $script:ManagerCacheText $script:SystemStatusManagerObservedHash) -or
+            -not (Test-SystemStatusObservationMatch $script:FirmwareCacheText $script:SystemStatusEntriesObservedHash) -or
+            -not (Test-SceneInventoryIdentityCore -Text $script:FirmwareCacheText)) { return $facts }
+        $manager=ConvertFrom-RestartFirmwareEvidence -Text $script:ManagerCacheText
+        $descriptions=ConvertFrom-FirmwareEntriesText -Text $script:FirmwareCacheText
+        if (-not $descriptions.ContainsKey([string]$manager.DisplayOrder[0])) { return $facts }
+        if ([string]$manager.SelectedGuid -cne [string]$script:SelectedGuid) { return $facts }
+        # The existing BootService inventory determines manual target eligibility.
+        # Every projected entry must be supported by this exact observed inventory.
+        $projected=@(foreach($entry in @($script:CurrentEntries)){
+            $guid=[string]$entry.Guid
+            if (-not $guid -or -not $descriptions.ContainsKey($guid)) { throw 'Scene inventory projection not backed by firmware evidence.' }
+            [pscustomobject]@{Guid=$guid;RawDescription=[string]$descriptions[$guid]}
+        })
+        $facts.Entries=$projected
+        $facts.FirmwareVerified=$true
+        $facts.NextVerified=[bool]($script:NextBootFirmwareReadVerified -and
+            $script:SystemStatusNextObservedUtc -and $script:SystemStatusNextObservedUtc -eq $script:SystemStatusManagerObservedUtc)
+        $facts.DefaultVerified=[bool](-not $script:DefaultTargetReadUncertain -and $script:SystemStatusDefaultObservedUtc)
+        $facts.DriftVerified=[bool]($script:BootTargetDriftState -and $script:BootTargetDriftState.Evaluated -and
+            -not $script:BootTargetDriftState.HasDrift -and -not $script:SystemStatusDriftFailed -and
+            (Test-SceneObservationAgeCore $script:BootTargetDriftState.CheckedUtc $now))
+        if ($script:SceneStorageObservation -and $script:StorageContext -and
+            [object]::ReferenceEquals($script:SceneStorageObservation.Context,$script:StorageContext)) {
+            $facts.StorageUtc=$script:SceneStorageObservation.ObservedUtc
+            $facts.UsbResolution=[string]$script:StorageContext.UsbResolution
+            $facts.UsbCandidateCount=@($script:StorageContext.UsbBootCandidates).Count
+            $facts.UsbDiskCount=@($script:StorageContext.UsbDisks).Count
+        }
+        $writerToken=''
+        if ($Protected -and $facts.DriftVerified -and $facts.NextVerified -and
+            (Test-SceneObservationAgeCore $facts.ReadinessUtc $now) -and
+            (Test-SceneObservationAgeCore $facts.EntriesUtc $now) -and
+            (Test-SceneObservationAgeCore $facts.ManagerUtc $now)) {
+            # Reuse admission blockers and protected writer/snapshot observations.
+            # A normal refresh may be requested after the preview is closed.
+            if (Get-RestartAdmissionBlocker) { $facts.Busy=$true;$facts.CanRefresh=$false;return $facts }
+            try {
+                $proof=Read-SceneProtectedPlanningObservation -ManagerHash $script:SystemStatusManagerObservedHash -EntriesHash $script:SystemStatusEntriesObservedHash
+                $facts.WriterVerified=$true
+                $facts.DefaultEvidence=$proof.DefaultKind;$facts.DefaultUtc=$proof.DefaultUtc
+                $facts.CurrentDefaultGuid=$proof.DefaultGuid;$facts.DefaultVerified=[bool]$proof.DefaultUtc
+                $facts.AllowedGuids=@($proof.AllowedGuids)
+                $writerToken=[string]$proof.WriterToken
+                if (Test-SceneInspectionBlocked) {$facts.Busy=$true;$facts.CanRefresh=$false;return $facts}
+            } catch {
+                $facts.WriterVerified=$false
+                Write-Verbose 'Protected scene planning observation was unavailable.'
+            }
+        }
+        $facts.EvidenceToken=ConvertTo-Json -Compress -Depth 6 -InputObject ([ordered]@{
+            manager=$script:SystemStatusManagerObservedHash;entries=$script:SystemStatusEntriesObservedHash
+            managerUtc=$facts.ManagerUtc;entriesUtc=$facts.EntriesUtc;readyUtc=$facts.ReadinessUtc
+            defaultUtc=$facts.DefaultUtc;storageUtc=$facts.StorageUtc;usb=$facts.UsbResolution
+            usbCandidates=$facts.UsbCandidateCount;usbDisks=$facts.UsbDiskCount
+            allowed=@($facts.AllowedGuids | Sort-Object);writer=$writerToken
+        })
+    } catch {
+        $facts.FirmwareVerified=$false
+        Write-Verbose 'Scene planning evidence could not be reconciled.'
+    }
+    return $facts
+}
+
+function Get-SceneReadinessPreviewPlan {
+    param([string]$Path,$Context,[string]$Id)
+    $record=$null
+    $facts=$null
+    $changed=$false
+    try {
+        $record=Get-SceneByIdCore -Scenes $Context.Scenes -Id $Id
+        $current=Get-SceneLibraryContext -Path $Path
+        if ($current.Status -cne 'Loaded' -or $current.Token -cne $Context.Token) {$changed=$true}
+        else {
+            $record=Get-SceneByIdCore -Scenes $current.Scenes -Id $Id
+            $facts=Get-ScenePlanningFacts -LibraryToken $current.Token -Protected
+            $after=Get-SceneLibraryContext -Path $Path
+            if ($after.Status -cne 'Loaded' -or $after.Token -cne $current.Token) {$changed=$true}
+        }
+    } catch { $changed=$true }
+    if ($changed) {
+        $plan=New-SceneReadinessPlanCore -Record $record -Facts $null
+        $plan.Readiness='Invalid';$plan.Reason='LibraryChanged';$plan.SnapshotKind='Protected'
+    } else { $plan=New-SceneReadinessPlanCore -Record $record -Facts $facts }
+    # Correlation is per inspection; never include name, scene ID, target GUID,
+    # raw firmware evidence, local file path or reusable authorization material.
+    $requestId=[guid]::NewGuid().ToString('N')
+    Write-RuntimeDiagnosticEvent -Event 'SCENE_READINESS' -Stage 'preview' -Success $true -Data (New-RuntimeDiagnosticData @{
+        requestId=$requestId;readiness=$plan.Readiness;reason=$plan.Reason;kind=$plan.SnapshotKind;powerAction=$plan.PowerAction
+    })
+    return [pscustomobject]@{Plan=$plan;CanRefresh=[bool](-not $changed -and $facts -and $facts.CanRefresh)}
 }
 
 
@@ -15622,6 +15983,9 @@ function Apply-BackgroundRefreshResult {
 
     if ($requestedStorage -and $Result.StorageContext) {
         $script:StorageContext = $Result.StorageContext
+        # Bind storage to this exact completed read; the earlier manager time
+        # conservatively bounds the age of the later storage observation.
+        $script:SceneStorageObservation = [pscustomobject]@{Context=$script:StorageContext;ObservedUtc=$Result.ManagerObservedUtc}
     }
 
     $state = Get-FirmwareBootState -UseExistingCache
@@ -20817,8 +21181,127 @@ function Add-SceneTileLabel {
 # All three states use one card shell and one design geometry. Only saved cards
 # bind management actions; draft controls are disabled and reserved cards have
 # no actions or fabricated scene content.
+# Part 3: a separate read-only preview, with no confirmation or power route.
+function Get-SceneReadinessDescription {
+    param($Plan)
+    $state=Get-LocalizedString -Key ('Scenes.Readiness.State.'+$Plan.Readiness)
+    $reason=Get-LocalizedString -Key ('Scenes.Readiness.Reason.'+$Plan.Reason)
+    $observed=ConvertTo-SystemStatusObservedTime $Plan.ObservedUtc
+    $time=if($observed){Get-LocalizedString -Key 'Scenes.Readiness.Observed' -Values @{Time=$observed.ToLocalTime().ToString('G')}}else{Get-LocalizedString -Key 'Scenes.Readiness.NoObservation'}
+    return ($state+[Environment]::NewLine+$reason+[Environment]::NewLine+$time+[Environment]::NewLine+(Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'))
+}
+
+function New-SceneReadinessPreviewForm {
+    param($Plan,[bool]$CanRefresh)
+    $form=[Windows.Forms.Form]::new()
+    $form.Name='SceneReadinessPreview'
+    $form.FormBorderStyle=[Windows.Forms.FormBorderStyle]::None
+    $form.ShowInTaskbar=$false;$form.TopMost=$true;$form.KeyPreview=$true
+    $form.ClientSize=[Drawing.Size]::new(500,500)
+    $root=[Windows.Forms.Panel]::new();$root.Name='SceneReadinessRoot';$form.Controls.Add($root)
+    $hc=[Windows.Forms.SystemInformation]::HighContrast
+    $primary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorPrimary}
+    $secondary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorSecondary}
+    $surface=if($hc){[Drawing.SystemColors]::Window}else{[Drawing.Color]::FromArgb(21,21,21)}
+    $titleFont=[Drawing.Font]::new('Segoe UI',[single]11,[Drawing.FontStyle]::Bold)
+    $bodyFont=[Drawing.Font]::new('Segoe UI',[single]9.5)
+    $captionFont=[Drawing.Font]::new('Segoe UI',[single]9)
+    $fonts=@($titleFont,$bodyFont,$captionFont)
+    $form.Add_Disposed({foreach($font in $fonts){$font.Dispose()}}.GetNewClosure())
+    $title=New-Label -Text (Get-LocalizedString -Key 'Scenes.Readiness.Title') -Font $titleFont -ForeColor $primary -X 20 -Y 12 -Width 440 -Height 24
+    $divider=[Windows.Forms.Panel]::new();$divider.BackColor=$script:ColorAccent
+    $state=Get-LocalizedString -Key ('Scenes.Readiness.State.'+$Plan.Readiness)
+    $heading=New-Label -Text $state -Font $titleFont -ForeColor $primary -X 20 -Y 0 -Width 440 -Height 24
+    $heading.Name='SceneReadinessHeading';$heading.AccessibleName=$state
+    $kind=if($Plan.Readiness -ceq 'Available'){'Success'}elseif($Plan.Readiness -cin @('Unavailable','Invalid')){'Warning'}else{'Info'}
+    $glyph=[LenovoStatusIcon]::new([LenovoStatusKind]$kind,24,30)
+    $glyph.AccessibleName=$state
+    $detail=New-Label -Text (Get-SceneReadinessDescription -Plan $Plan) -Font $bodyFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 80
+    $detail.Name='SceneReadinessDetail';$detail.AccessibleName=$detail.Text
+    $unknown=Get-LocalizedString -Key 'SystemStatus.Unknown'
+    $beforeDefault=switch($Plan.CurrentDefaultKind){
+        'None' {Get-LocalizedString -Key 'SystemStatus.NoDefault'}
+        'Value' {Get-SceneTargetText -Guid $Plan.CurrentDefaultGuid}
+        default {$unknown}
+    }
+    $afterDefault=if($Plan.DefaultIntent -ceq 'KeepUnchanged'){
+        (Get-LocalizedString -Key 'Scenes.EditorKeepDefault')+' — '+$beforeDefault
+    }elseif($Plan.IntendedDefaultGuid){Get-SceneTargetText -Guid $Plan.IntendedDefaultGuid}else{$unknown}
+    $beforeNext=switch($Plan.CurrentNextKind){
+        'FirmwareOrder' {Get-LocalizedString -Key 'Boot.DefaultOrder'}
+        'Value' {Get-SceneTargetText -Guid $Plan.CurrentNextGuid}
+        default {$unknown}
+    }
+    $afterNext=if($Plan.NextGuid){Get-SceneTargetText -Guid $Plan.NextGuid}else{$unknown}
+    $power=if($Plan.PowerAction -cin @('Restart','Shutdown')){
+        (Get-LocalizedString -Key ('Scenes.Power.'+$Plan.PowerAction))+' — '+(Get-LocalizedString -Key ('Scenes.Readiness.Power.'+$Plan.PowerAction))
+    }else{$unknown}
+    $currentKey=Get-LocalizedString -Key 'Scenes.Readiness.Current'
+    $plannedKey=Get-LocalizedString -Key 'Scenes.Readiness.Planned'
+    $blocks=@(
+        @{Name='SceneReadinessScene';Caption=(Get-LocalizedString -Key 'Scenes.Name');Value=$(if($Plan.Name){$Plan.Name}else{$unknown})},
+        @{Name='SceneReadinessDefault';Caption=(Get-LocalizedString -Key 'Scenes.Default');Value=($currentKey+': '+$beforeDefault+[Environment]::NewLine+$plannedKey+': '+$afterDefault)},
+        @{Name='SceneReadinessNext';Caption=(Get-LocalizedString -Key 'Scenes.Next');Value=($currentKey+': '+$beforeNext+[Environment]::NewLine+$plannedKey+': '+$afterNext)},
+        @{Name='SceneReadinessPower';Caption=(Get-LocalizedString -Key 'Scenes.Power.Label');Value=$power}
+    )
+    $content=@($heading,$detail)
+    foreach($block in $blocks){
+        $label=New-Label -Text $block.Caption -Font $captionFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 24
+        $value=New-Label -Text $block.Value -Font $bodyFont -ForeColor $primary -X 20 -Y 0 -Width 440 -Height 40
+        $value.Name=$block.Name+'Value';$value.AccessibleName=$block.Caption;$value.AccessibleDescription=$value.Text
+        $content+=,(New-LenovoDialogInformationBlock -Name $block.Name -Caption $label -Value $value -Surface $surface)
+    }
+    $notice=New-Label -Text (Get-LocalizedString -Key 'Scenes.Readiness.ReadOnly') -Font $bodyFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 40
+    $notice.Name='SceneReadinessNotice';$notice.AccessibleName=$notice.Text
+    $content+=,$notice
+    $close=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Common.Close') -Glyph 'x' -X 0 -Y 0 -Width 140 -Height 36 -Footer
+    $close.Name='SceneReadinessClose';$close.DialogResult=[Windows.Forms.DialogResult]::Cancel;$close.TabIndex=0
+    $buttons=@($close)
+    if($CanRefresh){
+        $refresh=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Readiness.Refresh') -Glyph 'inspect' -X 0 -Y 0 -Width 200 -Height 36 -Footer
+        $refresh.Name='SceneReadinessRefresh';$refresh.DialogResult=[Windows.Forms.DialogResult]::Retry;$refresh.TabIndex=1
+        $buttons+=,$refresh
+    }
+    foreach($button in $buttons){$root.Controls.Add($button)}
+    $form.AcceptButton=$close;$form.CancelButton=$close
+    Initialize-LenovoRegularDialog -Form $form -Root $root -Title $title -Divider $divider -Glyph $glyph -Content $content -Buttons $buttons
+    if($hc){
+        $root.BackColor=[Drawing.SystemColors]::Window;$form.BackColor=$root.BackColor
+        foreach($panel in @($root.Tag.Header,$root.Tag.Viewport,$root.Tag.Body,$root.Tag.Footer)){$panel.BackColor=$root.BackColor}
+        $title.BackColor=$root.BackColor
+        $divider.BackColor=[Drawing.SystemColors]::WindowText
+    }
+    return $form
+}
+
+function Invoke-SceneReadinessPreview {
+    param([Windows.Forms.Panel]$Panel,[string]$Id,[Windows.Forms.Control]$Trigger)
+    if(-not $Panel -or -not $Panel.Visible -or $Panel.Tag.Editing -or $script:ActiveMainView -cne 'BootScenes' -or
+        $script:ActiveOwnedDialog -or $script:ActiveAuxiliaryPopup -or (Test-SceneInspectionBlocked) -or
+        -not $Trigger -or $Trigger.IsDisposed -or $Trigger.Name -cne 'ScenePreviewButton' -or
+        $Trigger.Tag.Id -cne $Id -or $Trigger.FindForm() -ne $Panel.FindForm()) {return}
+    $result=Get-SceneReadinessPreviewPlan -Path (Get-SceneLibraryPath) -Context $Panel.Tag.Context -Id $Id
+    $form=New-SceneReadinessPreviewForm -Plan $result.Plan -CanRefresh $result.CanRefresh
+    $owner=$Panel.FindForm()
+    try {
+        Prepare-LenovoDialogDpiLayout -Form $form -Owner $owner -Role 'scene-readiness'
+        $dismiss=Show-LenovoOwnedDialog -Form $form -Owner $owner
+    } finally {$form.Dispose()}
+    if($Panel.IsDisposed -or -not $owner -or $owner.IsDisposed){return}
+    if($result.Plan.Reason -ceq 'LibraryChanged'){
+        $Panel.Tag.Context=Get-SceneLibraryContext -Path (Get-SceneLibraryPath)
+    }
+    # Refresh is a deliberate read-only request through the existing reader
+    # workflow. Never reopen the dialog automatically or reuse the snapshot.
+    if($dismiss -eq [Windows.Forms.DialogResult]::Retry -and $result.CanRefresh -and -not (Test-SceneInspectionBlocked)){
+        $caps=Get-CurrentSystemFunctionsCapabilities
+        if($caps.CanRefresh -eq $true){Start-BackgroundBootRefresh -RefreshStorage -Origin Manual}
+    }
+    Update-SceneTiles -Panel $Panel -Scale ([double]$owner.Tag)
+}
+
 function New-SceneCard {
-    param([ValidateSet('Draft','Reserved','Saved')][string]$Mode,[int]$X,[int]$Y,[int]$Width,[string]$Operation,$Scene,[Windows.Forms.ToolTip]$ToolTip,[switch]$Management)
+    param([ValidateSet('Draft','Reserved','Saved')][string]$Mode,[int]$X,[int]$Y,[int]$Width,[string]$Operation,$Scene,[Windows.Forms.ToolTip]$ToolTip,[switch]$Management,$Plan,[switch]$InspectionBlocked)
     $hc=[Windows.Forms.SystemInformation]::HighContrast
     $primary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorPrimary}
     $secondary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorSecondary}
@@ -20872,16 +21355,23 @@ function New-SceneCard {
     # Status is not a per-card execution verdict. The draft's local change
     # state is displayed beside the editor preview heading instead.
     if($Mode -ceq 'Saved' -and -not $Management){
-        # Placeholder only. No handler or enabled route until verified scene
-        # execution is implemented by its separate application owner.
-        $execute=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Execute') -Glyph 'play' -X 8 -Y 152 -Width ($Width-16)
-        $execute.Name='SceneExecuteButton'
-        $execute.Enabled=$false;$execute.TabStop=$false;$execute.Cursor=[Windows.Forms.Cursors]::Default
-        $execute.ForeColor=if($hc){[Drawing.SystemColors]::GrayText}else{[LenovoInteractionPalette]::DisabledText}
-        $execute.AccessibleName=$execute.Text+' '+$Scene.name
-        $execute.AccessibleDescription=Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'
-        if($ToolTip){$ToolTip.SetToolTip($execute,$execute.AccessibleDescription)}
-        $card.Controls.Add($execute)
+        # A distinct read-only action, not the future Execute route.
+        if (-not $Plan) { $Plan=New-SceneReadinessPlanCore -Record $Scene -Facts $null }
+        $status=Get-LocalizedString -Key ('Scenes.Readiness.State.'+$Plan.Readiness)
+        $review=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Readiness.Action' -Values @{Status=$status}) -Glyph 'inspect' -X 8 -Y 152 -Width ($Width-16)
+        $review.Name='ScenePreviewButton'
+        $review.Tag=[pscustomobject]@{Id=$Scene.id}
+        $review.Enabled=-not $InspectionBlocked;$review.TabStop=$review.Enabled
+        if (-not $review.Enabled) { $review.Cursor=[Windows.Forms.Cursors]::Default }
+        $review.AccessibleName=$review.Text+' '+$Scene.name
+        $review.AccessibleDescription=Get-SceneReadinessDescription -Plan $Plan
+        if($ToolTip){$ToolTip.SetToolTip($review,$review.AccessibleDescription)}
+        $review.Add_Click({
+            param($sender,$eventArgs)
+            $panel=$sender.FindForm().Controls['PopupRoot'].Controls['SceneLibraryPanel']
+            Invoke-SceneReadinessPreview -Panel $panel -Id $sender.Tag.Id -Trigger $sender
+        })
+        $card.Controls.Add($review)
     }else{
         $buttonWidth=28;$gap=8
         $groupWidth=3*$buttonWidth+2*$gap
@@ -20954,15 +21444,15 @@ function Set-SceneCardContent {
 }
 
 function New-SceneTile {
-    param($Scene,[int]$X,[int]$Y,[int]$Width,[double]$Scale,[switch]$Management)
-    $tile=New-SceneCard -Mode Saved -X $X -Y $Y -Width $Width -Scene $Scene -ToolTip $script:BootTypeToolTip -Management:$Management
+    param($Scene,[int]$X,[int]$Y,[int]$Width,[double]$Scale,[switch]$Management,$Plan,[switch]$InspectionBlocked)
+    $tile=New-SceneCard -Mode Saved -X $X -Y $Y -Width $Width -Scene $Scene -ToolTip $script:BootTypeToolTip -Management:$Management -Plan $Plan -InspectionBlocked:$InspectionBlocked
     $tile.Tag=$Scene.id
     $default=if($Scene.defaultIntent -ceq 'KeepUnchanged'){Get-LocalizedString -Key 'Scenes.EditorKeepDefault'}else{Get-SceneTargetText -Guid $Scene.defaultTarget}
     $defaultAccent=if($Scene.defaultIntent -ceq 'KeepUnchanged'){[Drawing.Color]::Empty}else{Get-SceneTargetAccent -Guid $Scene.defaultTarget}
     Set-SceneCardContent -Card $tile -Title $Scene.name -Icon $Scene.icon -DefaultText $default -NextText (Get-SceneTargetText -Guid $Scene.nextTarget) -PowerAction $Scene.powerAction -ToolTip $script:BootTypeToolTip -DefaultAccent $defaultAccent -NextAccent (Get-SceneTargetAccent -Guid $Scene.nextTarget)
     Set-PopupControlPhysicalScale -Control $tile -Scale $Scale -UseStoredBaseline $false
     $tile.DesignScale=$Scale
-    $tile.AccessibleDescription=Get-LocalizedString -Key 'Scenes.StoredOnly'
+    $tile.AccessibleDescription=if ($Plan -and -not $Management) {Get-SceneReadinessDescription -Plan $Plan}else{Get-LocalizedString -Key 'Scenes.StoredOnly'}
     if($script:BootTypeToolTip){$script:BootTypeToolTip.SetToolTip($tile,$tile.Text+[Environment]::NewLine+$tile.AccessibleDescription)}
     return $tile
 }
@@ -21058,23 +21548,28 @@ function Update-SceneTiles {
     $create.Enabled=($valid -and $editing);$create.Visible=$create.Enabled;$create.TabStop=$create.Enabled
     # Rebuild only for real presentation changes; never read firmware or the
     # scene file on a background refresh. Preserve scroll/focus where possible.
+    $facts=if ($valid -and -not $empty -and -not $editing) {Get-ScenePlanningFacts -LibraryToken $context.Token}else{$null}
+    $plans=@{}
     $projection=@(foreach($scene in $context.Scenes){
         $t=Get-SceneIntentText $scene
         $defaultInk=if($scene.defaultIntent -ceq 'KeepUnchanged'){[Drawing.Color]::Empty}else{Get-SceneTargetAccent -Guid $scene.defaultTarget}
-        @($scene.id,$t.Default,$t.Next,$defaultInk.ToArgb(),(Get-SceneTargetAccent -Guid $scene.nextTarget).ToArgb())
+        $plan=if ($facts) {New-SceneReadinessPlanCore -Record $scene -Facts $facts}else{$null}
+        if($plan){$plans[[string]$scene.id]=$plan}
+        @($scene.id,$t.Default,$t.Next,$defaultInk.ToArgb(),(Get-SceneTargetAccent -Guid $scene.nextTarget).ToArgb(),$plan.Readiness,$plan.Reason,$plan.ObservedUtc,$facts.InspectionBlocked)
     })
     $fingerprint=ConvertTo-Json -Compress -Depth 6 -InputObject @($context.Status,$context.Token,$locale,$Scale,$editing,$projection)
     if ($Panel.Tag.Fingerprint -ceq $fingerprint) {return}
     # Keep the originating tile/button alive for the shared modal cutout.
     # Reconcile the latest cached projection after the editor closes.
-    if ($script:ActiveAuxiliaryPopup -and $script:ActiveAuxiliaryPopup.Name -eq 'SceneEditor') {return}
+    if (($script:ActiveAuxiliaryPopup -and $script:ActiveAuxiliaryPopup.Name -eq 'SceneEditor') -or
+        ($script:ActiveOwnedDialog -and $script:ActiveOwnedDialog.Name -ceq 'SceneReadinessPreview')) {return}
     $Panel.Tag.Fingerprint=$fingerprint
     $oldScroll=[int][Math]::Round($viewport.Tag.Offset*$Scale/$viewport.Tag.Scale)
     $focusId='';$focusAction=''
     if ($viewport.ContainsFocus) {
         foreach ($tile in $viewport.Controls) {
             foreach ($control in $tile.Controls) {
-                if ($control.Focused -and $control.Tag -and $control.Name -like 'SceneAction-*') {$focusId=$control.Tag.Id;$focusAction=$control.Name}
+                if ($control.Focused -and $control.Tag -and ($control.Name -like 'SceneAction-*' -or $control.Name -ceq 'ScenePreviewButton')) {$focusId=$control.Tag.Id;$focusAction=$control.Name}
             }
         }
     }
@@ -21122,7 +21617,7 @@ function Update-SceneTiles {
             $placements=@(Get-SceneGridPlacements -Scenes $context.Scenes)
             foreach($placement in $placements){
                 $r=$placement.Bounds
-                $tile=New-SceneTile -Scene $placement.Scene -X $r.X -Y $r.Y -Width $r.Width -Scale $Scale -Management:$editing
+                $tile=New-SceneTile -Scene $placement.Scene -X $r.X -Y $r.Y -Width $r.Width -Scale $Scale -Management:$editing -Plan $plans[[string]$placement.Scene.id] -InspectionBlocked:([bool]$facts.InspectionBlocked)
                 $viewport.Controls.Add($tile)
                 Add-SceneViewportInputHandlers -Control $tile
             }

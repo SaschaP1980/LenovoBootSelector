@@ -447,8 +447,127 @@ function Add-SceneTileLabel {
 # All three states use one card shell and one design geometry. Only saved cards
 # bind management actions; draft controls are disabled and reserved cards have
 # no actions or fabricated scene content.
+# Part 3: a separate read-only preview, with no confirmation or power route.
+function Get-SceneReadinessDescription {
+    param($Plan)
+    $state=Get-LocalizedString -Key ('Scenes.Readiness.State.'+$Plan.Readiness)
+    $reason=Get-LocalizedString -Key ('Scenes.Readiness.Reason.'+$Plan.Reason)
+    $observed=ConvertTo-SystemStatusObservedTime $Plan.ObservedUtc
+    $time=if($observed){Get-LocalizedString -Key 'Scenes.Readiness.Observed' -Values @{Time=$observed.ToLocalTime().ToString('G')}}else{Get-LocalizedString -Key 'Scenes.Readiness.NoObservation'}
+    return ($state+[Environment]::NewLine+$reason+[Environment]::NewLine+$time+[Environment]::NewLine+(Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'))
+}
+
+function New-SceneReadinessPreviewForm {
+    param($Plan,[bool]$CanRefresh)
+    $form=[Windows.Forms.Form]::new()
+    $form.Name='SceneReadinessPreview'
+    $form.FormBorderStyle=[Windows.Forms.FormBorderStyle]::None
+    $form.ShowInTaskbar=$false;$form.TopMost=$true;$form.KeyPreview=$true
+    $form.ClientSize=[Drawing.Size]::new(500,500)
+    $root=[Windows.Forms.Panel]::new();$root.Name='SceneReadinessRoot';$form.Controls.Add($root)
+    $hc=[Windows.Forms.SystemInformation]::HighContrast
+    $primary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorPrimary}
+    $secondary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorSecondary}
+    $surface=if($hc){[Drawing.SystemColors]::Window}else{[Drawing.Color]::FromArgb(21,21,21)}
+    $titleFont=[Drawing.Font]::new('Segoe UI',[single]11,[Drawing.FontStyle]::Bold)
+    $bodyFont=[Drawing.Font]::new('Segoe UI',[single]9.5)
+    $captionFont=[Drawing.Font]::new('Segoe UI',[single]9)
+    $fonts=@($titleFont,$bodyFont,$captionFont)
+    $form.Add_Disposed({foreach($font in $fonts){$font.Dispose()}}.GetNewClosure())
+    $title=New-Label -Text (Get-LocalizedString -Key 'Scenes.Readiness.Title') -Font $titleFont -ForeColor $primary -X 20 -Y 12 -Width 440 -Height 24
+    $divider=[Windows.Forms.Panel]::new();$divider.BackColor=$script:ColorAccent
+    $state=Get-LocalizedString -Key ('Scenes.Readiness.State.'+$Plan.Readiness)
+    $heading=New-Label -Text $state -Font $titleFont -ForeColor $primary -X 20 -Y 0 -Width 440 -Height 24
+    $heading.Name='SceneReadinessHeading';$heading.AccessibleName=$state
+    $kind=if($Plan.Readiness -ceq 'Available'){'Success'}elseif($Plan.Readiness -cin @('Unavailable','Invalid')){'Warning'}else{'Info'}
+    $glyph=[LenovoStatusIcon]::new([LenovoStatusKind]$kind,24,30)
+    $glyph.AccessibleName=$state
+    $detail=New-Label -Text (Get-SceneReadinessDescription -Plan $Plan) -Font $bodyFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 80
+    $detail.Name='SceneReadinessDetail';$detail.AccessibleName=$detail.Text
+    $unknown=Get-LocalizedString -Key 'SystemStatus.Unknown'
+    $beforeDefault=switch($Plan.CurrentDefaultKind){
+        'None' {Get-LocalizedString -Key 'SystemStatus.NoDefault'}
+        'Value' {Get-SceneTargetText -Guid $Plan.CurrentDefaultGuid}
+        default {$unknown}
+    }
+    $afterDefault=if($Plan.DefaultIntent -ceq 'KeepUnchanged'){
+        (Get-LocalizedString -Key 'Scenes.EditorKeepDefault')+' — '+$beforeDefault
+    }elseif($Plan.IntendedDefaultGuid){Get-SceneTargetText -Guid $Plan.IntendedDefaultGuid}else{$unknown}
+    $beforeNext=switch($Plan.CurrentNextKind){
+        'FirmwareOrder' {Get-LocalizedString -Key 'Boot.DefaultOrder'}
+        'Value' {Get-SceneTargetText -Guid $Plan.CurrentNextGuid}
+        default {$unknown}
+    }
+    $afterNext=if($Plan.NextGuid){Get-SceneTargetText -Guid $Plan.NextGuid}else{$unknown}
+    $power=if($Plan.PowerAction -cin @('Restart','Shutdown')){
+        (Get-LocalizedString -Key ('Scenes.Power.'+$Plan.PowerAction))+' — '+(Get-LocalizedString -Key ('Scenes.Readiness.Power.'+$Plan.PowerAction))
+    }else{$unknown}
+    $currentKey=Get-LocalizedString -Key 'Scenes.Readiness.Current'
+    $plannedKey=Get-LocalizedString -Key 'Scenes.Readiness.Planned'
+    $blocks=@(
+        @{Name='SceneReadinessScene';Caption=(Get-LocalizedString -Key 'Scenes.Name');Value=$(if($Plan.Name){$Plan.Name}else{$unknown})},
+        @{Name='SceneReadinessDefault';Caption=(Get-LocalizedString -Key 'Scenes.Default');Value=($currentKey+': '+$beforeDefault+[Environment]::NewLine+$plannedKey+': '+$afterDefault)},
+        @{Name='SceneReadinessNext';Caption=(Get-LocalizedString -Key 'Scenes.Next');Value=($currentKey+': '+$beforeNext+[Environment]::NewLine+$plannedKey+': '+$afterNext)},
+        @{Name='SceneReadinessPower';Caption=(Get-LocalizedString -Key 'Scenes.Power.Label');Value=$power}
+    )
+    $content=@($heading,$detail)
+    foreach($block in $blocks){
+        $label=New-Label -Text $block.Caption -Font $captionFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 24
+        $value=New-Label -Text $block.Value -Font $bodyFont -ForeColor $primary -X 20 -Y 0 -Width 440 -Height 40
+        $value.Name=$block.Name+'Value';$value.AccessibleName=$block.Caption;$value.AccessibleDescription=$value.Text
+        $content+=,(New-LenovoDialogInformationBlock -Name $block.Name -Caption $label -Value $value -Surface $surface)
+    }
+    $notice=New-Label -Text (Get-LocalizedString -Key 'Scenes.Readiness.ReadOnly') -Font $bodyFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 40
+    $notice.Name='SceneReadinessNotice';$notice.AccessibleName=$notice.Text
+    $content+=,$notice
+    $close=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Common.Close') -Glyph 'x' -X 0 -Y 0 -Width 140 -Height 36 -Footer
+    $close.Name='SceneReadinessClose';$close.DialogResult=[Windows.Forms.DialogResult]::Cancel;$close.TabIndex=0
+    $buttons=@($close)
+    if($CanRefresh){
+        $refresh=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Readiness.Refresh') -Glyph 'inspect' -X 0 -Y 0 -Width 200 -Height 36 -Footer
+        $refresh.Name='SceneReadinessRefresh';$refresh.DialogResult=[Windows.Forms.DialogResult]::Retry;$refresh.TabIndex=1
+        $buttons+=,$refresh
+    }
+    foreach($button in $buttons){$root.Controls.Add($button)}
+    $form.AcceptButton=$close;$form.CancelButton=$close
+    Initialize-LenovoRegularDialog -Form $form -Root $root -Title $title -Divider $divider -Glyph $glyph -Content $content -Buttons $buttons
+    if($hc){
+        $root.BackColor=[Drawing.SystemColors]::Window;$form.BackColor=$root.BackColor
+        foreach($panel in @($root.Tag.Header,$root.Tag.Viewport,$root.Tag.Body,$root.Tag.Footer)){$panel.BackColor=$root.BackColor}
+        $title.BackColor=$root.BackColor
+        $divider.BackColor=[Drawing.SystemColors]::WindowText
+    }
+    return $form
+}
+
+function Invoke-SceneReadinessPreview {
+    param([Windows.Forms.Panel]$Panel,[string]$Id,[Windows.Forms.Control]$Trigger)
+    if(-not $Panel -or -not $Panel.Visible -or $Panel.Tag.Editing -or $script:ActiveMainView -cne 'BootScenes' -or
+        $script:ActiveOwnedDialog -or $script:ActiveAuxiliaryPopup -or (Test-SceneInspectionBlocked) -or
+        -not $Trigger -or $Trigger.IsDisposed -or $Trigger.Name -cne 'ScenePreviewButton' -or
+        $Trigger.Tag.Id -cne $Id -or $Trigger.FindForm() -ne $Panel.FindForm()) {return}
+    $result=Get-SceneReadinessPreviewPlan -Path (Get-SceneLibraryPath) -Context $Panel.Tag.Context -Id $Id
+    $form=New-SceneReadinessPreviewForm -Plan $result.Plan -CanRefresh $result.CanRefresh
+    $owner=$Panel.FindForm()
+    try {
+        Prepare-LenovoDialogDpiLayout -Form $form -Owner $owner -Role 'scene-readiness'
+        $dismiss=Show-LenovoOwnedDialog -Form $form -Owner $owner
+    } finally {$form.Dispose()}
+    if($Panel.IsDisposed -or -not $owner -or $owner.IsDisposed){return}
+    if($result.Plan.Reason -ceq 'LibraryChanged'){
+        $Panel.Tag.Context=Get-SceneLibraryContext -Path (Get-SceneLibraryPath)
+    }
+    # Refresh is a deliberate read-only request through the existing reader
+    # workflow. Never reopen the dialog automatically or reuse the snapshot.
+    if($dismiss -eq [Windows.Forms.DialogResult]::Retry -and $result.CanRefresh -and -not (Test-SceneInspectionBlocked)){
+        $caps=Get-CurrentSystemFunctionsCapabilities
+        if($caps.CanRefresh -eq $true){Start-BackgroundBootRefresh -RefreshStorage -Origin Manual}
+    }
+    Update-SceneTiles -Panel $Panel -Scale ([double]$owner.Tag)
+}
+
 function New-SceneCard {
-    param([ValidateSet('Draft','Reserved','Saved')][string]$Mode,[int]$X,[int]$Y,[int]$Width,[string]$Operation,$Scene,[Windows.Forms.ToolTip]$ToolTip,[switch]$Management)
+    param([ValidateSet('Draft','Reserved','Saved')][string]$Mode,[int]$X,[int]$Y,[int]$Width,[string]$Operation,$Scene,[Windows.Forms.ToolTip]$ToolTip,[switch]$Management,$Plan,[switch]$InspectionBlocked)
     $hc=[Windows.Forms.SystemInformation]::HighContrast
     $primary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorPrimary}
     $secondary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorSecondary}
@@ -502,16 +621,23 @@ function New-SceneCard {
     # Status is not a per-card execution verdict. The draft's local change
     # state is displayed beside the editor preview heading instead.
     if($Mode -ceq 'Saved' -and -not $Management){
-        # Placeholder only. No handler or enabled route until verified scene
-        # execution is implemented by its separate application owner.
-        $execute=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Execute') -Glyph 'play' -X 8 -Y 152 -Width ($Width-16)
-        $execute.Name='SceneExecuteButton'
-        $execute.Enabled=$false;$execute.TabStop=$false;$execute.Cursor=[Windows.Forms.Cursors]::Default
-        $execute.ForeColor=if($hc){[Drawing.SystemColors]::GrayText}else{[LenovoInteractionPalette]::DisabledText}
-        $execute.AccessibleName=$execute.Text+' '+$Scene.name
-        $execute.AccessibleDescription=Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'
-        if($ToolTip){$ToolTip.SetToolTip($execute,$execute.AccessibleDescription)}
-        $card.Controls.Add($execute)
+        # A distinct read-only action, not the future Execute route.
+        if (-not $Plan) { $Plan=New-SceneReadinessPlanCore -Record $Scene -Facts $null }
+        $status=Get-LocalizedString -Key ('Scenes.Readiness.State.'+$Plan.Readiness)
+        $review=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Readiness.Action' -Values @{Status=$status}) -Glyph 'inspect' -X 8 -Y 152 -Width ($Width-16)
+        $review.Name='ScenePreviewButton'
+        $review.Tag=[pscustomobject]@{Id=$Scene.id}
+        $review.Enabled=-not $InspectionBlocked;$review.TabStop=$review.Enabled
+        if (-not $review.Enabled) { $review.Cursor=[Windows.Forms.Cursors]::Default }
+        $review.AccessibleName=$review.Text+' '+$Scene.name
+        $review.AccessibleDescription=Get-SceneReadinessDescription -Plan $Plan
+        if($ToolTip){$ToolTip.SetToolTip($review,$review.AccessibleDescription)}
+        $review.Add_Click({
+            param($sender,$eventArgs)
+            $panel=$sender.FindForm().Controls['PopupRoot'].Controls['SceneLibraryPanel']
+            Invoke-SceneReadinessPreview -Panel $panel -Id $sender.Tag.Id -Trigger $sender
+        })
+        $card.Controls.Add($review)
     }else{
         $buttonWidth=28;$gap=8
         $groupWidth=3*$buttonWidth+2*$gap
@@ -584,15 +710,15 @@ function Set-SceneCardContent {
 }
 
 function New-SceneTile {
-    param($Scene,[int]$X,[int]$Y,[int]$Width,[double]$Scale,[switch]$Management)
-    $tile=New-SceneCard -Mode Saved -X $X -Y $Y -Width $Width -Scene $Scene -ToolTip $script:BootTypeToolTip -Management:$Management
+    param($Scene,[int]$X,[int]$Y,[int]$Width,[double]$Scale,[switch]$Management,$Plan,[switch]$InspectionBlocked)
+    $tile=New-SceneCard -Mode Saved -X $X -Y $Y -Width $Width -Scene $Scene -ToolTip $script:BootTypeToolTip -Management:$Management -Plan $Plan -InspectionBlocked:$InspectionBlocked
     $tile.Tag=$Scene.id
     $default=if($Scene.defaultIntent -ceq 'KeepUnchanged'){Get-LocalizedString -Key 'Scenes.EditorKeepDefault'}else{Get-SceneTargetText -Guid $Scene.defaultTarget}
     $defaultAccent=if($Scene.defaultIntent -ceq 'KeepUnchanged'){[Drawing.Color]::Empty}else{Get-SceneTargetAccent -Guid $Scene.defaultTarget}
     Set-SceneCardContent -Card $tile -Title $Scene.name -Icon $Scene.icon -DefaultText $default -NextText (Get-SceneTargetText -Guid $Scene.nextTarget) -PowerAction $Scene.powerAction -ToolTip $script:BootTypeToolTip -DefaultAccent $defaultAccent -NextAccent (Get-SceneTargetAccent -Guid $Scene.nextTarget)
     Set-PopupControlPhysicalScale -Control $tile -Scale $Scale -UseStoredBaseline $false
     $tile.DesignScale=$Scale
-    $tile.AccessibleDescription=Get-LocalizedString -Key 'Scenes.StoredOnly'
+    $tile.AccessibleDescription=if ($Plan -and -not $Management) {Get-SceneReadinessDescription -Plan $Plan}else{Get-LocalizedString -Key 'Scenes.StoredOnly'}
     if($script:BootTypeToolTip){$script:BootTypeToolTip.SetToolTip($tile,$tile.Text+[Environment]::NewLine+$tile.AccessibleDescription)}
     return $tile
 }
@@ -688,23 +814,28 @@ function Update-SceneTiles {
     $create.Enabled=($valid -and $editing);$create.Visible=$create.Enabled;$create.TabStop=$create.Enabled
     # Rebuild only for real presentation changes; never read firmware or the
     # scene file on a background refresh. Preserve scroll/focus where possible.
+    $facts=if ($valid -and -not $empty -and -not $editing) {Get-ScenePlanningFacts -LibraryToken $context.Token}else{$null}
+    $plans=@{}
     $projection=@(foreach($scene in $context.Scenes){
         $t=Get-SceneIntentText $scene
         $defaultInk=if($scene.defaultIntent -ceq 'KeepUnchanged'){[Drawing.Color]::Empty}else{Get-SceneTargetAccent -Guid $scene.defaultTarget}
-        @($scene.id,$t.Default,$t.Next,$defaultInk.ToArgb(),(Get-SceneTargetAccent -Guid $scene.nextTarget).ToArgb())
+        $plan=if ($facts) {New-SceneReadinessPlanCore -Record $scene -Facts $facts}else{$null}
+        if($plan){$plans[[string]$scene.id]=$plan}
+        @($scene.id,$t.Default,$t.Next,$defaultInk.ToArgb(),(Get-SceneTargetAccent -Guid $scene.nextTarget).ToArgb(),$plan.Readiness,$plan.Reason,$plan.ObservedUtc,$facts.InspectionBlocked)
     })
     $fingerprint=ConvertTo-Json -Compress -Depth 6 -InputObject @($context.Status,$context.Token,$locale,$Scale,$editing,$projection)
     if ($Panel.Tag.Fingerprint -ceq $fingerprint) {return}
     # Keep the originating tile/button alive for the shared modal cutout.
     # Reconcile the latest cached projection after the editor closes.
-    if ($script:ActiveAuxiliaryPopup -and $script:ActiveAuxiliaryPopup.Name -eq 'SceneEditor') {return}
+    if (($script:ActiveAuxiliaryPopup -and $script:ActiveAuxiliaryPopup.Name -eq 'SceneEditor') -or
+        ($script:ActiveOwnedDialog -and $script:ActiveOwnedDialog.Name -ceq 'SceneReadinessPreview')) {return}
     $Panel.Tag.Fingerprint=$fingerprint
     $oldScroll=[int][Math]::Round($viewport.Tag.Offset*$Scale/$viewport.Tag.Scale)
     $focusId='';$focusAction=''
     if ($viewport.ContainsFocus) {
         foreach ($tile in $viewport.Controls) {
             foreach ($control in $tile.Controls) {
-                if ($control.Focused -and $control.Tag -and $control.Name -like 'SceneAction-*') {$focusId=$control.Tag.Id;$focusAction=$control.Name}
+                if ($control.Focused -and $control.Tag -and ($control.Name -like 'SceneAction-*' -or $control.Name -ceq 'ScenePreviewButton')) {$focusId=$control.Tag.Id;$focusAction=$control.Name}
             }
         }
     }
@@ -752,7 +883,7 @@ function Update-SceneTiles {
             $placements=@(Get-SceneGridPlacements -Scenes $context.Scenes)
             foreach($placement in $placements){
                 $r=$placement.Bounds
-                $tile=New-SceneTile -Scene $placement.Scene -X $r.X -Y $r.Y -Width $r.Width -Scale $Scale -Management:$editing
+                $tile=New-SceneTile -Scene $placement.Scene -X $r.X -Y $r.Y -Width $r.Width -Scale $Scale -Management:$editing -Plan $plans[[string]$placement.Scene.id] -InspectionBlocked:([bool]$facts.InspectionBlocked)
                 $viewport.Controls.Add($tile)
                 Add-SceneViewportInputHandlers -Control $tile
             }
