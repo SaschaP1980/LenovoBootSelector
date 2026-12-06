@@ -1,5 +1,12 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.10 - Read-only scene execution readiness (LBS-286)
+
+- Replace the disabled scene Execute placeholder with localized Review and observed readiness, preserving existing card layout and local editing.
+- Resolve exact saved target identities against verified cached and explicitly reconciled protected evidence; distinguish unavailable, checking, unknown and invalid states.
+- Show a read-only owned preview of current and intended default/next targets and power intent, with explicit existing reader refresh and no firmware, default, BootNext or power mutation.
+- Preserve the manual power/admission boundary and defer dashboard customization to LBS-312.
+
 ## v2.0.0.9 - Final scene visual consolidation (LBS-286)
 
 - Show category dots beside concrete standard and next target values in saved and draft scene cards, sharing existing target color semantics.

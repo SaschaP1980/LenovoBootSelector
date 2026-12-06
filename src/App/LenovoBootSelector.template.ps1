@@ -49,6 +49,7 @@ function Start-LenovoBootSelectorHidden {
 # @include src/Core/EntryPreferences.ps1
 # @include src/Core/PortablePreferences.ps1
 # @include src/Core/SceneLibrary.ps1
+# @include src/Core/SceneReadiness.ps1
 # @include src/Core/BootNextOwnership.ps1
 # @include src/Core/BootNextSelectionState.ps1
 # @include src/UI/StartupRecoveryDialog.ps1
@@ -2198,6 +2199,7 @@ public sealed class LenovoSceneActionButton : Button
                     case "plus": e.Graphics.DrawLine(pen,3,8,13,8); e.Graphics.DrawLine(pen,8,3,8,13); break;
                     case "check": e.Graphics.DrawLines(pen,new PointF[]{new PointF(2,8),new PointF(6,12),new PointF(14,4)}); break;
                     case "play": e.Graphics.DrawPolygon(pen,new PointF[]{new PointF(4,2),new PointF(13,8),new PointF(4,14)}); break;
+                    case "inspect": e.Graphics.DrawEllipse(pen,2,2,8,8); e.Graphics.DrawLine(pen,9,9,14,14); break;
                     case "x": e.Graphics.DrawLine(pen,3,3,13,13); e.Graphics.DrawLine(pen,13,3,3,13); break;
                 }
             }
@@ -2981,6 +2983,7 @@ $script:NextBootFirmwareReadVerified = $false
 $script:LastStatusText = ''
 $script:ExitRequested = $false
 $script:StorageContext = $null
+$script:SceneStorageObservation = $null
 $script:AutostartCheckbox = $null
 $script:AutostartTextLabel = $null
 $script:AutostartMenuItem = $null
@@ -3462,7 +3465,9 @@ function Shutdown-Windows {
 # @include src/Application/RestartController.ps1
 
 # @include src/Infrastructure/TaskBroker.ps1
+# @include src/Infrastructure/SceneReadback.ps1
 # @include src/Application/SystemCapabilities.ps1
+# @include src/Application/SceneReadinessService.ps1
 
 function Test-BootTargetDriftDetected {
     return (Test-BootTargetDriftRuntimeDetected -State $script:BootTargetDriftState)
