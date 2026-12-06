@@ -34,11 +34,12 @@ function Resolve-SceneReadinessTargetCore {
     $allowed=@($Facts.AllowedGuids | Where-Object { [string]$_ -ieq $Guid })
     if ($allowed.Count -ne 1) { return $(if ($allowed.Count -eq 0) {'TargetUnauthorized'} else {'TargetAmbiguous'}) }
     # The generic USB firmware entry is not a physical disk identifier.
-    # Require a fresh, unambiguous storage observation without claiming mapping.
+    # Reuse the canonical storage candidate classification; additional nonboot
+    # USB disks do not invalidate one candidate. Never claim physical mapping.
     if ([string]$resolved.Entry.RawDescription -ceq 'USB HDD') {
         if (-not (Test-SceneObservationAgeCore $Facts.StorageUtc $NowUtc)) { return 'StorageUnknown' }
         if ($Facts.UsbResolution -cin @('None','Medium')) { return 'UsbUnavailable' }
-        if ($Facts.UsbResolution -cne 'Candidate' -or $Facts.UsbCandidateCount -ne 1 -or $Facts.UsbDiskCount -ne 1) { return 'StorageUnknown' }
+        if ($Facts.UsbResolution -cne 'Candidate' -or $Facts.UsbCandidateCount -ne 1 -or $Facts.UsbDiskCount -lt 1) { return 'StorageUnknown' }
     } elseif ([string]$resolved.Entry.RawDescription -cin @('USB FDD','USB CD')) {
         return 'StorageUnknown'
     }

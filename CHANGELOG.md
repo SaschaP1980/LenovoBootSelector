@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.11 - Scene readiness native acceptance correction (LBS-286)
+
+- Accept one confirmed USB boot candidate even when other nonboot USB disks are attached, using the existing storage classification without physical mapping claims.
+- Remove the repeated preview status heading and fit complete localized Refresh evidence labels using the actual icon-text footer reserve.
+- Preserve all freshness, exact target identity, protected evidence, read-only and manual boot safety boundaries.
+
 ## v2.0.0.10 - Read-only scene execution readiness (LBS-286)
 
 - Replace the disabled scene Execute placeholder with localized Review and observed readiness, preserving existing card layout and local editing.
