@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.8 - Scene editor polish (LBS-286)
+
+- Keep fitting titles at 10pt and render genuine two-line titles at 9pt without changing card geometry.
+- Correct disabled Save and shared flat text button rendering; add Cancel and Save glyphs and preserve native admission.
+- Simplify symbol and power selection visuals and add accessible preview status indicators without changing local scene transactions or execution safety.
+
 ## v2.0.0.7 - Scene action polish (LBS-286)
 
 - Unify Edit, New Scene and Done with lightweight native icon-text actions, stable geometry and accessible focus.

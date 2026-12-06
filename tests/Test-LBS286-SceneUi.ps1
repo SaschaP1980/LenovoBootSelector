@@ -218,6 +218,15 @@ try {
         Assert-Ui ($placeholder -and $placeholder.Size -eq $editor.Tag.Preview.Size) 'UX02 draft and reserved tile geometry match'
         Assert-Ui ($placeholder -is [LenovoScenePreviewCard] -and $placeholder.CornerRadius -eq $editor.Tag.Preview.CornerRadius) 'UX03 shared rounded card surface'
         Assert-Ui ($editor.Tag.Save.BackColor.ToArgb() -ne $script:ColorAccent.ToArgb() -and -not $editor.Tag.Save.Enabled) 'UX06 disabled Save is not primary red'
+        $disabledInk=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::GrayText}else{[Drawing.Color]::FromArgb(146,146,146)}
+        Assert-Ui (Test-SceneActionRaster $editor.Tag.Save $disabledInk -BothHalves) 'UX40 disabled Save native raster contains readable neutral ink'
+        $plain=New-SceneUiButton -Text 'Save changes' -X 0 -Y 0 -Width 174 -Height 36
+        try{
+            $plain.Enabled=$false
+            Assert-Ui (Test-SceneActionRaster $plain $disabledInk -BothHalves) 'UX40 shared disabled native text button paints readable ink'
+        }finally{$plain.Dispose()}
+        Assert-Ui ($editor.CancelButton.GetType().Name -ceq 'LenovoSceneActionButton' -and $editor.CancelButton.Glyph -ceq 'x' -and $editor.CancelButton.FooterAction -and $editor.Tag.Save.Glyph -ceq 'check' -and $editor.Tag.Save.FooterAction -and $editor.Tag.Save.PrimaryAction) 'UX41 footer native icon text actions retain safe Cancel and Save roles'
+        Assert-Ui ($editor.Tag.PreviewStatus.GetType().Name -ceq 'LenovoSceneStatusLabel' -and $editor.Tag.PreviewStatus.StatusKind -ceq 'draft' -and -not $editor.Tag.PreviewStatus.TabStop -and $editor.Tag.PreviewStatus.AccessibleName -ceq $editor.Tag.PreviewStatus.Text) 'UX44 new preview status is a neutral accessible noninteractive marker'
         Assert-Ui ($editor.Tag.PreviewTitle.Text -ceq (Get-LocalizedString -Key 'Scenes.Name') -and $editor.Tag.PreviewTitle.ForeColor.ToArgb() -eq $script:ColorSecondary.ToArgb()) 'UX07 empty title uses muted localized name placeholder'
         Assert-Ui ((2*$editor.Tag.PreviewTitle.Top+$editor.Tag.PreviewTitle.Height) -eq (2*$editor.Tag.PreviewGlyph.Top+$editor.Tag.PreviewGlyph.Height) -and $editor.Tag.PreviewTitle.TextAlign -eq [Drawing.ContentAlignment]::MiddleLeft) 'UX05 title and glyph share vertical center'
         Assert-Ui ($editor.FormBorderStyle -eq [Windows.Forms.FormBorderStyle]::None -and (Get-UiControl $editor 'SceneEditorHeader').BackColor -eq $script:ColorHeader -and (Get-UiControl $editor 'DialogClose').DialogResult -eq [Windows.Forms.DialogResult]::Cancel) 'Scene editor uses integrated dark dialog header'
@@ -233,6 +242,7 @@ try {
         $symbol=Get-UiControl $editor 'SceneSymbol-game'
         $symbol.Checked=$true
         Assert-Ui ($editor.Tag.SelectedIcon -ceq 'game' -and @($editor.Tag.Symbols | Where-Object Checked).Count -eq 1) 'Scene editor symbol selection updates draft'
+        Assert-Ui ($symbol.FlatAppearance.BorderSize -eq 1 -and @($editor.Tag.Symbols | Where-Object {-not $_.Checked -and $_.FlatAppearance.BorderSize -ne 0}).Count -eq 0 -and $editor.Tag.Symbols[0].BackColor -eq $symbol.Parent.BackColor) 'UX42 only selected native symbol retains idle border and surface'
         Assert-Ui ($editor.Tag.Default -is [LenovoSceneTargetSelector] -and $editor.Tag.Next -is [LenovoSceneTargetSelector]) 'Scene editor replaces native combo chrome with dark selectors'
         Assert-Ui ($editor.Tag.Name.Font.SizeInPoints -eq 10 -and $editor.Tag.Next.TitleFont.SizeInPoints -eq 10 -and $editor.Tag.Next.SubtitleFont.SizeInPoints -eq 9 -and $editor.Tag.PreviewTitle.Font.SizeInPoints -eq 10 -and -not $editor.Tag.PreviewTitle.Font.Bold) 'Scene editor refined typography'
         Assert-Ui (-not $editor.Tag.Default.TitleFont.Bold -and $editor.Tag.Next.TitleFont.Bold -and (Get-UiControl $editor 'SceneEditorDefaultHint').Text -ceq (Get-LocalizedString -Key 'Scenes.EditorDefaultHint') -and (Get-UiControl $editor 'SceneEditorNextHint').Text -ceq (Get-LocalizedString -Key 'Scenes.EditorNextHint')) 'Persistent and one-shot targets have distinct hierarchy and guidance'
@@ -295,9 +305,12 @@ try {
         })
         try {
             $checkedInk=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::HighlightText}else{[LenovoInteractionPalette]::Hover}
-            $x=$editor.Tag.PowerButtons[1].Width-14
-            $y=[int]($editor.Tag.PowerButtons[1].Height/2)
-            Assert-Ui ($powerBitmaps[1].GetPixel($x,$y).ToArgb() -eq $checkedInk.ToArgb() -and $powerBitmaps[0].GetPixel($x,$y).ToArgb() -ne $checkedInk.ToArgb()) 'Native power choices paint a selected radio dot only for the checked intent'
+            $counts=@(foreach($bmp in $powerBitmaps){
+                $n=0
+                for($y=8;$y -lt $bmp.Height-8;$y++){for($x=$bmp.Width-21;$x -lt $bmp.Width-6;$x++){if($bmp.GetPixel($x,$y).ToArgb() -eq $checkedInk.ToArgb()){$n++}}}
+                $n
+            })
+            Assert-Ui ($counts[1] -gt 3 -and $counts[0] -eq 0 -and @($editor.Tag.PowerButtons | Where-Object {$_ -is [Windows.Forms.RadioButton] -and $_.Checked}).Count -eq 1) 'UX43 native power choices paint selected check only and preserve radio semantics'
         } finally {foreach($bitmap in $powerBitmaps){$bitmap.Dispose()}}
         (Get-UiControl $editor 'ScenePower-Shutdown').Checked=$true
         Assert-Ui ($editor.Tag.SelectedPowerAction -ceq 'Shutdown' -and $editor.Tag.PreviewPower.Text.Contains((Get-LocalizedString -Key 'Scenes.Power.Shutdown')) -and $editor.Tag.PreviewPowerGlyph.Tag -ceq 'shutdown' -and @($editor.Tag.PowerButtons | Where-Object Checked).Count -eq 1) 'Scene editor shutdown selection updates live preview'
@@ -332,6 +345,11 @@ try {
     Assert-Ui ($mode.GetType().Name -ceq 'LenovoSceneActionButton' -and $mode.Glyph -ceq 'edit' -and $mode.Height -eq 28 -and $mode.FlatAppearance.BorderSize -eq 0 -and $mode.TabStop) 'UX36 native Edit is frameless icon text action'
     Assert-Ui ($execute.GetType().Name -ceq 'LenovoSceneActionButton' -and $execute.Glyph -ceq 'play' -and $execute.Height -eq 28 -and $execute.AccessibleDescription -ceq (Get-LocalizedString -Key 'Scenes.ExecutionUnavailable')) 'UX37 Execute icon and accessible disabled semantics'
     $title=$viewport.Controls[0].Controls['SceneEditorPreviewName']
+    $singleBitmap=[Drawing.Bitmap]::new($title.Width,$title.Height)
+    try{
+        $title.DrawToBitmap($singleBitmap,[Drawing.Rectangle]::new(0,0,$title.Width,$title.Height))
+        Assert-Ui ($title.RenderedFontSizeInPoints -eq 10 -and $title.RenderedLineCount -eq 1) 'UX39 fitting single-line title stays 10pt'
+    }finally{$singleBitmap.Dispose()}
     $title.Text='Gaming Session starten'
     $titleBitmap=[Drawing.Bitmap]::new($title.Width,$title.Height)
     try{
@@ -346,6 +364,7 @@ try {
         }
         Write-Host "LBS286 title raster top=$topInk bottom=$bottomInk height=$($title.Height) font=$($title.Font.Height)"
         Assert-Ui ($title.Height -eq 36 -and $title.Bottom -le $viewport.Controls[0].DividerY -and $title.AutoEllipsis -and $topInk -gt 3 -and $bottomInk -gt 3) 'UX38 compact native title raster uses two lines within unchanged header'
+        Assert-Ui ($title.RenderedFontSizeInPoints -eq 9 -and $title.RenderedLineCount -eq 2 -and $title.Font.SizeInPoints -eq 10) 'UX39 wrapped title renders exactly 9pt without mutating base typography'
     }finally{$titleBitmap.Dispose();$title.Text='Gaming'}
     $normalBounds=$viewport.Controls[0].Bounds
     $modeBounds=$mode.Bounds
@@ -369,14 +388,19 @@ try {
         $status=$state.PreviewStatus
         Assert-Ui (-not $state.Save.Enabled) 'UX17 unchanged edit disables Save'
         Assert-Ui ($status.Text -ceq (Get-LocalizedString -Key 'Scenes.CardUnchanged')) 'UX17 unchanged edit status'
+        Assert-Ui ($status.StatusKind -ceq 'unchanged' -and $status.AccessibleName -ceq $status.Text) 'UX44 unchanged edit shows neutral check status'
         $state.Name.Text=' Gaming '
         Assert-Ui (-not $state.Save.Enabled) 'UX17 normalized whitespace is not a change'
         $state.Name.Text='Gaming!'
         Assert-Ui ($state.Save.Enabled -and $status.Text -ceq (Get-LocalizedString -Key 'Scenes.CardDirty')) 'UX17 changed valid name enables Save and dirty status'
+        $dirtyInk=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}else{[Drawing.Color]::FromArgb(234,182,94)}
+        Assert-Ui ($status.StatusKind -ceq 'dirty' -and (Test-SceneActionRaster $status $dirtyInk) -and $state.Save.BackColor -eq $script:ColorAccent) 'UX44 dirty status uses amber raster and valid Save becomes primary'
         $state.Name.Text=''
         Assert-Ui (-not $state.Save.Enabled -and $status.Text -ceq (Get-LocalizedString -Key 'Scenes.CardDirty')) 'UX17 invalid dirty edit cannot save'
         $state.Name.Text='Gaming'
         Assert-Ui (-not $state.Save.Enabled -and $status.Text -ceq (Get-LocalizedString -Key 'Scenes.CardUnchanged')) 'UX17 reverted name disables Save'
+        $disabledInk=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::GrayText}else{[LenovoInteractionPalette]::DisabledText}
+        Assert-Ui ($status.StatusKind -ceq 'unchanged' -and (Test-SceneActionRaster $state.Save $disabledInk -BothHalves)) 'UX44 reverting restores neutral status and readable disabled Save'
         (Get-UiControl $editor 'SceneSymbol-star').Checked=$true
         Assert-Ui ($state.Save.Enabled) 'UX17 symbol change enables Save'
         (Get-UiControl $editor 'SceneSymbol-game').Checked=$true
@@ -670,8 +694,8 @@ try {
     $script:Popup.Hide();$script:Popup.Show();[Windows.Forms.Application]::DoEvents()
     Assert-Ui ($script:ActiveMainView -ceq 'BootScenes' -and $panel.Visible) 'Hide and reopen retain session view'
     Assert-Ui ((Get-UiControl $script:Popup 'SceneFirstButton').Text -ceq 'Erste Szene erstellen') 'German CTA contains no plus'
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/184"
-    if($script:checks -ne 184){exit 1}
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/194"
+    if($script:checks -ne 194){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)
