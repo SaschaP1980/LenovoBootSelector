@@ -449,12 +449,14 @@ function Add-SceneTileLabel {
 # no actions or fabricated scene content.
 # Part 3: a separate read-only preview, with no confirmation or power route.
 function Get-SceneReadinessDescription {
-    param($Plan)
+    param($Plan,[switch]$OmitState)
     $state=Get-LocalizedString -Key ('Scenes.Readiness.State.'+$Plan.Readiness)
     $reason=Get-LocalizedString -Key ('Scenes.Readiness.Reason.'+$Plan.Reason)
     $observed=ConvertTo-SystemStatusObservedTime $Plan.ObservedUtc
     $time=if($observed){Get-LocalizedString -Key 'Scenes.Readiness.Observed' -Values @{Time=$observed.ToLocalTime().ToString('G')}}else{Get-LocalizedString -Key 'Scenes.Readiness.NoObservation'}
-    return ($state+[Environment]::NewLine+$reason+[Environment]::NewLine+$time+[Environment]::NewLine+(Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'))
+    $detail=$reason+[Environment]::NewLine+$time+[Environment]::NewLine+(Get-LocalizedString -Key 'Scenes.ExecutionUnavailable')
+    if($OmitState){return $detail}
+    return ($state+[Environment]::NewLine+$detail)
 }
 
 function New-SceneReadinessPreviewForm {
@@ -482,7 +484,7 @@ function New-SceneReadinessPreviewForm {
     $kind=if($Plan.Readiness -ceq 'Available'){'Success'}elseif($Plan.Readiness -cin @('Unavailable','Invalid')){'Warning'}else{'Info'}
     $glyph=[LenovoStatusIcon]::new([LenovoStatusKind]$kind,24,30)
     $glyph.AccessibleName=$state
-    $detail=New-Label -Text (Get-SceneReadinessDescription -Plan $Plan) -Font $bodyFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 80
+    $detail=New-Label -Text (Get-SceneReadinessDescription -Plan $Plan -OmitState) -Font $bodyFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 80
     $detail.Name='SceneReadinessDetail';$detail.AccessibleName=$detail.Text
     $unknown=Get-LocalizedString -Key 'SystemStatus.Unknown'
     $beforeDefault=switch($Plan.CurrentDefaultKind){

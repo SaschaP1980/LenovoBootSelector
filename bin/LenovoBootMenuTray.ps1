@@ -2131,11 +2131,12 @@ function Resolve-SceneReadinessTargetCore {
     $allowed=@($Facts.AllowedGuids | Where-Object { [string]$_ -ieq $Guid })
     if ($allowed.Count -ne 1) { return $(if ($allowed.Count -eq 0) {'TargetUnauthorized'} else {'TargetAmbiguous'}) }
     # The generic USB firmware entry is not a physical disk identifier.
-    # Require a fresh, unambiguous storage observation without claiming mapping.
+    # Reuse the canonical storage candidate classification; additional nonboot
+    # USB disks do not invalidate one candidate. Never claim physical mapping.
     if ([string]$resolved.Entry.RawDescription -ceq 'USB HDD') {
         if (-not (Test-SceneObservationAgeCore $Facts.StorageUtc $NowUtc)) { return 'StorageUnknown' }
         if ($Facts.UsbResolution -cin @('None','Medium')) { return 'UsbUnavailable' }
-        if ($Facts.UsbResolution -cne 'Candidate' -or $Facts.UsbCandidateCount -ne 1 -or $Facts.UsbDiskCount -ne 1) { return 'StorageUnknown' }
+        if ($Facts.UsbResolution -cne 'Candidate' -or $Facts.UsbCandidateCount -ne 1 -or $Facts.UsbDiskCount -lt 1) { return 'StorageUnknown' }
     } elseif ([string]$resolved.Entry.RawDescription -cin @('USB FDD','USB CD')) {
         return 'StorageUnknown'
     }
@@ -5574,7 +5575,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.0.10'
+$script:AppVersion = '2.0.0.11'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -10726,7 +10727,20 @@ function Set-LenovoRegularDialogDpiLayout {
                 $maxText=0
                 foreach ($label in $labels) { $maxText=[Math]::Max($maxText,[int][Math]::Ceiling($graphics.MeasureString($label,$button.Font).Width)) }
                 $feedbackReserve=if ($button.Tag -is [string[]]) { Px 24 } else { 0 }
-                $buttonWidths+= [Math]::Min(($width-2*$pad),[Math]::Max((Px 110),($maxText+(Px 24)+$feedbackReserve)))
+                $textReserve=Px 24
+                # Scene footer actions paint a vector glyph plus text themselves.
+                # Reserve the actual native renderer's inset, glyph and gap,
+                # rather than sizing them as ordinary text-only buttons.
+                if ($button.GetType().Name -ceq 'LenovoSceneActionButton') {
+                    $paintScale=[Math]::Max(0.1,$buttonHeight/36.0)
+                    $textReserve=2*[Math]::Max(1,[int][Math]::Round(10*$paintScale))+[Math]::Max(1,[int][Math]::Round(16*$paintScale))+[Math]::Max(1,[int][Math]::Round(6*$paintScale))+(Px 4)
+                    $flags=[Windows.Forms.TextFormatFlags]::SingleLine -bor [Windows.Forms.TextFormatFlags]::VerticalCenter -bor [Windows.Forms.TextFormatFlags]::NoPadding -bor [Windows.Forms.TextFormatFlags]::NoPrefix
+                    foreach ($label in $labels) {
+                        $native=[Windows.Forms.TextRenderer]::MeasureText($graphics,$label,$button.Font,[Drawing.Size]::new(32767,$buttonHeight),$flags).Width
+                        $maxText=[Math]::Max($maxText,$native)
+                    }
+                }
+                $buttonWidths+= [Math]::Min(($width-2*$pad),[Math]::Max((Px 110),($maxText+$textReserve+$feedbackReserve)))
             }
             $total=0
             foreach ($w in $buttonWidths) { $total+=$w }
@@ -21183,12 +21197,14 @@ function Add-SceneTileLabel {
 # no actions or fabricated scene content.
 # Part 3: a separate read-only preview, with no confirmation or power route.
 function Get-SceneReadinessDescription {
-    param($Plan)
+    param($Plan,[switch]$OmitState)
     $state=Get-LocalizedString -Key ('Scenes.Readiness.State.'+$Plan.Readiness)
     $reason=Get-LocalizedString -Key ('Scenes.Readiness.Reason.'+$Plan.Reason)
     $observed=ConvertTo-SystemStatusObservedTime $Plan.ObservedUtc
     $time=if($observed){Get-LocalizedString -Key 'Scenes.Readiness.Observed' -Values @{Time=$observed.ToLocalTime().ToString('G')}}else{Get-LocalizedString -Key 'Scenes.Readiness.NoObservation'}
-    return ($state+[Environment]::NewLine+$reason+[Environment]::NewLine+$time+[Environment]::NewLine+(Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'))
+    $detail=$reason+[Environment]::NewLine+$time+[Environment]::NewLine+(Get-LocalizedString -Key 'Scenes.ExecutionUnavailable')
+    if($OmitState){return $detail}
+    return ($state+[Environment]::NewLine+$detail)
 }
 
 function New-SceneReadinessPreviewForm {
@@ -21216,7 +21232,7 @@ function New-SceneReadinessPreviewForm {
     $kind=if($Plan.Readiness -ceq 'Available'){'Success'}elseif($Plan.Readiness -cin @('Unavailable','Invalid')){'Warning'}else{'Info'}
     $glyph=[LenovoStatusIcon]::new([LenovoStatusKind]$kind,24,30)
     $glyph.AccessibleName=$state
-    $detail=New-Label -Text (Get-SceneReadinessDescription -Plan $Plan) -Font $bodyFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 80
+    $detail=New-Label -Text (Get-SceneReadinessDescription -Plan $Plan -OmitState) -Font $bodyFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 80
     $detail.Name='SceneReadinessDetail';$detail.AccessibleName=$detail.Text
     $unknown=Get-LocalizedString -Key 'SystemStatus.Unknown'
     $beforeDefault=switch($Plan.CurrentDefaultKind){
