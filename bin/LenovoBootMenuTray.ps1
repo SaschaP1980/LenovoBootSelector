@@ -2646,6 +2646,7 @@ public static class LenovoInteractionPalette
     public static readonly Color Hover = Color.FromArgb(255,110,102);
     public static readonly Color Normal = Color.FromArgb(184,184,184);
     public static readonly Color Disabled = Color.FromArgb(119,119,119);
+    public static readonly Color DisabledText = Color.FromArgb(146,146,146);
     public static readonly Color Active = Color.FromArgb(225,37,27);
     // The full-frame and inline treatments share a single hover token.
     // Keep both pure white and the configured #FCFCFC text at >= 4.5:1.
@@ -2979,8 +2980,44 @@ public sealed class LenovoActionButton : Button
                 });
         } finally { g.Restore(saved); }
     }
+    // Native FlatStyle disabled text ignores ForeColor. Paint only the
+    // disabled, text-only flat surface explicitly; enabled and glyph paths
+    // keep their original native rendering and dispatch.
+    private void PaintDisabledText(Graphics g) {
+        bool hc=SystemInformation.HighContrast;
+        Color surface=hc?SystemColors.Control:
+            (BackColor.ToArgb()==LenovoInteractionPalette.Active.ToArgb()?Color.FromArgb(36,36,36):BackColor);
+        Color ink=hc?SystemColors.GrayText:LenovoInteractionPalette.DisabledText;
+        g.Clear(surface);
+        int border=FlatAppearance.BorderSize;
+        if(border>0 && Width>2*border && Height>2*border) {
+            using(var pen=new Pen(hc?SystemColors.ControlText:FlatAppearance.BorderColor,border)) {
+                float half=border/2f;
+                g.DrawRectangle(pen,half,half,Width-border,Height-border);
+            }
+        }
+        Rectangle r=new Rectangle(border+Padding.Left+2,border+Padding.Top,
+            Math.Max(1,Width-2*border-Padding.Horizontal-4),Math.Max(1,Height-2*border-Padding.Vertical));
+        TextFormatFlags flags=TextFormatFlags.WordBreak|TextFormatFlags.EndEllipsis;
+        if(!UseMnemonic) flags|=TextFormatFlags.NoPrefix;
+        else flags|=TextFormatFlags.HidePrefix;
+        if(RightToLeft==RightToLeft.Yes) flags|=TextFormatFlags.RightToLeft;
+        switch(TextAlign) {
+            case ContentAlignment.TopLeft: case ContentAlignment.MiddleLeft: case ContentAlignment.BottomLeft: flags|=TextFormatFlags.Left; break;
+            case ContentAlignment.TopRight: case ContentAlignment.MiddleRight: case ContentAlignment.BottomRight: flags|=TextFormatFlags.Right; break;
+            default: flags|=TextFormatFlags.HorizontalCenter; break;
+        }
+        switch(TextAlign) {
+            case ContentAlignment.TopLeft: case ContentAlignment.TopCenter: case ContentAlignment.TopRight: flags|=TextFormatFlags.Top; break;
+            case ContentAlignment.BottomLeft: case ContentAlignment.BottomCenter: case ContentAlignment.BottomRight: flags|=TextFormatFlags.Bottom; break;
+            default: flags|=TextFormatFlags.VerticalCenter; break;
+        }
+        TextRenderer.DrawText(g,Text,Font,r,ink,flags);
+    }
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e);
+        if(!Enabled && FlatStyle==FlatStyle.Flat && !String.IsNullOrEmpty(Text) && Image==null && !DrawDropdownTriangle)
+            PaintDisabledText(e.Graphics);
         DrawStatusFeedback(e.Graphics);
         PaintDropdownTriangle(e.Graphics);
         if (!Enabled || !hovered || SystemInformation.HighContrast || keyPressed || mousePressed ||
@@ -4521,6 +4558,8 @@ public sealed class LenovoSceneActionButton : Button
 {
     private string glyph="";
     private bool emphasized, hot, pressed, keyPressed;
+    public bool FooterAction { get; set; }
+    public bool PrimaryAction { get; set; }
     public string Glyph { get { return glyph; } set { glyph=value; Invalidate(); } }
     public bool Emphasized { get { return emphasized; } set { emphasized=value; Invalidate(); } }
     public LenovoSceneActionButton() {
@@ -4550,20 +4589,21 @@ public sealed class LenovoSceneActionButton : Button
     }
     protected override void OnPaint(PaintEventArgs e) {
         bool hc=SystemInformation.HighContrast;
-        float scale=Math.Max(0.1f,Height/28f);
+        float scale=Math.Max(0.1f,Height/(FooterAction?36f:28f));
         bool down=Enabled && (pressed||keyPressed);
         Color background=Parent==null?BackColor:Parent.BackColor;
         Color surface=hc?SystemColors.Control:
-            (!Enabled?Color.FromArgb(36,36,36):Emphasized?Color.FromArgb(48,48,48):background);
+            (!Enabled?Color.FromArgb(36,36,36):FooterAction?BackColor:Emphasized?Color.FromArgb(48,48,48):background);
         if(Enabled && (hot||down)) surface=hc?SystemColors.ControlLight:
-            (down?Color.FromArgb(52,52,52):LenovoInteractionPalette.ButtonHoverSurface(surface));
+            (down?(PrimaryAction?Color.FromArgb(185,30,22):Color.FromArgb(52,52,52)):LenovoInteractionPalette.ButtonHoverSurface(surface));
         Color ink=hc?(Enabled?SystemColors.ControlText:SystemColors.GrayText):
-            (!Enabled?Color.FromArgb(146,146,146):Emphasized?Color.FromArgb(237,237,237):LenovoInteractionPalette.Normal);
+            (!Enabled?LenovoInteractionPalette.DisabledText:FooterAction?ForeColor:Emphasized?Color.FromArgb(237,237,237):LenovoInteractionPalette.Normal);
         e.Graphics.Clear(background);
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
         using(var path=SurfacePath(4*scale)) {
             using(var brush=new SolidBrush(surface)) e.Graphics.FillPath(brush,path);
-            if(!Enabled || hc) using(var pen=new Pen(hc?SystemColors.ControlText:Color.FromArgb(65,65,65))) e.Graphics.DrawPath(pen,path);
+            if(!Enabled || hc || (FooterAction && !PrimaryAction))
+                using(var pen=new Pen(hc?SystemColors.ControlText:FooterAction&&Enabled?FlatAppearance.BorderColor:Color.FromArgb(65,65,65))) e.Graphics.DrawPath(pen,path);
         }
         int side=Math.Max(1,(int)Math.Round(16*scale));
         int gap=Math.Max(1,(int)Math.Round(6*scale));
@@ -4586,6 +4626,7 @@ public sealed class LenovoSceneActionButton : Button
                     case "plus": e.Graphics.DrawLine(pen,3,8,13,8); e.Graphics.DrawLine(pen,8,3,8,13); break;
                     case "check": e.Graphics.DrawLines(pen,new PointF[]{new PointF(2,8),new PointF(6,12),new PointF(14,4)}); break;
                     case "play": e.Graphics.DrawPolygon(pen,new PointF[]{new PointF(4,2),new PointF(13,8),new PointF(4,14)}); break;
+                    case "x": e.Graphics.DrawLine(pen,3,3,13,13); e.Graphics.DrawLine(pen,13,3,3,13); break;
                 }
             }
         } finally { e.Graphics.Restore(saved); }
@@ -4608,40 +4649,90 @@ public sealed class LenovoSceneTitleLabel : Label
         AutoSize=false; AutoEllipsis=true; UseMnemonic=false;
         TextAlign=ContentAlignment.MiddleLeft;
     }
-    private int Measure(Graphics g,string value) {
-        return TextRenderer.MeasureText(g,value,Font,new Size(int.MaxValue,Height),LineFlags).Width;
+    public float RenderedFontSizeInPoints { get; private set; }
+    public int RenderedLineCount { get; private set; }
+    private int Measure(Graphics g,string value,Font font) {
+        return TextRenderer.MeasureText(g,value,font,new Size(int.MaxValue,Height),LineFlags).Width;
+    }
+    private int FindSplit(Graphics g,string value,Font font) {
+        int fit=0,lastSpace=0;
+        var elements=System.Globalization.StringInfo.GetTextElementEnumerator(value);
+        while(elements.MoveNext()) {
+            int start=elements.ElementIndex;
+            string element=elements.GetTextElement();
+            int end=start+element.Length;
+            if(Measure(g,value.Substring(0,end),font)>Width) break;
+            fit=end;
+            if(Char.IsWhiteSpace(value,start)) lastSpace=start;
+        }
+        if(fit>=value.Length) return value.Length;
+        return lastSpace>0?lastSpace:fit;
     }
     protected override void OnPaint(PaintEventArgs e) {
         string value=Text??"";
+        RenderedLineCount=0; RenderedFontSizeInPoints=Font.SizeInPoints;
         if(value.Length==0 || Width<1 || Height<1) return;
-        // Use the font line pitch rather than GDI padded measurement; the full
-        // 36-unit header is available without crossing the divider.
-        int lineHeight=Math.Max(1,(int)Math.Floor(Font.GetHeight(e.Graphics)));
-        string first=value,second="";
-        if(Height>=2*lineHeight && Measure(e.Graphics,value)>Width) {
-            int fit=0,lastSpace=0;
-            var elements=System.Globalization.StringInfo.GetTextElementEnumerator(value);
-            while(elements.MoveNext()) {
-                int start=elements.ElementIndex;
-                string element=elements.GetTextElement();
-                int end=start+element.Length;
-                if(Measure(e.Graphics,value.Substring(0,end))>Width) break;
-                fit=end;
-                if(Char.IsWhiteSpace(value,start)) lastSpace=start;
+        // A 10pt fit always remains 10pt. A genuine wrap uses exactly 9pt
+        // (never progressive shrinking), with the original full Text retained.
+        using(var compact=new Font(Font.FontFamily,9f,Font.Style,GraphicsUnit.Point)) {
+            Font display=Font;
+            string first=value,second="";
+            int lineHeight=Math.Max(1,(int)Math.Floor(Font.GetHeight(e.Graphics)));
+            int compactHeight=Math.Max(1,(int)Math.Floor(compact.GetHeight(e.Graphics)));
+            if(Measure(e.Graphics,value,Font)>Width && Height>=2*compactHeight) {
+                int split=FindSplit(e.Graphics,value,compact);
+                if(split>=value.Length) split=FindSplit(e.Graphics,value,Font);
+                if(split>0 && split<value.Length) {
+                    display=compact; lineHeight=compactHeight;
+                    first=value.Substring(0,split).TrimEnd();
+                    second=value.Substring(split).TrimStart();
+                }
             }
-            int split=lastSpace>0?lastSpace:fit;
-            if(split>0 && split<value.Length) {
-                first=value.Substring(0,split).TrimEnd();
-                second=value.Substring(split).TrimStart();
-            }
+            int count=second.Length>0?2:1;
+            RenderedFontSizeInPoints=display.SizeInPoints; RenderedLineCount=count;
+            int y=Math.Max(0,(Height-count*lineHeight)/2);
+            Color ink=SystemInformation.HighContrast?SystemColors.WindowText:ForeColor;
+            var flags=LineFlags|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter;
+            TextRenderer.DrawText(e.Graphics,first,display,new Rectangle(0,y,Width,Math.Min(Height-y,lineHeight)),ink,flags);
+            if(count==2 && y+lineHeight<Height)
+                TextRenderer.DrawText(e.Graphics,second,display,new Rectangle(0,y+lineHeight,Width,Math.Min(Height-y-lineHeight,lineHeight)),ink,flags);
         }
-        int count=second.Length>0?2:1;
-        int y=Math.Max(0,(Height-count*lineHeight)/2);
-        Color ink=SystemInformation.HighContrast?SystemColors.WindowText:ForeColor;
-        var flags=LineFlags|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter;
-        TextRenderer.DrawText(e.Graphics,first,Font,new Rectangle(0,y,Width,Math.Min(Height-y,lineHeight)),ink,flags);
-        if(count==2 && y+lineHeight<Height)
-            TextRenderer.DrawText(e.Graphics,second,Font,new Rectangle(0,y+lineHeight,Width,Math.Min(Height-y-lineHeight,lineHeight)),ink,flags);
+    }
+}
+
+// Read-only status, not an action. Paint icon and localized text as a single
+// right-aligned group; native accessible Label.Text remains unchanged.
+public sealed class LenovoSceneStatusLabel : Label
+{
+    private string statusKind="draft";
+    public string StatusKind { get { return statusKind; } set { statusKind=value; Invalidate(); } }
+    public LenovoSceneStatusLabel() {
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        AutoSize=false; AutoEllipsis=true; UseMnemonic=false; TabStop=false;
+        TextAlign=ContentAlignment.MiddleRight;
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        bool hc=SystemInformation.HighContrast;
+        Color ink=hc?SystemColors.WindowText:statusKind=="dirty"?Color.FromArgb(234,182,94):Color.FromArgb(153,153,153);
+        float scale=Math.Max(0.1f,Height/16f);
+        int side=Math.Max(1,(int)Math.Round(12*scale)),gap=Math.Max(1,(int)Math.Round(5*scale));
+        var flags=TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.EndEllipsis;
+        int textWidth=Math.Min(Math.Max(1,Width-side-gap),TextRenderer.MeasureText(e.Graphics,Text,Font,new Size(Width,Height),flags).Width);
+        int left=Math.Max(0,Width-side-gap-textWidth);
+        var saved=e.Graphics.Save();
+        try {
+            e.Graphics.TranslateTransform(left,(Height-side)/2f);
+            e.Graphics.ScaleTransform(side/16f,side/16f);
+            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var pen=new Pen(ink,1.5f)) {
+                pen.StartCap=LineCap.Round; pen.EndCap=LineCap.Round;
+                e.Graphics.DrawEllipse(pen,1.5f,1.5f,13,13);
+                if(statusKind=="unchanged") e.Graphics.DrawLines(pen,new PointF[]{new PointF(4.5f,8),new PointF(7,10.5f),new PointF(11.5f,5.5f)});
+                else if(statusKind=="dirty") using(var brush=new SolidBrush(ink)) e.Graphics.FillEllipse(brush,5,5,6,6);
+                else e.Graphics.DrawLine(pen,5,8,11,8);
+            }
+        }finally{e.Graphics.Restore(saved);}
+        TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(left+side+gap,0,textWidth,Height),ink,flags);
     }
 }
 
@@ -5226,7 +5317,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.0.7'
+$script:AppVersion = '2.0.0.8'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -20227,12 +20318,15 @@ function New-SceneUiButton {
 }
 
 function New-SceneIconTextAction {
-    param([string]$Text,[string]$Glyph,[int]$X,[int]$Y,[int]$Width)
+    param([string]$Text,[string]$Glyph,[int]$X,[int]$Y,[int]$Width,[int]$Height=28,[switch]$Footer,[switch]$Primary)
     $button=New-Object LenovoSceneActionButton
+    $button.FooterAction=[bool]$Footer;$button.PrimaryAction=[bool]$Primary
     $button.Text=$Text;$button.AccessibleName=$Text;$button.Glyph=$Glyph
     $button.Font=[Drawing.Font]::new('Segoe UI',[single]8.5,[Drawing.FontStyle]::Regular)
-    $button.BackColor=$script:ColorBackground
-    $button.Bounds=[Drawing.Rectangle]::new($X,$Y,$Width,28)
+    $button.BackColor=if($Primary){$script:ColorAccent}elseif($Footer){$script:ColorSurface}else{$script:ColorBackground}
+    $button.ForeColor=$script:ColorPrimary
+    $button.FlatAppearance.BorderColor=[Drawing.Color]::FromArgb(82,82,82)
+    $button.Bounds=[Drawing.Rectangle]::new($X,$Y,$Width,$Height)
     return $button
 }
 
@@ -20695,7 +20789,7 @@ function New-SceneCard {
         $execute=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Execute') -Glyph 'play' -X 8 -Y 152 -Width ($Width-16)
         $execute.Name='SceneExecuteButton'
         $execute.Enabled=$false;$execute.TabStop=$false;$execute.Cursor=[Windows.Forms.Cursors]::Default
-        $execute.ForeColor=if($hc){[Drawing.SystemColors]::GrayText}else{[Drawing.Color]::FromArgb(146,146,146)}
+        $execute.ForeColor=if($hc){[Drawing.SystemColors]::GrayText}else{[LenovoInteractionPalette]::DisabledText}
         $execute.AccessibleName=$execute.Text+' '+$Scene.name
         $execute.AccessibleDescription=Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'
         if($ToolTip){$ToolTip.SetToolTip($execute,$execute.AccessibleDescription)}
@@ -20960,6 +21054,11 @@ function Add-SceneEditorLabel {
         $label.Text=$Text;$label.Font=$Font;$label.ForeColor=$Ink
         $label.BackColor=[Drawing.Color]::Transparent
         $label.Bounds=[Drawing.Rectangle]::new($X,$Y,$Width,$Height)
+    }elseif($Name -ceq 'SceneCardStatus'){
+        $label=New-Object LenovoSceneStatusLabel
+        $label.Text=$Text;$label.Font=$Font;$label.ForeColor=$Ink
+        $label.BackColor=[Drawing.Color]::Transparent
+        $label.Bounds=[Drawing.Rectangle]::new($X,$Y,$Width,$Height)
     }else{
         $label=New-Label -Text $Text -Font $Font -ForeColor $Ink -X $X -Y $Y -Width $Width -Height $Height
     }
@@ -20970,12 +21069,28 @@ function Add-SceneEditorLabel {
     return $label
 }
 
+function Set-SceneEditorSymbolVisual {
+    param([Windows.Forms.RadioButton]$Button)
+    $hc=[Windows.Forms.SystemInformation]::HighContrast
+    $Button.FlatAppearance.BorderSize=if($Button.Checked){1}else{0}
+    $Button.FlatAppearance.BorderColor=if($hc){[Drawing.SystemColors]::Highlight}else{$script:ColorAccent}
+    $Button.BackColor=if($hc){[Drawing.SystemColors]::Control}elseif($Button.Checked){$script:ColorSelectedRow}else{$Button.Parent.BackColor}
+    $Button.Invalidate()
+}
+
 function Paint-SceneEditorSymbol {
     param([Windows.Forms.RadioButton]$Button,[Drawing.Graphics]$Graphics)
     $hc=[Windows.Forms.SystemInformation]::HighContrast
     $hot=$Button.Enabled -and $Button.ClientRectangle.Contains($Button.PointToClient([Windows.Forms.Cursor]::Position))
     $ink=if($hc){if($Button.Checked){[Drawing.SystemColors]::HighlightText}else{[Drawing.SystemColors]::ControlText}}elseif($hot){[LenovoInteractionPalette]::Hover}elseif($Button.Checked){[LenovoInteractionPalette]::Hover}else{$script:ColorSecondary}
     Paint-SceneEditorGlyph -Icon ([string]$Button.Tag) -Graphics $Graphics -Size $Button.ClientSize -Ink $ink -GlyphFactor 1.0
+    if($hot -and -not $Button.Checked -and -not $hc -and ([Windows.Forms.Control]::MouseButtons -band [Windows.Forms.MouseButtons]::Left) -eq 0){
+        [LenovoInteractionPalette]::DrawHoverFrame($Graphics,$Button.ClientRectangle,0)
+    }
+    if($Button.Focused -and $Button.Enabled){
+        $r=$Button.ClientRectangle;$r.Inflate(-3,-3)
+        [Windows.Forms.ControlPaint]::DrawFocusRectangle($Graphics,$r,$ink,$Button.BackColor)
+    }
 }
 
 function Paint-SceneEditorGlyph {
@@ -21116,7 +21231,7 @@ function Set-SceneSaveButtonVisual {
         $Button.FlatAppearance.MouseOverBackColor=[LenovoInteractionPalette]::PrimaryHover
     }else{
         $Button.BackColor=$script:ColorSurface
-        $Button.ForeColor=[LenovoInteractionPalette]::Disabled
+        $Button.ForeColor=[LenovoInteractionPalette]::DisabledText
         $Button.FlatAppearance.BorderColor=[Drawing.Color]::FromArgb(66,66,66)
         $Button.FlatAppearance.MouseOverBackColor=$Button.BackColor
     }
@@ -21168,6 +21283,7 @@ function Update-SceneEditorPreview {
     Set-SceneSaveButtonVisual -Button $state.Save
     $status=$state.PreviewStatus
     $status.Text=Get-LocalizedString -Key $(if($state.Operation -cne 'Edit'){'Scenes.CardDraft'}elseif($state.IsDirty){'Scenes.CardDirty'}else{'Scenes.CardUnchanged'})
+    $status.StatusKind=if($state.Operation -cne 'Edit'){'draft'}elseif($state.IsDirty){'dirty'}else{'unchanged'}
     $status.AccessibleName=$status.Text
     $state.ToolTip.SetToolTip($status,$status.Text)
     $state.SelectedLabel.Text=Get-LocalizedString -Key 'Scenes.EditorSelected' -Values @{Symbol=$(if($selected.Count){$selected[0].AccessibleName}else{'—'})}
@@ -21281,7 +21397,9 @@ function New-SceneEditorForm {
         $radio.Add_Paint({param($sender,$eventArgs) Paint-SceneEditorSymbol -Button $sender -Graphics $eventArgs.Graphics})
         $radio.Add_MouseEnter({$this.Invalidate()});$radio.Add_MouseLeave({$this.Invalidate()})
         $tip.SetToolTip($radio,$radio.AccessibleName)
-        $symbolRow.Controls.Add($radio);$symbols+=@($radio);$i++
+        $symbolRow.Controls.Add($radio)
+        Set-SceneEditorSymbolVisual -Button $radio
+        $symbols+=@($radio);$i++
     }
     $selectedLabel=Add-SceneEditorLabel $body 'SceneEditorSelected' '' $small $secondary 16 160 358 14
     $selectedLabel.TextAlign=[Drawing.ContentAlignment]::MiddleCenter
@@ -21332,22 +21450,22 @@ function New-SceneEditorForm {
                 $eventArgs.Graphics.TranslateTransform([single](4*$scale),0)
                 Paint-SceneEditorGlyph -Icon ([string]$sender.Tag).ToLowerInvariant() -Graphics $eventArgs.Graphics -Size ([Drawing.Size]::new([int](32*$scale),$sender.Height)) -Ink $ink
             } finally {$eventArgs.Graphics.Restore($saved)}
-            # A radio indicator, distinct from the power glyph, makes this a
-            # mutually exclusive configuration choice rather than a live action.
-            $g=$eventArgs.Graphics
-            $hc=[Windows.Forms.SystemInformation]::HighContrast
-            $indicatorInk=if($hc){if($sender.Checked){[Drawing.SystemColors]::HighlightText}else{[Drawing.SystemColors]::ControlText}}elseif($sender.Checked){[LenovoInteractionPalette]::Hover}else{$script:ColorSecondary}
-            $diameter=[single](12*$scale)
-            $x=[single]($sender.ClientSize.Width-20*$scale)
-            $y=[single](($sender.ClientSize.Height-$diameter)/2)
-            $pen=[Drawing.Pen]::new($indicatorInk,[single]([Math]::Max(1,$scale)))
-            $brush=[Drawing.SolidBrush]::new($indicatorInk)
-            $saved=$g.Save()
-            try {
-                $g.SmoothingMode=[Drawing.Drawing2D.SmoothingMode]::AntiAlias
-                $g.DrawEllipse($pen,$x,$y,$diameter,$diameter)
-                if($sender.Checked){$g.FillEllipse($brush,($x+3*$scale),($y+3*$scale),([single](6*$scale)),([single](6*$scale)))}
-            } finally {$pen.Dispose();$brush.Dispose();$g.Restore($saved)}
+            # Keep the native exclusive RadioButton state, but render only a
+            # selected check; an unchecked choice has no redundant indicator.
+            if($sender.Checked){
+                $g=$eventArgs.Graphics
+                $hc=[Windows.Forms.SystemInformation]::HighContrast
+                $indicatorInk=if($hc){[Drawing.SystemColors]::HighlightText}else{[LenovoInteractionPalette]::Hover}
+                $x=[single]($sender.ClientSize.Width-20*$scale)
+                $y=[single](($sender.ClientSize.Height-12*$scale)/2)
+                $pen=[Drawing.Pen]::new($indicatorInk,[single]([Math]::Max(1,1.6*$scale)))
+                $saved=$g.Save()
+                try {
+                    $g.SmoothingMode=[Drawing.Drawing2D.SmoothingMode]::AntiAlias
+                    $pen.StartCap=[Drawing.Drawing2D.LineCap]::Round;$pen.EndCap=$pen.StartCap
+                    $g.DrawLines($pen,[Drawing.PointF[]]@([Drawing.PointF]::new($x,$y+6*$scale),[Drawing.PointF]::new($x+4*$scale,$y+10*$scale),[Drawing.PointF]::new($x+12*$scale,$y+2*$scale)))
+                } finally {$pen.Dispose();$g.Restore($saved)}
+            }
         })
         $powerRow.Controls.Add($radio);$powerButtons+=@($radio);$i++
     }
@@ -21369,9 +21487,9 @@ function New-SceneEditorForm {
     $footer.Name='SceneEditorFooter';$footer.Bounds=[Drawing.Rectangle]::new(0,644,390,46)
     $footer.BackColor=if($hc){[Drawing.SystemColors]::Control}else{[Drawing.Color]::FromArgb(16,16,16)}
     $body.Controls.Add($footer)
-    $cancel=New-SceneUiButton -Text (Get-LocalizedString -Key 'Common.Cancel') -X 16 -Y 4 -Width 174 -Height 36
+    $cancel=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Common.Cancel') -Glyph 'x' -X 16 -Y 4 -Width 174 -Height 36 -Footer
     $cancel.Name='SceneEditorCancel';$cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel;$footer.Controls.Add($cancel)
-    $save=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.EditorSave') -X 200 -Y 4 -Width 174 -Height 36 -Primary
+    $save=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.EditorSave') -Glyph 'check' -X 200 -Y 4 -Width 174 -Height 36 -Footer -Primary
     $save.Name='SceneEditorSave';$footer.Controls.Add($save)
     $save.Add_EnabledChanged({Set-SceneSaveButtonVisual -Button $this})
     foreach($button in @($cancel,$save)){$button.UseVisualStyleBackColor=$false}
@@ -21386,8 +21504,12 @@ function New-SceneEditorForm {
     foreach($radio in @($symbols)+@($powerButtons)){
         $radio.Add_CheckedChanged({
             param($sender,$eventArgs)
-            $sender.FlatAppearance.BorderColor=if([Windows.Forms.SystemInformation]::HighContrast){if($sender.Checked){[Drawing.SystemColors]::Highlight}else{[Drawing.SystemColors]::ControlText}}elseif($sender.Checked){$script:ColorAccent}else{[Drawing.Color]::FromArgb(69,69,69)}
-            $sender.Invalidate()
+            if($sender.Parent.Name -ceq 'SceneEditorSymbols'){
+                Set-SceneEditorSymbolVisual -Button $sender
+            }else{
+                $sender.FlatAppearance.BorderColor=if([Windows.Forms.SystemInformation]::HighContrast){if($sender.Checked){[Drawing.SystemColors]::Highlight}else{[Drawing.SystemColors]::ControlText}}elseif($sender.Checked){$script:ColorAccent}else{[Drawing.Color]::FromArgb(69,69,69)}
+                $sender.Invalidate()
+            }
             Update-SceneEditorPreview -Form $sender.FindForm()
         })
     }

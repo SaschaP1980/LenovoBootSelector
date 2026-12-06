@@ -218,6 +218,7 @@ public static class LenovoInteractionPalette
     public static readonly Color Hover = Color.FromArgb(255,110,102);
     public static readonly Color Normal = Color.FromArgb(184,184,184);
     public static readonly Color Disabled = Color.FromArgb(119,119,119);
+    public static readonly Color DisabledText = Color.FromArgb(146,146,146);
     public static readonly Color Active = Color.FromArgb(225,37,27);
     // The full-frame and inline treatments share a single hover token.
     // Keep both pure white and the configured #FCFCFC text at >= 4.5:1.
@@ -551,8 +552,44 @@ public sealed class LenovoActionButton : Button
                 });
         } finally { g.Restore(saved); }
     }
+    // Native FlatStyle disabled text ignores ForeColor. Paint only the
+    // disabled, text-only flat surface explicitly; enabled and glyph paths
+    // keep their original native rendering and dispatch.
+    private void PaintDisabledText(Graphics g) {
+        bool hc=SystemInformation.HighContrast;
+        Color surface=hc?SystemColors.Control:
+            (BackColor.ToArgb()==LenovoInteractionPalette.Active.ToArgb()?Color.FromArgb(36,36,36):BackColor);
+        Color ink=hc?SystemColors.GrayText:LenovoInteractionPalette.DisabledText;
+        g.Clear(surface);
+        int border=FlatAppearance.BorderSize;
+        if(border>0 && Width>2*border && Height>2*border) {
+            using(var pen=new Pen(hc?SystemColors.ControlText:FlatAppearance.BorderColor,border)) {
+                float half=border/2f;
+                g.DrawRectangle(pen,half,half,Width-border,Height-border);
+            }
+        }
+        Rectangle r=new Rectangle(border+Padding.Left+2,border+Padding.Top,
+            Math.Max(1,Width-2*border-Padding.Horizontal-4),Math.Max(1,Height-2*border-Padding.Vertical));
+        TextFormatFlags flags=TextFormatFlags.WordBreak|TextFormatFlags.EndEllipsis;
+        if(!UseMnemonic) flags|=TextFormatFlags.NoPrefix;
+        else flags|=TextFormatFlags.HidePrefix;
+        if(RightToLeft==RightToLeft.Yes) flags|=TextFormatFlags.RightToLeft;
+        switch(TextAlign) {
+            case ContentAlignment.TopLeft: case ContentAlignment.MiddleLeft: case ContentAlignment.BottomLeft: flags|=TextFormatFlags.Left; break;
+            case ContentAlignment.TopRight: case ContentAlignment.MiddleRight: case ContentAlignment.BottomRight: flags|=TextFormatFlags.Right; break;
+            default: flags|=TextFormatFlags.HorizontalCenter; break;
+        }
+        switch(TextAlign) {
+            case ContentAlignment.TopLeft: case ContentAlignment.TopCenter: case ContentAlignment.TopRight: flags|=TextFormatFlags.Top; break;
+            case ContentAlignment.BottomLeft: case ContentAlignment.BottomCenter: case ContentAlignment.BottomRight: flags|=TextFormatFlags.Bottom; break;
+            default: flags|=TextFormatFlags.VerticalCenter; break;
+        }
+        TextRenderer.DrawText(g,Text,Font,r,ink,flags);
+    }
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e);
+        if(!Enabled && FlatStyle==FlatStyle.Flat && !String.IsNullOrEmpty(Text) && Image==null && !DrawDropdownTriangle)
+            PaintDisabledText(e.Graphics);
         DrawStatusFeedback(e.Graphics);
         PaintDropdownTriangle(e.Graphics);
         if (!Enabled || !hovered || SystemInformation.HighContrast || keyPressed || mousePressed ||
@@ -2093,6 +2130,8 @@ public sealed class LenovoSceneActionButton : Button
 {
     private string glyph="";
     private bool emphasized, hot, pressed, keyPressed;
+    public bool FooterAction { get; set; }
+    public bool PrimaryAction { get; set; }
     public string Glyph { get { return glyph; } set { glyph=value; Invalidate(); } }
     public bool Emphasized { get { return emphasized; } set { emphasized=value; Invalidate(); } }
     public LenovoSceneActionButton() {
@@ -2122,20 +2161,21 @@ public sealed class LenovoSceneActionButton : Button
     }
     protected override void OnPaint(PaintEventArgs e) {
         bool hc=SystemInformation.HighContrast;
-        float scale=Math.Max(0.1f,Height/28f);
+        float scale=Math.Max(0.1f,Height/(FooterAction?36f:28f));
         bool down=Enabled && (pressed||keyPressed);
         Color background=Parent==null?BackColor:Parent.BackColor;
         Color surface=hc?SystemColors.Control:
-            (!Enabled?Color.FromArgb(36,36,36):Emphasized?Color.FromArgb(48,48,48):background);
+            (!Enabled?Color.FromArgb(36,36,36):FooterAction?BackColor:Emphasized?Color.FromArgb(48,48,48):background);
         if(Enabled && (hot||down)) surface=hc?SystemColors.ControlLight:
-            (down?Color.FromArgb(52,52,52):LenovoInteractionPalette.ButtonHoverSurface(surface));
+            (down?(PrimaryAction?Color.FromArgb(185,30,22):Color.FromArgb(52,52,52)):LenovoInteractionPalette.ButtonHoverSurface(surface));
         Color ink=hc?(Enabled?SystemColors.ControlText:SystemColors.GrayText):
-            (!Enabled?Color.FromArgb(146,146,146):Emphasized?Color.FromArgb(237,237,237):LenovoInteractionPalette.Normal);
+            (!Enabled?LenovoInteractionPalette.DisabledText:FooterAction?ForeColor:Emphasized?Color.FromArgb(237,237,237):LenovoInteractionPalette.Normal);
         e.Graphics.Clear(background);
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
         using(var path=SurfacePath(4*scale)) {
             using(var brush=new SolidBrush(surface)) e.Graphics.FillPath(brush,path);
-            if(!Enabled || hc) using(var pen=new Pen(hc?SystemColors.ControlText:Color.FromArgb(65,65,65))) e.Graphics.DrawPath(pen,path);
+            if(!Enabled || hc || (FooterAction && !PrimaryAction))
+                using(var pen=new Pen(hc?SystemColors.ControlText:FooterAction&&Enabled?FlatAppearance.BorderColor:Color.FromArgb(65,65,65))) e.Graphics.DrawPath(pen,path);
         }
         int side=Math.Max(1,(int)Math.Round(16*scale));
         int gap=Math.Max(1,(int)Math.Round(6*scale));
@@ -2158,6 +2198,7 @@ public sealed class LenovoSceneActionButton : Button
                     case "plus": e.Graphics.DrawLine(pen,3,8,13,8); e.Graphics.DrawLine(pen,8,3,8,13); break;
                     case "check": e.Graphics.DrawLines(pen,new PointF[]{new PointF(2,8),new PointF(6,12),new PointF(14,4)}); break;
                     case "play": e.Graphics.DrawPolygon(pen,new PointF[]{new PointF(4,2),new PointF(13,8),new PointF(4,14)}); break;
+                    case "x": e.Graphics.DrawLine(pen,3,3,13,13); e.Graphics.DrawLine(pen,13,3,3,13); break;
                 }
             }
         } finally { e.Graphics.Restore(saved); }
@@ -2180,40 +2221,90 @@ public sealed class LenovoSceneTitleLabel : Label
         AutoSize=false; AutoEllipsis=true; UseMnemonic=false;
         TextAlign=ContentAlignment.MiddleLeft;
     }
-    private int Measure(Graphics g,string value) {
-        return TextRenderer.MeasureText(g,value,Font,new Size(int.MaxValue,Height),LineFlags).Width;
+    public float RenderedFontSizeInPoints { get; private set; }
+    public int RenderedLineCount { get; private set; }
+    private int Measure(Graphics g,string value,Font font) {
+        return TextRenderer.MeasureText(g,value,font,new Size(int.MaxValue,Height),LineFlags).Width;
+    }
+    private int FindSplit(Graphics g,string value,Font font) {
+        int fit=0,lastSpace=0;
+        var elements=System.Globalization.StringInfo.GetTextElementEnumerator(value);
+        while(elements.MoveNext()) {
+            int start=elements.ElementIndex;
+            string element=elements.GetTextElement();
+            int end=start+element.Length;
+            if(Measure(g,value.Substring(0,end),font)>Width) break;
+            fit=end;
+            if(Char.IsWhiteSpace(value,start)) lastSpace=start;
+        }
+        if(fit>=value.Length) return value.Length;
+        return lastSpace>0?lastSpace:fit;
     }
     protected override void OnPaint(PaintEventArgs e) {
         string value=Text??"";
+        RenderedLineCount=0; RenderedFontSizeInPoints=Font.SizeInPoints;
         if(value.Length==0 || Width<1 || Height<1) return;
-        // Use the font line pitch rather than GDI padded measurement; the full
-        // 36-unit header is available without crossing the divider.
-        int lineHeight=Math.Max(1,(int)Math.Floor(Font.GetHeight(e.Graphics)));
-        string first=value,second="";
-        if(Height>=2*lineHeight && Measure(e.Graphics,value)>Width) {
-            int fit=0,lastSpace=0;
-            var elements=System.Globalization.StringInfo.GetTextElementEnumerator(value);
-            while(elements.MoveNext()) {
-                int start=elements.ElementIndex;
-                string element=elements.GetTextElement();
-                int end=start+element.Length;
-                if(Measure(e.Graphics,value.Substring(0,end))>Width) break;
-                fit=end;
-                if(Char.IsWhiteSpace(value,start)) lastSpace=start;
+        // A 10pt fit always remains 10pt. A genuine wrap uses exactly 9pt
+        // (never progressive shrinking), with the original full Text retained.
+        using(var compact=new Font(Font.FontFamily,9f,Font.Style,GraphicsUnit.Point)) {
+            Font display=Font;
+            string first=value,second="";
+            int lineHeight=Math.Max(1,(int)Math.Floor(Font.GetHeight(e.Graphics)));
+            int compactHeight=Math.Max(1,(int)Math.Floor(compact.GetHeight(e.Graphics)));
+            if(Measure(e.Graphics,value,Font)>Width && Height>=2*compactHeight) {
+                int split=FindSplit(e.Graphics,value,compact);
+                if(split>=value.Length) split=FindSplit(e.Graphics,value,Font);
+                if(split>0 && split<value.Length) {
+                    display=compact; lineHeight=compactHeight;
+                    first=value.Substring(0,split).TrimEnd();
+                    second=value.Substring(split).TrimStart();
+                }
             }
-            int split=lastSpace>0?lastSpace:fit;
-            if(split>0 && split<value.Length) {
-                first=value.Substring(0,split).TrimEnd();
-                second=value.Substring(split).TrimStart();
-            }
+            int count=second.Length>0?2:1;
+            RenderedFontSizeInPoints=display.SizeInPoints; RenderedLineCount=count;
+            int y=Math.Max(0,(Height-count*lineHeight)/2);
+            Color ink=SystemInformation.HighContrast?SystemColors.WindowText:ForeColor;
+            var flags=LineFlags|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter;
+            TextRenderer.DrawText(e.Graphics,first,display,new Rectangle(0,y,Width,Math.Min(Height-y,lineHeight)),ink,flags);
+            if(count==2 && y+lineHeight<Height)
+                TextRenderer.DrawText(e.Graphics,second,display,new Rectangle(0,y+lineHeight,Width,Math.Min(Height-y-lineHeight,lineHeight)),ink,flags);
         }
-        int count=second.Length>0?2:1;
-        int y=Math.Max(0,(Height-count*lineHeight)/2);
-        Color ink=SystemInformation.HighContrast?SystemColors.WindowText:ForeColor;
-        var flags=LineFlags|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter;
-        TextRenderer.DrawText(e.Graphics,first,Font,new Rectangle(0,y,Width,Math.Min(Height-y,lineHeight)),ink,flags);
-        if(count==2 && y+lineHeight<Height)
-            TextRenderer.DrawText(e.Graphics,second,Font,new Rectangle(0,y+lineHeight,Width,Math.Min(Height-y-lineHeight,lineHeight)),ink,flags);
+    }
+}
+
+// Read-only status, not an action. Paint icon and localized text as a single
+// right-aligned group; native accessible Label.Text remains unchanged.
+public sealed class LenovoSceneStatusLabel : Label
+{
+    private string statusKind="draft";
+    public string StatusKind { get { return statusKind; } set { statusKind=value; Invalidate(); } }
+    public LenovoSceneStatusLabel() {
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        AutoSize=false; AutoEllipsis=true; UseMnemonic=false; TabStop=false;
+        TextAlign=ContentAlignment.MiddleRight;
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        bool hc=SystemInformation.HighContrast;
+        Color ink=hc?SystemColors.WindowText:statusKind=="dirty"?Color.FromArgb(234,182,94):Color.FromArgb(153,153,153);
+        float scale=Math.Max(0.1f,Height/16f);
+        int side=Math.Max(1,(int)Math.Round(12*scale)),gap=Math.Max(1,(int)Math.Round(5*scale));
+        var flags=TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.EndEllipsis;
+        int textWidth=Math.Min(Math.Max(1,Width-side-gap),TextRenderer.MeasureText(e.Graphics,Text,Font,new Size(Width,Height),flags).Width);
+        int left=Math.Max(0,Width-side-gap-textWidth);
+        var saved=e.Graphics.Save();
+        try {
+            e.Graphics.TranslateTransform(left,(Height-side)/2f);
+            e.Graphics.ScaleTransform(side/16f,side/16f);
+            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var pen=new Pen(ink,1.5f)) {
+                pen.StartCap=LineCap.Round; pen.EndCap=LineCap.Round;
+                e.Graphics.DrawEllipse(pen,1.5f,1.5f,13,13);
+                if(statusKind=="unchanged") e.Graphics.DrawLines(pen,new PointF[]{new PointF(4.5f,8),new PointF(7,10.5f),new PointF(11.5f,5.5f)});
+                else if(statusKind=="dirty") using(var brush=new SolidBrush(ink)) e.Graphics.FillEllipse(brush,5,5,6,6);
+                else e.Graphics.DrawLine(pen,5,8,11,8);
+            }
+        }finally{e.Graphics.Restore(saved);}
+        TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(left+side+gap,0,textWidth,Height),ink,flags);
     }
 }
 
