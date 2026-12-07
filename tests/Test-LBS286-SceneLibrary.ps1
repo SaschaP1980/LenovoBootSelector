@@ -280,6 +280,8 @@ try {
     Assert-Scene ($attempt.Stage -ceq 'Confirm' -and -not $attempt.Consent -and $attempt.DefaultEffect -ceq 'NotStarted' -and $attempt.NextEffect -ceq 'NotStarted') 'P4 fresh plan has no consent or effect'
     $cancel=Step-ExecutionFixture $attempt Cancel
     Assert-Scene ($cancel.Stage -ceq 'Terminal' -and $cancel.Outcome -ceq 'Cancelled' -and $cancel.NextEffect -ceq 'NotStarted') 'P4 pre-write cancel has no effect'
+    $idleCancel=Step-ExecutionFixture $attempt Cancel @{} $clock.AddMinutes(10)
+    Assert-Scene ($idleCancel.Outcome -ceq 'Cancelled' -and -not $idleCancel.Consent -and $idleCancel.NextEffect -ceq 'NotStarted') 'UX60 expired prepared plan remains safely cancellable'
     $expired=Step-ExecutionFixture $attempt Consent @{Accepted=$true;PlanJson=$attempt.PlanJson} $clock.AddSeconds(30)
     Assert-Scene ($expired.Outcome -ceq 'Timeout' -and -not $expired.Consent) 'P4 exact consent expiry fails closed'
     $wrong=Step-ExecutionFixture $attempt Consent @{Accepted=$true;PlanJson='different'}
@@ -451,6 +453,6 @@ try {
     $f.Result.StorageObservedUtc=$f.Context.StartedUtc.AddSeconds(-1).ToString('o')
     Assert-Scene (Reject {Get-SceneExecutionProtectedObservation -Record $one -LibraryToken 'actual-library' -Evidence $e -Result $f.Result -StartedUtc $f.Context.StartedUtc}) 'P4 storage evidence from before this attempt cannot authorize'
 
-    Write-Host "LBS286 SCENE LIBRARY TOTAL $script:passed/141"
-    if ($script:passed -ne 141) { exit 1 }
+    Write-Host "LBS286 SCENE LIBRARY TOTAL $script:passed/142"
+    if ($script:passed -ne 142) { exit 1 }
 } finally { [IO.Directory]::Delete($dir,$true) }

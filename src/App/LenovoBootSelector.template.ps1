@@ -2201,6 +2201,12 @@ public sealed class LenovoSceneActionButton : Button
                     case "check": e.Graphics.DrawLines(pen,new PointF[]{new PointF(2,8),new PointF(6,12),new PointF(14,4)}); break;
                     case "play": e.Graphics.DrawPolygon(pen,new PointF[]{new PointF(4,2),new PointF(13,8),new PointF(4,14)}); break;
                     case "inspect": e.Graphics.DrawEllipse(pen,2,2,8,8); e.Graphics.DrawLine(pen,9,9,14,14); break;
+                    case "restart":
+                        e.Graphics.DrawArc(pen,2.5f,2.5f,11f,11f,-48f,292f);
+                        e.Graphics.DrawLines(pen,new PointF[]{new PointF(10.5f,1.8f),new PointF(12.8f,4.2f),new PointF(9.4f,4.6f)}); break;
+                    case "shutdown":
+                        e.Graphics.DrawArc(pen,2.5f,2.5f,11f,11f,-55f,290f);
+                        e.Graphics.DrawLine(pen,8f,1.5f,8f,7.5f); break;
                     case "x": e.Graphics.DrawLine(pen,3,3,13,13); e.Graphics.DrawLine(pen,13,3,3,13); break;
                 }
             }
