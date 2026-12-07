@@ -6,7 +6,7 @@ $root=Split-Path -Parent $PSScriptRoot
 foreach ($p in @('src\Core\PortablePreferences.ps1','src\Core\SceneLibrary.ps1','src\Core\SceneReadiness.ps1','src\Core\SceneExecution.ps1','src\Core\BootNextSelectionState.ps1',
     'src\Infrastructure\PreferencesFileRepository.ps1','src\Infrastructure\SceneExecutionJournal.ps1','src\Application\SceneLibraryService.ps1',
     'src\Application\RestartController.ps1','src\Application\SceneExecutionController.ps1','src\Application\BootNextSelectionController.ps1',
-    'src\Application\DefaultTargetChangeController.ps1','src\Application\RefreshRuntime.ps1','src\Application\RefreshController.ps1')) {
+    'src\Application\DefaultTargetChangeController.ps1','src\Application\RefreshRuntime.ps1','src\Application\RefreshController.ps1','src\Application\UpdateRuntime.ps1')) {
     . (Join-Path $root $p)
 }
 $script:checks=0
@@ -17,7 +17,9 @@ function Assert-Binding([bool]$Value,[string]$Name) {
     if (-not $Value) {throw "FAIL LBS286 $Name"}
     $script:checks++;Write-Host "PASS LBS286 $Name"
 }
-function Get-CurrentSystemFunctionsCapabilities {return [pscustomobject]@{State='Ready';CanRestart=$true;CanSetDefaultTarget=$true;CanSetBootNext=$true;CanUseCachedBootState=$true}}
+$script:CapabilityState='Ready'
+$script:CapabilityCanRestart=$true
+function Get-CurrentSystemFunctionsCapabilities {return [pscustomobject]@{State=$script:CapabilityState;CanRestart=$script:CapabilityCanRestart;CanSetDefaultTarget=$true;CanSetBootNext=$true;CanUseCachedBootState=$true}}
 function Test-MaintenanceBusy {return $script:Maintenance}
 function Get-EntryByGuid {param($Guid) return [pscustomobject]@{Guid=$Guid;Title='Fixture'}}
 function Get-EntryDisplayTitle {param($Entry) return $Entry.Title}
@@ -324,11 +326,50 @@ try {
     Assert-Binding (Reset-Coordinator $record $a $a $true $false) 'UX53 preparation without consent admitted'
     Complete-CoordinatorTick
     Assert-Binding ($script:Reads -eq 1 -and $script:RestartVerification.SceneState.Stage -ceq 'Confirm' -and $script:DefaultStarts -eq 0 -and $script:PowerStarts -eq 0) 'UX53 preparation completion cannot initiate mutation without consent'
+    $script:RestartVerification.SceneState.StageUtc=[datetime]::UtcNow.AddSeconds(-120)
+    Complete-CoordinatorTick
+    Assert-Binding ($script:RestartVerification -and $script:RestartVerification.SceneState.Stage -ceq 'Confirm' -and -not $script:RestartVerification.SceneConsentUtc -and $script:Reads -eq 1 -and $script:PowerStarts -eq 0 -and -not $script:RestartVerification.Timer -and -not $script:RestartVerification.Process) 'UX60 idle confirmation survives two minutes without mutation'
     Request-SceneExecutionConsent -Context $script:RestartVerification -RecordToken 'wrong-token'
     Assert-Binding (-not $script:RestartVerification.SceneConsentUtc) 'UX53 mismatched displayed record cannot latch consent'
     Request-SceneExecutionConsent -Context $script:RestartVerification -RecordToken $script:RestartVerification.SceneRecordToken
     Drive-Coordinator
-    Assert-Binding ($script:Presentations -eq 1 -and $script:PowerStarts -eq 1 -and $script:PowerAction -ceq 'Shutdown') 'UX53 late consent uses the same surface and exact fixed action'
+    Assert-Binding ($script:Presentations -eq 1 -and $script:PowerStarts -eq 1 -and $script:PowerAction -ceq 'Shutdown' -and ($script:Order -join ',') -ceq 'read,read,read,default,read,next,read,read,power') 'UX61 late consent renews protected preparation then independently revalidates using one surface'
+    Assert-Binding (@($script:SceneDiagnostics|Where-Object {$_.Stage -ceq 'PreparationRenewed' -and $_.Data.reason -ceq 'prepared-evidence-expired'}).Count -eq 1 -and @($script:SceneDiagnostics|Where-Object {$_.Stage -ceq 'Consent' -and $_.Data.reason -ceq 'display-intent-mismatch'}).Count -eq 1) 'UX61 diagnostic records distinguish renewal and rejected intent'
+    Assert-Binding (Reset-Coordinator $record $a $a $true $false) 'UX60 late cancel scenario admitted'
+    Complete-CoordinatorTick
+    $script:RestartVerification.SceneState.StageUtc=[datetime]::UtcNow.AddHours(-2)
+    Request-SceneExecutionCancellation
+    Assert-Binding (-not $script:RestartVerification -and $script:LastOutcome.Outcome -ceq 'Cancelled' -and $script:Reads -eq 1 -and ($script:DefaultStarts+$script:NextStarts+$script:PowerStarts) -eq 0) 'UX60 late cancel releases reservation without mutation'
+    $script:BackgroundRefreshState.Process=New-FakeProcess
+    $ordinary=$script:BackgroundRefreshState.Process
+    $script:BackgroundRefreshState.ActiveRequest=New-BackgroundRefreshRequest -RefreshStorage $true -RefreshFirmware $true -Origin Startup
+    $script:CapabilityState='Checking'
+    $script:UpdateState=New-UpdateRuntimeState
+    $script:UpdateState.Status='Checking';$script:UpdateState.CheckMode='Popup'
+    Assert-Binding (Reset-Coordinator $record $a $a $true $false) 'UX62 scene admission during ordinary startup and popup update checks'
+    $waiting=$script:RestartVerification
+    Assert-Binding ($waiting.Stage -ceq 'waiting-refresh' -and [object]::ReferenceEquals($waiting.WaitingProcess,$ordinary) -and $script:Reads -eq 0 -and $script:Presentations -eq 1) 'UX62 wait for exact ordinary worker without counting it as evidence'
+    Complete-RestartRefreshWait -Process (New-FakeProcess) -Succeeded $true
+    Assert-Binding ([object]::ReferenceEquals($waiting,$script:RestartVerification) -and $script:Reads -eq 0) 'UX62 stale ordinary worker callback ignored'
+    Request-SceneExecutionConsent -Context $waiting -RecordToken $waiting.SceneRecordToken
+    $script:BackgroundRefreshState.Process=$null;$script:BackgroundRefreshState.ActiveRequest=$null
+    $script:CapabilityState='Ready'
+    Complete-RestartRefreshWait -Process $ordinary -Succeeded $true
+    Assert-Binding ($script:Reads -eq 1 -and $script:RestartVerification.SceneReadPhaseStage -ceq 'Prepare' -and ($script:DefaultStarts+$script:NextStarts+$script:PowerStarts) -eq 0) 'UX62 exact handoff launches separate protected preparation after readiness'
+    Drive-Coordinator
+    Assert-Binding ($script:PowerStarts -eq 1 -and $script:Presentations -eq 1 -and @($script:SceneDiagnostics|Where-Object {$_.Stage -ceq 'RefreshWait' -and $_.Data.refreshOrigin -ceq 'Startup'}).Count -eq 1 -and @($script:SceneDiagnostics|Where-Object {$_.Stage -ceq 'RefreshHandoff' -and $_.Success}).Count -eq 1) 'UX62 exact refresh handoff and read-only popup search do not block verified execution'
+    $script:UpdateState.Status='Preparing'
+    Assert-Binding (-not (Reset-Coordinator $record $a $a $true $false)) 'UX62 update installation preparation still blocks scene'
+    Assert-Binding (@($script:SceneDiagnostics|Where-Object {$_.Stage -ceq 'Admission' -and $_.Data.reason -ceq 'update-active' -and $_.Data.updateStatus -ceq 'Preparing'}).Count -eq 1 -and $script:Reads -eq 0 -and $script:Presentations -eq 0) 'UX62 blocked admission reports exact update reason without mutation'
+    $script:UpdateState.Status='Checking';$script:UpdateState.CheckMode='Manual'
+    Assert-Binding (-not (Reset-Coordinator $record $a $a $true $false)) 'UX62 manual update check retains modal interlock'
+    $script:UpdateState=$null
+    $script:CapabilityState='Checking';$script:CapabilityCanRestart=$false
+    $script:BackgroundRefreshState.Process=New-FakeProcess
+    $script:BackgroundRefreshState.ActiveRequest=New-BackgroundRefreshRequest -RefreshStorage $true -RefreshFirmware $true -Origin Startup
+    Assert-Binding (-not (Reset-Coordinator $record $a $a $true $false)) 'UX62 actual readiness safety failure is not bypassed'
+    $script:BackgroundRefreshState.Process=$null;$script:BackgroundRefreshState.ActiveRequest=$null
+    $script:CapabilityState='Ready';$script:CapabilityCanRestart=$true
     Assert-Binding (Reset-Coordinator $record $a $a) 'UX53 expired early consent scenario admitted'
     $script:RestartVerification.SceneConsentUtc=[datetime]::UtcNow.AddSeconds(-31)
     Drive-Coordinator
@@ -374,8 +415,8 @@ try {
     Assert-Binding (Start-SceneRecoveryInspection -JournalPath $script:FixtureJournal) 'Explicit recovery review can be repeated without mutation'
     Complete-CoordinatorTick
     Assert-Binding ($script:RecoveryCalls -eq 2 -and -not (Get-SceneExecutionJournalContext $script:FixtureJournal).RecoveryRequired -and ($script:DefaultStarts+$script:NextStarts+$script:PowerStarts) -eq $beforeWrites) 'Acknowledgement records review only, no write or power action'
-    Write-Host "LBS286 SCENE BINDING TOTAL $script:checks/66"
-    if ($script:checks -ne 66) {throw "Unexpected binding total: $script:checks"}
+    Write-Host "LBS286 SCENE BINDING TOTAL $script:checks/79"
+    if ($script:checks -ne 79) {throw "Unexpected binding total: $script:checks"}
 } finally {
     if ($script:BootNextPendingGuid) {Stop-BootNextSelectionWorker}
     if ($script:DefaultTargetChangePending) {Stop-DefaultTargetChangeWorker}

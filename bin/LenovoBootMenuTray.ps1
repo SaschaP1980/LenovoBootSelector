@@ -2410,6 +2410,12 @@ function Resolve-SceneExecutionTransitionCore {
     try {
         $plan=(Read-BoundedPreferencesJsonCore $next.PlanJson).Value
         $age=($NowUtc.ToUniversalTime()-([datetime]$next.StageUtc).ToUniversalTime()).TotalSeconds
+        # Cancel is always safe while a prepared plan is awaiting a decision,
+        # even after that plan has expired. Affirmative consent still requires
+        # a fresh bounded plan; the controller renews expired preparation.
+        if ($next.Stage -ceq 'Confirm' -and $Event.Kind -ceq 'Cancel') {
+            Set-SceneExecutionTerminalCore $next 'Cancelled';return $next
+        }
         $limit=switch -CaseSensitive ($next.Stage){
             'Confirm' {30}; 'DefaultWrite' {75}; 'NextWrite' {75}; 'Dispatch' {30}
             'Revalidate' {45}; 'AfterDefault' {45}; 'AfterNext' {45}; 'FinalRead' {45}
@@ -5195,6 +5201,12 @@ public sealed class LenovoSceneActionButton : Button
                     case "check": e.Graphics.DrawLines(pen,new PointF[]{new PointF(2,8),new PointF(6,12),new PointF(14,4)}); break;
                     case "play": e.Graphics.DrawPolygon(pen,new PointF[]{new PointF(4,2),new PointF(13,8),new PointF(4,14)}); break;
                     case "inspect": e.Graphics.DrawEllipse(pen,2,2,8,8); e.Graphics.DrawLine(pen,9,9,14,14); break;
+                    case "restart":
+                        e.Graphics.DrawArc(pen,2.5f,2.5f,11f,11f,-48f,292f);
+                        e.Graphics.DrawLines(pen,new PointF[]{new PointF(10.5f,1.8f),new PointF(12.8f,4.2f),new PointF(9.4f,4.6f)}); break;
+                    case "shutdown":
+                        e.Graphics.DrawArc(pen,2.5f,2.5f,11f,11f,-55f,290f);
+                        e.Graphics.DrawLine(pen,8f,1.5f,8f,7.5f); break;
                     case "x": e.Graphics.DrawLine(pen,3,3,13,13); e.Graphics.DrawLine(pen,13,3,3,13); break;
                 }
             }
@@ -5958,7 +5970,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.0.14'
+$script:AppVersion = '2.0.0.15'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -14664,10 +14676,39 @@ function Test-SceneExecutionLibraryCurrent {
 function Get-SceneExecutionAdmissionBlocker {
     param([switch]$AllowRefreshWait)
     $blocker=Get-RestartAdmissionBlocker -AllowRefreshWait:$AllowRefreshWait
+    # A scene can await a regular Startup read as well as an ordinary popup,
+    # manual or background read. Checking is not permission to write.
+    if ($AllowRefreshWait -and $script:BackgroundRefreshState -and
+        (Test-BackgroundRefreshActive -State $script:BackgroundRefreshState) -and
+        $script:BackgroundRefreshState.ActiveRequest.Origin -cin @('Startup','Popup','Background','Manual') -and
+        -not $script:BackgroundRefreshState.PendingRequest) {
+        if ($blocker -ceq 'refresh-active') {$blocker=''}
+        elseif ($blocker -ceq 'readiness-Checking') {
+            $caps=Get-CurrentSystemFunctionsCapabilities
+            if ($caps.State -ceq 'Checking' -and $caps.CanRestart -eq $true) {$blocker=''}
+        }
+    }
     if ($blocker) {return $blocker}
     if ($script:BackgroundRefreshState.PendingRequest) {return 'refresh-pending'}
-    if ($script:UpdateState -and (Test-UpdateRuntimeBusy -State $script:UpdateState)) {return 'update-active'}
+    if ($script:UpdateState -and (Test-UpdateRuntimeBusy -State $script:UpdateState)) {
+        # Popup checks only fetch a manifest and never display a modal. Manual
+        # checks and installation preparation retain the existing interlock.
+        if ($script:UpdateState.Status -cne 'Checking' -or $script:UpdateState.CheckMode -cne 'Popup') {return 'update-active'}
+    }
     return ''
+}
+
+# Bounded technical reasons only: no scene names, plan JSON or evidence tokens.
+function Write-SceneExecutionCheckpoint {
+    param([string]$RequestId,[string]$Stage,[string]$Reason,[bool]$Success)
+    $refresh=$script:BackgroundRefreshState
+    Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION' -Stage $Stage -Success $Success -Level $(if($Success){'info'}else{'warning'}) -Data (New-RuntimeDiagnosticData @{
+        requestId=$RequestId;reason=$Reason
+        refreshActive=[bool]($refresh -and (Test-BackgroundRefreshActive -State $refresh))
+        refreshOrigin=[string]$refresh.ActiveRequest.Origin;refreshPending=[bool]$refresh.PendingRequest
+        pendingRefreshOrigin=[string]$refresh.PendingRequest.Origin
+        updateStatus=[string]$script:UpdateState.Status;updateMode=[string]$script:UpdateState.CheckMode
+    })
 }
 
 function New-SceneExecutionReservation {
@@ -14832,6 +14873,7 @@ function Set-SceneExecutionEvent {
     Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION' -Stage $Context.SceneState.Stage -Success ($Context.SceneState.Stage -cne 'Terminal' -or $Context.SceneState.Outcome -ceq 'PowerRequested') -Data (New-RuntimeDiagnosticData @{
         requestId=$Context.Id;phaseId=$Context.SceneState.PhaseId;action=$Context.Action;outcome=$Context.SceneState.Outcome
         defaultEffect=$Context.SceneState.DefaultEffect;nextEffect=$Context.SceneState.NextEffect;powerEffect=$Context.SceneState.PowerEffect
+        blocker=[string]$Context.Blocker
     })
 }
 
@@ -14851,7 +14893,7 @@ function Finish-SceneExecution {
     }
     try {
         if (-not $Context.SceneState -and $Context.SceneReadPhaseStage -cne 'Recovery') {
-            Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION' -Stage 'Terminal' -Success $false -Data (New-RuntimeDiagnosticData @{requestId=$Context.Id;action=$Context.Action;outcome=$Event;defaultEffect='NotStarted';nextEffect='NotStarted';powerEffect='NotStarted'})
+            Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION' -Stage 'Terminal' -Success $false -Data (New-RuntimeDiagnosticData @{requestId=$Context.Id;action=$Context.Action;outcome=$Event;defaultEffect='NotStarted';nextEffect='NotStarted';powerEffect='NotStarted';blocker=[string]$Context.Blocker})
         }
         if ($Context.SceneState -and $Context.SceneState.Stage -cne 'Terminal') {
             Set-SceneExecutionEvent $Context $Event
@@ -14864,7 +14906,10 @@ function Finish-SceneExecution {
 
 function Start-SceneExecutionRead {
     param($Context,[switch]$Initial)
-    if (-not (Test-SceneExecutionLiveContext $Context) -or (Get-SceneExecutionAdmissionBlocker) -or $script:BackgroundRefreshState.PendingRequest) {
+    if (-not (Test-SceneExecutionLiveContext $Context)) {throw 'Scene read context changed.'}
+    $Context.Blocker=Get-SceneExecutionAdmissionBlocker
+    if ($Context.Blocker) {
+        Write-SceneExecutionCheckpoint $Context.Id ReadAdmission $Context.Blocker $false
         throw 'Scene read admission changed.'
     }
     if ($Initial) {
@@ -14882,17 +14927,19 @@ function Start-SceneExecutionRead {
 
 function Start-SceneExecution {
     param([string]$LibraryPath,[string]$LibraryToken,[string]$Id,[string]$JournalPath)
-    if ($script:RestartVerification -or (Get-SceneExecutionAdmissionBlocker -AllowRefreshWait) -or $script:BackgroundRefreshState.PendingRequest) {return $false}
+    $requestId=[guid]::NewGuid().ToString('N')
     $context=$null
     try {
+        $blocker=if($script:RestartVerification){'reservation-active'}else{Get-SceneExecutionAdmissionBlocker -AllowRefreshWait}
+        if ($blocker) {Write-SceneExecutionCheckpoint $requestId Admission $blocker $false;return $false}
         $library=Get-SceneLibraryContext -Path $LibraryPath
-        if ($library.Status -cne 'Loaded' -or $library.Token -cne $LibraryToken) {return $false}
+        if ($library.Status -cne 'Loaded' -or $library.Token -cne $LibraryToken) {Write-SceneExecutionCheckpoint $requestId Admission 'library-stale-or-unavailable' $false;return $false}
         $record=Get-SceneByIdCore -Scenes $library.Scenes -Id $Id
-        if (-not $record) {return $false}
+        if (-not $record) {Write-SceneExecutionCheckpoint $requestId Admission 'record-missing' $false;return $false}
         $journal=Get-SceneExecutionJournalContext -Path $JournalPath
-        if ($journal.RecoveryRequired -or $journal.Status -cnotin @('Missing','Loaded')) {return $false}
+        if ($journal.RecoveryRequired -or $journal.Status -cnotin @('Missing','Loaded')) {Write-SceneExecutionCheckpoint $requestId Admission 'journal-recovery-or-invalid' $false;return $false}
         $context=[pscustomobject]@{
-            Id=[guid]::NewGuid().ToString('N');Kind='Scene';Action=[string]$record.powerAction;ExpectedGuid=[string]$record.nextTarget
+            Id=$requestId;Kind='Scene';Action=[string]$record.powerAction;ExpectedGuid=[string]$record.nextTarget
             TargetName=(Get-RestartIntentDisplayName -Guid $record.nextTarget);Stage='scene-prepare';Confirmed=$false
             Baseline=$null;ConfirmedOrder=$null;StartedUtc=[datetime]::MinValue;Process=$null;Timer=$null;ResultPath=$null
             DispatchUtc=$null;WaitingProcess=$null;Blocker='';ScenePlanJson='';SceneState=$null;SceneLibraryPath=$LibraryPath
@@ -14902,7 +14949,7 @@ function Start-SceneExecution {
             SceneRecordId=$Id;SceneLibraryToken=$LibraryToken;SceneRecovery=$null
             ScenePresentedUtc=$null;SceneConsentUtc=$null;SceneConsentToken='';SceneFailureKey=''
         }
-        if (-not (Try-ReservePowerActionContext -Context $context)) {return $false}
+        if (-not (Try-ReservePowerActionContext -Context $context)) {Write-SceneExecutionCheckpoint $requestId Admission 'reservation-race' $false;return $false}
         Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION' -Stage 'Prepare' -Success $true -Data (New-RuntimeDiagnosticData @{
             requestId=$context.Id;action=$context.Action;defaultIntent=$record.defaultIntent
             intendedDefaultGuid=$record.defaultTarget;intendedNextGuid=$record.nextTarget
@@ -14918,12 +14965,17 @@ function Start-SceneExecution {
             $context.Stage='waiting-refresh'
             $context.WaitingProcess=$script:BackgroundRefreshState.Process
             $context.StartedUtc=[datetime]::UtcNow
+            Write-SceneExecutionCheckpoint $context.Id RefreshWait 'ordinary-refresh' $true
             $context.Timer=New-BackgroundRefreshCompletionTimer -TickAction {Complete-RestartVerification}
             $context.Timer.Start()
         } else {Start-SceneExecutionRead -Context $context -Initial}
         return $true
     } catch {
-        if (Test-SceneExecutionLiveContext $context) {Finish-SceneExecution $context;return $true}
+        if (Test-SceneExecutionLiveContext $context) {
+            Write-SceneExecutionCheckpoint $requestId Prepare $(if($context.Blocker){$context.Blocker}else{'preparation-start-failed'}) $false
+            Finish-SceneExecution $context;return $true
+        }
+        Write-SceneExecutionCheckpoint $requestId Admission 'admission-exception' $false
         return $false
     }
 }
@@ -14934,46 +14986,85 @@ function Complete-SceneExecutionRefreshWait {
     if (-not (Test-SceneExecutionLiveContext $Context) -or $Context.Stage -cne 'waiting-refresh') {return}
     try {
         if (-not $Succeeded -or ([datetime]::UtcNow-$Context.StartedUtc).TotalSeconds -ge 45) {
+            $Context.Blocker=if($Succeeded){'refresh-timeout'}else{'refresh-failed'}
+            Write-SceneExecutionCheckpoint $Context.Id RefreshHandoff $Context.Blocker $false
             Finish-SceneExecution $Context Failure
             return
         }
         Clear-RestartVerificationWorker -Context $Context
         $Context.WaitingProcess=$null
+        Write-SceneExecutionCheckpoint $Context.Id RefreshHandoff 'ordinary-refresh-completed' $true
         Start-SceneExecutionRead -Context $Context -Initial
-    } catch {Finish-SceneExecution $Context}
+    } catch {
+        Write-SceneExecutionCheckpoint $Context.Id RefreshHandoff $(if($Context.Blocker){$Context.Blocker}else{'protected-read-start-failed'}) $false
+        Finish-SceneExecution $Context
+    }
 }
 
 # Latch only the displayed, immutable saved intent. No plan, write or power
 # authorization exists until preparation has independently resolved that intent.
 function Request-SceneExecutionConsent {
     param($Context,[string]$RecordToken)
-    if (-not (Test-SceneExecutionLiveContext $Context) -or $Context.Confirmed -or
-        -not $Context.ScenePresentedUtc -or $Context.SceneConsentUtc -or
-        $RecordToken -cne $Context.SceneRecordToken -or
-        ($Context.SceneState -and $Context.SceneState.Stage -cne 'Confirm')) {return}
+    if (-not (Test-SceneExecutionLiveContext $Context)) {return}
+    $reason=if($Context.Confirmed -or $Context.SceneConsentUtc){'duplicate-consent'}
+        elseif(-not $Context.ScenePresentedUtc){'confirmation-not-presented'}
+        elseif($RecordToken -cne $Context.SceneRecordToken){'display-intent-mismatch'}
+        elseif($Context.SceneState -and $Context.SceneState.Stage -cne 'Confirm'){'wrong-consent-phase'}
+        else{''}
+    if ($reason) {Write-SceneExecutionCheckpoint $Context.Id Consent $reason $false;return}
     $now=[datetime]::UtcNow
-    if ($now -lt $Context.ScenePresentedUtc -or
-        ($Context.SceneState -and ($now-$Context.SceneState.StageUtc).TotalSeconds -ge 30)) {
+    if ($now -lt $Context.ScenePresentedUtc) {
+        $Context.Blocker='clock-regressed'
         Finish-SceneExecution $Context Timeout
         return
     }
     $Context.SceneConsentToken=$RecordToken
     $Context.SceneConsentUtc=$now
-    Update-SceneExecutionProgress -Context $Context
+    Write-SceneExecutionCheckpoint $Context.Id Consent 'explicit-consent-latched' $true
+    try {
+        if($Context.SceneState -and $Context.SceneState.Stage -ceq 'Confirm'){
+            Complete-SceneExecutionConsent -Context $Context
+        }else{Update-SceneExecutionProgress -Context $Context}
+    } catch {
+        Write-SceneExecutionCheckpoint $Context.Id Consent $(if($Context.Blocker){$Context.Blocker}else{'consent-processing-failed'}) $false
+        Finish-SceneExecution $Context
+    }
 }
 
 function Complete-SceneExecutionConsent {
     param($Context)
     if (-not (Test-SceneExecutionLiveContext $Context) -or $Context.SceneState.Stage -cne 'Confirm') {return}
-    $now=[datetime]::UtcNow
-    if (($now-$Context.SceneState.StageUtc).TotalSeconds -ge 30) {Finish-SceneExecution $Context Timeout;return}
+    # The user decision itself is unbounded. Only prepared evidence and an
+    # already latched affirmative decision have a technical lifetime.
     if (-not $Context.SceneConsentUtc) {return}
+    $now=[datetime]::UtcNow
     $age=($now-$Context.SceneConsentUtc).TotalSeconds
+    $planAge=($now-$Context.SceneState.StageUtc).TotalSeconds
     $plan=(Read-BoundedPreferencesJsonCore $Context.ScenePlanJson).Value
-    if ($age -lt 0 -or $age -ge 30 -or $Context.SceneConsentToken -cne $Context.SceneRecordToken -or
+    if ($age -lt 0 -or $age -ge 30 -or $planAge -lt 0) {
+        $Context.Blocker='consent-expired-or-clock-regressed'
+        Write-SceneExecutionCheckpoint $Context.Id Consent $Context.Blocker $false
+        Finish-SceneExecution $Context Timeout
+        return
+    }
+    if ($Context.SceneConsentToken -cne $Context.SceneRecordToken -or
         $plan.RecordToken -cne $Context.SceneRecordToken -or $plan.LibraryToken -cne $Context.SceneLibraryToken -or
         -not (Test-SceneExecutionLibraryCurrent -Path $Context.SceneLibraryPath -Plan $plan)) {
+        $Context.Blocker='intent-changed'
+        $Context.SceneFailureKey='Scenes.Execution.IntentChanged'
+        Write-SceneExecutionCheckpoint $Context.Id Consent $Context.Blocker $false
         Finish-SceneExecution $Context Failure
+        return
+    }
+    if ($planAge -ge 30) {
+        # Retire the expired plan, not the user's decision. A new independent
+        # protected preparation must bind the same immutable record/library.
+        # The original consent timestamp is never extended.
+        Clear-RestartVerificationWorker -Context $Context
+        $Context.ScenePlanJson=''
+        $Context.SceneState=$null
+        Write-SceneExecutionCheckpoint $Context.Id PreparationRenewed 'prepared-evidence-expired' $true
+        Start-SceneExecutionRead -Context $Context -Initial
         return
     }
     Set-SceneExecutionEvent $Context Consent @{Accepted=$true;PlanJson=$Context.ScenePlanJson}
@@ -14984,6 +15075,9 @@ function Complete-SceneExecutionConsent {
     $script:RestartVerification=$null
     $next=New-SceneExecutionReservation $Context.SceneState $Context.SceneLibraryPath $Context.SceneJournalPath
     if (-not $next) {
+        $Context.Blocker=Get-SceneExecutionAdmissionBlocker
+        if(-not $Context.Blocker){$Context.Blocker='reservation-reacquire-failed'}
+        Write-SceneExecutionCheckpoint $Context.Id Revalidate $Context.Blocker $false
         Close-SceneExecutionProgress -Context $Context
         Update-PopupRows -Reason 'restart-verification'
         Update-RestartTargetUi
@@ -15064,10 +15158,18 @@ function Complete-SceneExecution {
         $state=$Context.SceneState
         if (-not $Context.Confirmed -and $Context.PSObject.Properties['SceneConsentUtc'] -and $Context.SceneConsentUtc) {
             $age=([datetime]::UtcNow-$Context.SceneConsentUtc).TotalSeconds
-            if ($age -lt 0 -or $age -ge 30) {Finish-SceneExecution $Context Timeout;return}
+            if ($age -lt 0 -or $age -ge 30) {
+                $Context.Blocker='consent-expired-or-clock-regressed'
+                Write-SceneExecutionCheckpoint $Context.Id Consent $Context.Blocker $false
+                Finish-SceneExecution $Context Timeout;return
+            }
         }
         if ($Context.Stage -ceq 'waiting-refresh') {
-            if (([datetime]::UtcNow-$Context.StartedUtc).TotalSeconds -ge 45) {Finish-SceneExecution $Context Timeout}
+            if (([datetime]::UtcNow-$Context.StartedUtc).TotalSeconds -ge 45) {
+                $Context.Blocker='refresh-timeout'
+                Write-SceneExecutionCheckpoint $Context.Id RefreshWait $Context.Blocker $false
+                Finish-SceneExecution $Context Timeout
+            }
             return
         }
         if ($state -and $state.Stage -ceq 'Confirm') {Complete-SceneExecutionConsent -Context $Context;return}
@@ -15098,9 +15200,14 @@ function Complete-SceneExecution {
             Start-SceneExecutionRead -Context $Context
             return
         }
-        if (-not $Context.Process -or ([datetime]::UtcNow-$Context.StartedUtc).TotalSeconds -ge 45) {Finish-SceneExecution $Context Timeout;return}
+        if (-not $Context.Process -or ([datetime]::UtcNow-$Context.StartedUtc).TotalSeconds -ge 45) {
+            $Context.Blocker=if($Context.Process){'protected-read-timeout'}else{'protected-read-missing'}
+            Write-SceneExecutionCheckpoint $Context.Id ReadCompletion $Context.Blocker $false
+            Finish-SceneExecution $Context Timeout;return
+        }
         if (-not $Context.Process.HasExited) {return}
-        if ($Context.Process.ExitCode -ne 0 -or (Get-SceneExecutionAdmissionBlocker) -or $script:BackgroundRefreshState.PendingRequest) {throw 'Scene read failed or admission changed.'}
+        $Context.Blocker=if($Context.Process.ExitCode -ne 0){'protected-read-exit-failed'}else{Get-SceneExecutionAdmissionBlocker}
+        if ($Context.Blocker) {throw 'Scene read failed or admission changed.'}
         if ($Context.SceneReadPhaseStage -ceq 'Recovery') {
             Complete-SceneRecoveryInspection -Context $Context
             return
@@ -15138,11 +15245,9 @@ function Complete-SceneExecution {
             $Context.Stage='scene-confirmation'
             $Context.SceneReadPhaseStage='Confirm'
             Update-SceneExecutionProgress -Context $Context
+            # No worker or timer is needed while awaiting the user's decision.
+            # The affirmative click drives completion or fresh preparation.
             if ($Context.SceneConsentUtc) {Complete-SceneExecutionConsent -Context $Context}
-            else {
-                $Context.Timer=New-BackgroundRefreshCompletionTimer -TickAction {Complete-RestartVerification}
-                $Context.Timer.Start()
-            }
             return
         }
         $ownWriter=$false
@@ -15168,6 +15273,25 @@ function Complete-SceneExecution {
     } catch {
         if (Test-SceneExecutionLiveContext $Context) {
             Write-Verbose 'Scene execution stopped before further progression.'
+            if (-not $Context.Blocker) {
+                $Context.Blocker=switch -CaseSensitive ($_.Exception.Message) {
+                    'SceneTargetUnavailable' {'target-unavailable'}
+                    'SceneStorageObservationUnbound' {'storage-evidence-unbound'}
+                    'SceneWriterObservationChanged' {'writer-evidence-changed'}
+                    'SceneInventoryAmbiguous' {'inventory-ambiguous'}
+                    'SceneInventoryDrift' {'inventory-drift'}
+                    'SceneInventoryIdentityMissing' {'inventory-identity-missing'}
+                    'SceneDefaultUnknown' {'default-unknown'}
+                    'SceneCurrentIdentityUnknown' {'current-identity-unknown'}
+                    'SceneObservationExpired' {'protected-observation-expired'}
+                    'Scene library changed.' {'library-changed'}
+                    'Scene record changed.' {'record-changed'}
+                    'Scene preparation changed.' {'preparation-changed'}
+                    'Scene library unavailable.' {'library-unavailable'}
+                    default {'scene-phase-failed'}
+                }
+            }
+            Write-SceneExecutionCheckpoint $Context.Id PhaseFailure $Context.Blocker $false
             if ($Context.PSObject.Properties['SceneFailureKey']) {
                 $Context.SceneFailureKey=switch -CaseSensitive ($_.Exception.Message) {
                     'SceneTargetUnavailable' {'Scenes.Execution.TargetUnavailable'}
@@ -23664,6 +23788,20 @@ function Update-SceneExecutionProgress {
         $form=$Context.SceneProgress
         if(-not $form -or $form.IsDisposed -or $form.Name -cne 'SceneExecutionConfirmation'){throw 'Scene execution surface unavailable.'}
         $accepted=$Context.Confirmed -or ($Context.PSObject.Properties['SceneConsentUtc'] -and $Context.SceneConsentUtc)
+        # An ordinary refresh may resolve previously unavailable display
+        # identities. Only update the unaccepted surface; never alter intent
+        # presented to an already consenting user.
+        if(-not $accepted -and $Context.SceneState -and $Context.SceneState.Stage -ceq 'Confirm'){
+            $record=(Read-BoundedPreferencesJsonCore $Context.SceneState.PlanJson).Value.Record
+            $default=$form.Controls.Find('SceneExecutionDefaultValue',$true)|Select-Object -First 1
+            $next=$form.Controls.Find('SceneExecutionNextValue',$true)|Select-Object -First 1
+            $default.Text=if($record.defaultIntent -ceq 'KeepUnchanged'){Get-LocalizedString -Key 'Scenes.EditorKeepDefault'}else{Get-SceneTargetText -Guid $record.defaultTarget}
+            $next.Text=Get-SceneTargetText -Guid $record.nextTarget
+            $default.AccessibleDescription=$default.Text;$next.AccessibleDescription=$next.Text
+            $known=(Resolve-SceneTargetCore -Entries @($script:CurrentEntries) -Guid $record.nextTarget).Status -ceq 'Present'
+            if($record.defaultIntent -ceq 'SetTarget'){$known=$known -and (Resolve-SceneTargetCore -Entries @($script:CurrentEntries) -Guid $record.defaultTarget).Status -ceq 'Present'}
+            $form.Tag.Confirm.Enabled=[bool]$known;$form.Tag.Confirm.TabStop=$form.Tag.Confirm.Enabled
+        }
         if($accepted){
             $form.Tag.Confirm.Enabled=$false;$form.Tag.Confirm.TabStop=$false;$form.Tag.Confirm.Visible=$false
             $form.Tag.Progress.Visible=$true

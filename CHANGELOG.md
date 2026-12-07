@@ -1,5 +1,12 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.15 - Scene confirmation lifetime, power glyphs and admission diagnostics (LBS-286)
+
+- Keep the confirmation open until an explicit decision; retire idle read workers and renew expired protected preparation after a late affirmative choice without renewing consent.
+- Wait for an exact admitted ordinary startup or regular refresh before independent scene preparation. Permit concurrent read-only popup update discovery, while retaining installation, manual update, queued refresh escalation and other safety interlocks.
+- Render restart and shutdown glyphs in the primary confirmation button, and retain safe cancellation, exact target identity and independent pre-write and final verification.
+- Add correlated bounded admission, consent, refresh wait/handoff, preparation renewal and phase-failure diagnostic reasons without exporting scene names, plans or reusable evidence tokens.
+
 ## v2.0.0.14 - Simplified scene execution (LBS-286)
 
 - Replace the scene Review action and sequential preview, preparation and confirmation surfaces with a single Execute confirmation that identifies the saved default intent, next target and restart or shutdown consequence.
