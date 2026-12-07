@@ -71,6 +71,31 @@ function Start-DefaultTargetChange {throw 'UnexpectedDefaultWrite'}
 function Restart-Windows {throw 'UnexpectedRestart'}
 function Shutdown-Windows {throw 'UnexpectedShutdown'}
 function Show-LenovoNoticeDialog {param($Title,$Heading,$Message,$Kind) $cause=$Error[0]; throw ('Unexpected notice: '+$Heading+'; underlying: '+$cause.Exception.Message+'; '+$cause.ScriptStackTrace)}
+# Replace only the asynchronous coordinator for native presentation tests.
+# The separate SceneReservation fixture executes the actual coordinator.
+function Start-SceneExecution {
+    param($LibraryPath,$LibraryToken,$Id,$JournalPath)
+    $library=Get-SceneLibraryContext $LibraryPath
+    if($library.Token -cne $LibraryToken){throw 'Unexpected stale scene'}
+    $record=Get-SceneByIdCore -Scenes $library.Scenes -Id $Id
+    $script:SceneUiStarts++
+    $script:RestartVerification=[pscustomobject]@{Kind='Scene';SceneProgress=$null;SceneReadPhaseStage='Prepare';SceneState=$null;Confirmed=$false;SceneConsentUtc=$null;Stage='pre-confirmation'}
+    Open-SceneExecutionConfirmation -Context $script:RestartVerification -Record $record
+    return $true
+}
+function Request-SceneExecutionConsent {
+    param($Context,$RecordToken)
+    if($RecordToken -cne $Context.SceneProgress.Tag.IntentToken){throw 'Unexpected displayed intent'}
+    $script:SceneUiConsents++
+    $Context.SceneConsentUtc=[datetime]::UtcNow
+    Update-SceneExecutionProgress -Context $Context
+}
+function Request-SceneExecutionCancellation {
+    $script:SceneUiCancels++
+    $ctx=$script:RestartVerification
+    Close-SceneExecutionProgress -Context $ctx
+    $script:RestartVerification=$null
+}
 function Invoke-ModalAction($Trigger,[scriptblock]$Action) {
     $script:ModalTestAction=$Action;$script:ModalTestError=$null;$script:ModalTestHandled=$false
     $timer=[Windows.Forms.Timer]::new();$timer.Interval=50
@@ -370,28 +395,30 @@ try {
     Assert-Ui ($ctx.Scenes.Count -eq 1 -and $ctx.Scenes[0].name -ceq 'Gaming' -and $ctx.Scenes[0].nextTarget -ceq $b) 'First-use actual editor saves hidden target'
     Assert-Ui ($ctx.Scenes[0].defaultIntent -ceq 'KeepUnchanged' -and $null -eq $ctx.Scenes[0].defaultTarget) 'Default intent is independent'
     Assert-Ui ($viewport.Controls.Count -eq 1 -and $viewport.Controls[0].Name -ceq 'SceneTile') 'Saved tile replaces empty state'
-    $mode=$panel.Controls['SceneModeButton'];$review=$viewport.Controls[0].Controls['ScenePreviewButton']
-    Assert-Ui ($mode.Visible -and -not $panel.Tag.Editing -and -not $panel.Controls['SceneCreateButton'].Visible -and $review.Visible -and $review.Enabled -and $review.TabStop -and -not $viewport.Controls[0].Controls['SceneAction-Edit']) 'Part 3 first save enters normal mode with read-only review only'
+    $mode=$panel.Controls['SceneModeButton'];$review=$viewport.Controls[0].Controls['SceneExecuteButton']
+    Assert-Ui ($review.Text -ceq (Get-LocalizedString -Key 'Scenes.Execute')) 'UX49 normal scene tile offers Execute independent of cached readiness'
+    Assert-Ui ($mode.Visible -and -not $panel.Tag.Editing -and -not $panel.Controls['SceneCreateButton'].Visible -and $review.Visible -and $review.Enabled -and $review.TabStop -and -not $viewport.Controls[0].Controls['SceneAction-Edit']) 'UX49 first save enters normal mode with Execute only'
     $reviewInk=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::ControlText}else{[LenovoInteractionPalette]::Normal}
-    Assert-Ui (Test-SceneActionRaster $review $reviewInk -BothHalves) 'Part 3 review icon and native text raster contain readable ink'
+    Assert-Ui (Test-SceneActionRaster $review $reviewInk -BothHalves) 'UX49 Execute icon and native text raster contain readable ink'
     Assert-Ui ($mode.GetType().Name -ceq 'LenovoSceneActionButton' -and $mode.Glyph -ceq 'edit' -and $mode.Height -eq 28 -and $mode.FlatAppearance.BorderSize -eq 0 -and $mode.TabStop) 'UX36 native Edit is frameless icon text action'
-    Assert-Ui ($review.GetType().Name -ceq 'LenovoSceneActionButton' -and $review.Glyph -ceq 'inspect' -and $review.Height -eq 28 -and $review.AccessibleDescription.Contains((Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'))) 'Part 3 review icon and accessible no-execution semantics'
-    Assert-Ui (-not $viewport.Controls[0].Controls['SceneExecuteButton'] -and $review.Text.Contains((Get-LocalizedString -Key 'Scenes.Readiness.State.Unknown'))) 'Part 3 unknown evidence has no active execute route'
-    Invoke-ModalAction $review {
-        param($dialog)
-        Assert-Ui ($dialog.Name -ceq 'SceneReadinessPreview' -and $dialog.CancelButton.Name -ceq 'SceneReadinessClose' -and [object]::ReferenceEquals($dialog.AcceptButton,$dialog.CancelButton)) 'Part 3 native owned preview has safe Close as Enter and Escape action'
-        $default=Get-UiControl $dialog 'SceneReadinessDefaultValue';$next=Get-UiControl $dialog 'SceneReadinessNextValue';$power=Get-UiControl $dialog 'SceneReadinessPowerValue'
-        Assert-Ui ($default.Text.Contains((Get-LocalizedString -Key 'SystemStatus.Unknown')) -and $default.Text.Contains((Get-LocalizedString -Key 'Scenes.EditorKeepDefault')) -and $next.Text.Contains('Linux') -and $power.Text.Contains((Get-LocalizedString -Key 'Scenes.Power.Shutdown'))) 'Part 3 actual preview separates unknown current state, saved keep intent, exact next target and shutdown'
-        Assert-Ui (-not (Get-UiControl $dialog 'SceneExecuteButton') -and -not (Get-UiControl $dialog 'SceneAction-Delete') -and (Get-UiControl $dialog 'SceneReadinessNotice').Text -ceq (Get-LocalizedString -Key 'Scenes.Readiness.ReadOnly')) 'Part 3 owned preview has no mutating action'
-        $dialog.CancelButton.PerformClick()
-    }
-    Assert-Ui ((Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $ctx.Token -and -not $script:ActiveOwnedDialog) 'Part 3 closing native preview does not save or execute'
-    $review=$viewport.Controls[0].Controls['ScenePreviewButton'];$script:AllowSceneRefresh=$true;$script:SceneRefreshCount=0
-    try {
-        Invoke-ModalAction $review {param($dialog) (Get-UiControl $dialog 'SceneReadinessRefresh').PerformClick()}
-    }finally{$script:AllowSceneRefresh=$false}
-    Assert-Ui ($script:SceneRefreshCount -eq 1 -and -not $script:ActiveOwnedDialog -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $ctx.Token) 'Part 3 explicit refresh reuses existing reader after modal closes without local mutation'
-    $review=$viewport.Controls[0].Controls['ScenePreviewButton']
+    Assert-Ui ($review.GetType().Name -ceq 'LenovoSceneActionButton' -and $review.Glyph -ceq 'play' -and $review.Height -eq 28 -and $review.AccessibleDescription.Contains((Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'))) 'UX49 accessible Execute with play glyph'
+    Assert-Ui (-not $viewport.Controls[0].Controls['ScenePreviewButton'] -and $review.Text -ceq (Get-LocalizedString -Key 'Scenes.Execute')) 'UX49 no separate Review action despite unknown cached evidence'
+    $script:SceneUiStarts=0;$script:SceneUiConsents=0;$script:SceneUiCancels=0
+    $review.PerformClick()
+    [Windows.Forms.Application]::DoEvents()
+    $dialog=$script:RestartVerification.SceneProgress
+    Assert-Ui ($dialog.Name -ceq 'SceneExecutionConfirmation' -and $dialog.CancelButton.Name -ceq 'SceneExecutionStop' -and [object]::ReferenceEquals($dialog.AcceptButton,$dialog.CancelButton) -and -not $script:Popup.Enabled) 'UX50 native owned confirmation opens directly with safe Cancel and locked owner'
+    $default=Get-UiControl $dialog 'SceneExecutionDefaultValue';$next=Get-UiControl $dialog 'SceneExecutionNextValue';$power=Get-UiControl $dialog 'SceneExecutionPowerValue'
+    Assert-Ui ($default.Text -ceq (Get-LocalizedString -Key 'Scenes.EditorKeepDefault') -and $next.Text.Contains('Linux') -and $power.Text -ceq (Get-LocalizedString -Key 'Scenes.Execution.Power.Shutdown')) 'UX51 confirmation shows only saved keep intent, exact next target and shutdown'
+    Assert-Ui ($script:SceneUiStarts -eq 1 -and $script:SceneUiConsents -eq 0 -and -not (Get-UiControl $dialog 'SceneReadinessHeading') -and $dialog.Tag.Confirm.Enabled) 'UX50-53 direct confirmation has no preview or consent before user action'
+    $dialog.CancelButton.PerformClick()
+    Assert-Ui ($dialog.IsDisposed -and $script:Popup.Enabled -and $script:SceneUiCancels -eq 1 -and -not $script:SceneUiConsents -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $ctx.Token) 'UX53 safe cancellation restores owner without local mutation'
+    $review.PerformClick()
+    $dialog=$script:RestartVerification.SceneProgress
+    $dialog.Tag.Confirm.PerformClick()
+    Assert-Ui ($script:SceneUiStarts -eq 2 -and $script:SceneUiConsents -eq 1 -and [object]::ReferenceEquals($dialog,$script:RestartVerification.SceneProgress) -and -not $dialog.Tag.Confirm.Visible -and $dialog.Tag.Progress.Visible -and $dialog.Tag.Progress.Tag -eq 0 -and $dialog.Tag.Cancel.Enabled) 'UX54-56 single surface switches to progress with safe Stop after one click'
+    $dialog.Tag.Cancel.PerformClick()
+    $review=$viewport.Controls[0].Controls['SceneExecuteButton']
     $title=$viewport.Controls[0].Controls['SceneEditorPreviewName']
     $singleBitmap=[Drawing.Bitmap]::new($title.Width,$title.Height)
     try{
@@ -417,11 +444,11 @@ try {
     $normalBounds=$viewport.Controls[0].Bounds
     $modeBounds=$mode.Bounds
     $mode.PerformClick()
-    Assert-Ui ($panel.Tag.Editing -and $panel.Controls['SceneCreateButton'].Visible -and $mode.Text -ceq (Get-LocalizedString -Key 'Scenes.Mode.Done') -and -not $viewport.Controls[0].Controls['ScenePreviewButton'] -and $viewport.Controls[0].Bounds -eq $normalBounds) 'UX34 edit entry preserves card geometry and replaces review with management actions'
+    Assert-Ui ($panel.Tag.Editing -and $panel.Controls['SceneCreateButton'].Visible -and $mode.Text -ceq (Get-LocalizedString -Key 'Scenes.Mode.Done') -and -not $viewport.Controls[0].Controls['SceneExecuteButton'] -and $viewport.Controls[0].Bounds -eq $normalBounds) 'UX34 edit entry preserves card geometry and replaces review with management actions'
     $create=$panel.Controls['SceneCreateButton']
     Assert-Ui ($mode.Glyph -ceq 'check' -and $mode.Emphasized -and $mode.Bounds -eq $modeBounds -and $create.Glyph -ceq 'plus' -and $create.Height -eq $mode.Height -and $mode.Left-$create.Right -eq 8 -and $create.FlatAppearance.BorderSize -eq 0) 'UX36 Done and New share action family and stable anchor'
     $mode.PerformClick()
-    Assert-Ui (-not $panel.Tag.Editing -and -not $panel.Controls['SceneCreateButton'].Visible -and $viewport.Controls[0].Controls['ScenePreviewButton'] -and $viewport.Controls[0].Bounds -eq $normalBounds -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $ctx.Token) 'UX34 Done restores normal mode without writing or moving card'
+    Assert-Ui (-not $panel.Tag.Editing -and -not $panel.Controls['SceneCreateButton'].Visible -and $viewport.Controls[0].Controls['SceneExecuteButton'] -and $viewport.Controls[0].Bounds -eq $normalBounds -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $ctx.Token) 'UX34 Done restores normal mode without writing or moving card'
     $mode.PerformClick()
     $saved=$viewport.Controls[0]
     $savedBounds=@(foreach($k in @('SceneEditorPreviewName','SceneEditorPreviewGlyph','SceneEditorPreviewDefault','SceneEditorPreviewNext','SceneEditorPreviewPower')){$saved.Controls[$k].Bounds.ToString()}) -join '|'
@@ -531,7 +558,7 @@ try {
     $ctx=Get-SceneLibraryContext (Get-SceneLibraryPath)
     Assert-Ui ($ctx.Scenes.Count -eq 2 -and $ctx.Scenes[0].name -ceq $ctx.Scenes[1].name -and $ctx.Scenes[1].id -cne $one) 'Actual duplicate permits identical display names'
     Assert-Ui ($viewport.Controls[0].Top -eq $viewport.Controls[1].Top -and $viewport.Controls[0].Right -lt $viewport.Controls[1].Left) 'Two-column card layout'
-    Assert-Ui ($panel.Tag.Editing -and -not $viewport.Controls[1].Controls['ScenePreviewButton']) 'UX34 successful duplicate retains edit mode'
+    Assert-Ui ($panel.Tag.Editing -and -not $viewport.Controls[1].Controls['SceneExecuteButton']) 'UX34 successful duplicate retains edit mode'
     $bar=$panel.Controls['SceneScroll']
     $twoBounds=@($viewport.Controls | ForEach-Object {$_.Bounds.ToString()}) -join '|'
     Assert-Ui ($viewport.Width -eq 382 -and $bar -is [LenovoVerticalScrollBar] -and $bar.Left -eq 382 -and $bar.Width -eq 8 -and $bar.Maximum -eq 0 -and -not $bar.Visible -and -not $viewport.AutoScroll) 'UX22 stable reserved gutter without overflow'
@@ -685,7 +712,7 @@ try {
     Assert-Ui ($tabs.Top -eq 60 -and $tabs.Height -eq 28 -and $viewport.Controls[0].Width -eq 175) 'Round-trip DPI does not accumulate scaling'
     Assert-Ui ((Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $before) 'DPI changes do not write scene data'
     $script:Popup.Hide();$script:Popup.Show();[Windows.Forms.Application]::DoEvents()
-    Assert-Ui (-not $panel.Tag.Editing -and $viewport.Controls[0].Controls['ScenePreviewButton'] -and -not $panel.Controls['SceneCreateButton'].Visible) 'UX34 popup reopen resets management mode'
+    Assert-Ui (-not $panel.Tag.Editing -and $viewport.Controls[0].Controls['SceneExecuteButton'] -and -not $panel.Controls['SceneCreateButton'].Visible) 'UX34 popup reopen resets management mode'
     $mode.PerformClick()
     Invoke-ModalAction (Get-UiControl $script:Popup 'SceneCreateButton') {
         param($editor)
@@ -767,21 +794,15 @@ try {
     Assert-Ui ($script:ActiveMainView -ceq 'BootScenes' -and $panel.Visible) 'Hide and reopen retain session view'
     Assert-Ui ((Get-UiControl $script:Popup 'SceneFirstButton').Text -ceq 'Erste Szene erstellen') 'German CTA contains no plus'
     # Real regular-dialog layout at both language/DPI combinations.
-    # Measure the complete text with the native renderer's flags and its
-    # actual glyph, gap and inset reserve, not just the requested width.
-    $once=$true;$fits=$true;$accessible=$true
+    $fits=$true;$accessible=$true
+    $record=New-LocalSceneRecord -Name 'Fixture' -Icon none -DefaultIntent KeepUnchanged -NextTarget $b -PowerAction Shutdown
     foreach($locale in @('de-DE','en-US')){
         [void](Set-ActiveLocale -Locale $locale -Persist)
         foreach($scale in @(1.0,2.5)){
-            $plan=New-SceneReadinessPlanCore -Record $null -Facts $null
-            $plan.Readiness='Unknown';$plan.Reason='StorageUnknown';$plan.ObservedUtc=[datetime]::UtcNow
-            $form=New-SceneReadinessPreviewForm -Plan $plan -CanRefresh $true
+            $form=New-SceneExecutionConfirmationForm -Record $record
             try {
                 Set-LenovoDialogDpiLayout -Form $form -Scale $scale -WorkingArea ([Drawing.Rectangle]::new(0,0,1800,1200))
-                $heading=Get-UiControl $form 'SceneReadinessHeading';$detail=Get-UiControl $form 'SceneReadinessDetail'
-                $button=Get-UiControl $form 'SceneReadinessRefresh'
-                $firstLine=($detail.Text -split '\r?\n')[0]
-                $stateOnce=($heading.Text -ceq (Get-LocalizedString -Key 'Scenes.Readiness.State.Unknown') -and $firstLine -cne $heading.Text -and $detail.Text.Contains((Get-LocalizedString -Key 'Scenes.Readiness.Reason.StorageUnknown')))
+                $button=$form.Tag.Confirm
                 $paintScale=[Math]::Max(0.1,$button.Height/36.0)
                 $reserve=2*[Math]::Max(1,[int][Math]::Round(10*$paintScale))+[Math]::Max(1,[int][Math]::Round(16*$paintScale))+[Math]::Max(1,[int][Math]::Round(6*$paintScale))
                 $flags=[Windows.Forms.TextFormatFlags]::SingleLine -bor [Windows.Forms.TextFormatFlags]::VerticalCenter -bor [Windows.Forms.TextFormatFlags]::NoPadding -bor [Windows.Forms.TextFormatFlags]::NoPrefix -bor [Windows.Forms.TextFormatFlags]::EndEllipsis
@@ -789,43 +810,36 @@ try {
                 try {$needed=[Windows.Forms.TextRenderer]::MeasureText($graphics,$button.Text,$button.Font,[Drawing.Size]::new(32767,$button.Height),$flags).Width}
                 finally {$graphics.Dispose()}
                 $labelFits=($button.Width-$reserve -ge $needed -and $button.Right -le $button.Parent.ClientSize.Width -and $button.Left -ge 0 -and $button.Bottom -le $button.Parent.ClientSize.Height)
-                Write-Host "LBS286_V2011_NATIVE locale=$locale scale=$scale stateOnce=$stateOnce fullLabel=$labelFits available=$($button.Width-$reserve) required=$needed"
-                $once=$once -and $stateOnce;$fits=$fits -and $labelFits
-                $accessible=$accessible -and ($button.Text -ceq (Get-LocalizedString -Key 'Scenes.Readiness.Refresh') -and $button.AccessibleName -ceq $button.Text -and $form.AcceptButton.Name -ceq 'SceneReadinessClose' -and $form.CancelButton.Name -ceq 'SceneReadinessClose' -and (Get-SceneReadinessDescription -Plan $plan).StartsWith($heading.Text+[Environment]::NewLine))
+                Write-Host "LBS286_V2014_NATIVE locale=$locale scale=$scale fullLabel=$labelFits available=$($button.Width-$reserve) required=$needed"
+                $fits=$fits -and $labelFits
+                $accessible=$accessible -and ($button.Text -ceq (Get-LocalizedString -Key 'Shutdown.Action') -and $button.AccessibleName -ceq $button.Text -and [object]::ReferenceEquals($form.AcceptButton,$form.CancelButton) -and -not (Get-UiControl $form 'SceneReadinessHeading'))
+            } finally {$form.Dispose()}
+        }
+    }
+    Assert-Ui $fits 'UX51 complete localized native power action at 100 and 250 percent'
+    Assert-Ui $accessible 'UX51 accessible action and safe Cancel without readiness heading'
+    foreach($locale in @('de-DE','en-US')){
+        [void](Set-ActiveLocale -Locale $locale -Persist)
+        foreach($action in @('Restart','Shutdown')){
+            $record=New-LocalSceneRecord -Name 'Fixture' -Icon none -DefaultIntent SetTarget -DefaultTarget $a -NextTarget $b -PowerAction $action
+            $form=New-SceneExecutionConfirmationForm -Record $record
+            try {
+                Assert-Ui ((Get-UiControl $form 'SceneExecutionDefaultValue').Text -ceq (Get-SceneTargetText -Guid $a) -and (Get-UiControl $form 'SceneExecutionNextValue').Text -ceq (Get-SceneTargetText -Guid $b) -and (Get-UiControl $form 'SceneExecutionPowerValue').Text -ceq (Get-LocalizedString -Key ('Scenes.Execution.Power.'+$action))) "UX51 $locale $action exact displayed intent"
+                $json=ConvertTo-Json -Compress -Depth 6 -InputObject @{Record=$record;BeforeDefaultGuid=$a;IntendedDefaultGuid=$a}
+                $state=[pscustomobject]@{PlanJson=$json;Stage='Revalidate';Outcome='';CancelRequested=$false}
+                $context=[pscustomobject]@{SceneProgress=$form;SceneReadPhaseStage='Revalidate';SceneState=$state;Confirmed=$true;Stage='post-confirmation'}
+                Update-SceneExecutionProgress -Context $context
+                $first=$form.Tag.Progress.Tag
+                $state.Stage='AfterNext';Update-SceneExecutionProgress -Context $context
+                $second=$form.Tag.Progress.Tag
+                $state.Stage='Dispatch';$context.Stage='dispatching';Update-SceneExecutionProgress -Context $context
+                Assert-Ui ($first -eq 16 -and $second -eq 50 -and $form.Tag.Progress.Tag -eq 83 -and -not $form.Tag.Cancel.Enabled -and -not $form.Tag.Confirm.Enabled -and -not (Get-UiControl $form 'SceneExecutionStage')) "UX56 $locale $action real milestone progress and no stop after dispatch"
             } finally {$form.Dispose()}
         }
     }
     [void](Set-ActiveLocale -Locale de-DE -Persist)
-    Assert-Ui ($once -and $fits) 'LBS286 v2011 no repeated preview status and full localized Refresh button text at 100 and 250 percent'
-    Assert-Ui $accessible 'LBS286 v2011 full accessible state/action and safe Close preserved'
-
-    # Part 4 execution controls: use actual generated native form builders.
-    foreach($locale in @('de-DE','en-US')){
-        [void](Set-ActiveLocale -Locale $locale -Persist)
-        $plan=New-SceneReadinessPlanCore -Record $null -Facts $null
-        $plan.Readiness='Available';$plan.Reason='Ready';$plan.Name='Fixture';$plan.PowerAction='Shutdown'
-        $plan.DefaultIntent='KeepUnchanged';$plan.CurrentDefaultKind='None';$plan.CurrentNextKind='Value';$plan.CurrentNextGuid=$a;$plan.NextGuid=$b
-        $preview=New-SceneReadinessPreviewForm -Plan $plan -CanRefresh $true -CanExecute
-        try{
-            $button=Get-UiControl $preview 'SceneExecuteButton'
-            Assert-Ui ($button -and $button.DialogResult -eq [Windows.Forms.DialogResult]::Yes -and $preview.AcceptButton.Name -ceq 'SceneReadinessClose' -and -not (Get-UiControl $preview 'SceneConfirmButton')) "Part 4 $locale review opens only a new preparation request; safe Close retained"
-        }finally{$preview.Dispose()}
-        $confirm=New-SceneReadinessPreviewForm -Plan $plan -CanRefresh $false -Confirmation
-        try{
-            Set-LenovoDialogDpiLayout -Form $confirm -Scale 1.0 -WorkingArea ([Drawing.Rectangle]::new(0,0,1800,1200))
-            $button=Get-UiControl $confirm 'SceneConfirmButton'
-            Assert-Ui ($confirm.Name -ceq 'SceneExecutionConfirmation' -and $button -and $button.DialogResult -eq [Windows.Forms.DialogResult]::Yes -and [object]::ReferenceEquals($confirm.AcceptButton,$confirm.CancelButton) -and -not (Get-UiControl $confirm 'SceneReadinessRefresh')) "Part 4 $locale exact affirmative confirmation separate from review"
-            Assert-Ui ((Get-UiControl $confirm 'SceneReadinessNextValue').Text.Contains((Get-SceneTargetText -Guid $b)) -and (Get-UiControl $confirm 'SceneReadinessPowerValue').Text.Contains((Get-LocalizedString -Key 'Scenes.Power.Shutdown')) -and (Get-UiControl $confirm 'SceneReadinessNotice').Text -ceq (Get-LocalizedString -Key 'Scenes.Execution.ConfirmNotice')) "Part 4 $locale actual confirmation discloses next target and power consequences"
-        }finally{$confirm.Dispose()}
-        $progress=New-SceneExecutionProgressForm
-        try{
-            Set-LenovoDialogDpiLayout -Form $progress -Scale 1.0 -WorkingArea ([Drawing.Rectangle]::new(0,0,1800,1200))
-            Assert-Ui ((Get-UiControl $progress 'SceneExecutionStop').Enabled -and (Get-UiControl $progress 'SceneExecutionStage').Text -ceq (Get-LocalizedString -Key 'Scenes.Execution.Stage.Prepare')) "Part 4 $locale native progress exposes safe stop and current stage"
-        }finally{$progress.Dispose()}
-    }
-    [void](Set-ActiveLocale -Locale de-DE -Persist)
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/224"
-    if($script:checks -ne 224){exit 1}
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/225"
+    if($script:checks -ne 225){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)

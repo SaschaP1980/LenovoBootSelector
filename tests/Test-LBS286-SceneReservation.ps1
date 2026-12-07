@@ -207,15 +207,18 @@ try {
     # Live coordinator, actual owner controllers, timers, journal and shared
     # final dispatch. Replace only external readback/worker/GUI boundaries.
     function Update-TaskBrokerUiState {param([switch]$Fast) return $true}
-    function Update-SceneExecutionProgress {param($Context)}
-    function Close-SceneExecutionProgress {param($Context)}
+    function Update-SceneExecutionProgress {
+        param($Context)
+        if($Context.SceneReadPhaseStage -cne 'Recovery' -and -not [object]::ReferenceEquals($Context.SceneProgress,$script:SceneSurface)){throw 'Scene surface replaced'}
+    }
+    function Close-SceneExecutionProgress {param($Context) $Context.SceneProgress=$null}
     function Show-SceneExecutionOutcome {param($Context,$Event) $script:LastOutcome=$Context.SceneState;$script:OutcomeEvent=$Event}
-    function Confirm-SceneExecutionPlan {
-        param($Context,$State)
-        $script:Confirmations++
-        if($script:NextStarts -or $script:DefaultStarts -or $script:PowerStarts){throw 'Write before consent'}
-        $script:ConfirmedJson=$State.PlanJson
-        return $script:Accept
+    function Open-SceneExecutionConfirmation {
+        param($Context,$Record)
+        $script:Presentations++
+        if($script:NextStarts -or $script:DefaultStarts -or $script:PowerStarts -or $script:Reads){throw 'Preparation or write before surface'}
+        $Context.SceneProgress=$script:SceneSurface
+        if($script:EarlyConsent -and $script:Accept){Request-SceneExecutionConsent -Context $Context -RecordToken (Get-SceneExecutionRecordTokenCore $Record)}
     }
     function Get-RestartReadbackBaseline {return [pscustomobject]@{}}
     function New-BackgroundRefreshCompletionTimer {
@@ -258,10 +261,10 @@ try {
     function Invoke-ShutdownDispatch {
         $script:PowerStarts++;$script:PowerAction='Shutdown';$script:Order+='power';return (New-FakeProcess)
     }
-    function Reset-Coordinator($record,$beforeDefault,$beforeNext,[bool]$accept=$true) {
+    function Reset-Coordinator($record,$beforeDefault,$beforeNext,[bool]$accept=$true,[bool]$early=$true) {
         $script:CoordinatorMode=$true
         $script:SceneDiagnostics=@()
-        $script:Accept=$accept;$script:Confirmations=0;$script:ConfirmedJson='';$script:NextStarts=0;$script:DefaultStarts=0
+        $script:Accept=$accept;$script:EarlyConsent=$early;$script:Presentations=0;$script:SceneSurface=[pscustomobject]@{Id='surface'};$script:NextStarts=0;$script:DefaultStarts=0
         $script:PowerStarts=0;$script:PowerAction='';$script:Reads=0;$script:Order=@();$script:LastOutcome=$null;$script:OutcomeEvent=''
         $script:MockDefault=$beforeDefault;$script:MockNext=$beforeNext;$script:DefaultGuid=$beforeDefault;$script:SelectedGuid=$beforeNext
         $script:DefaultStamp=100;$script:NextStamp=100;$script:RestoreStamp=100;$script:Origin='origin-100'
@@ -290,9 +293,12 @@ try {
 
     $record=New-LocalSceneRecord -Name 'Keep' -Icon none -DefaultIntent KeepUnchanged -NextTarget $a
     Assert-Binding (Reset-Coordinator $record $a $b) 'Saved record admits read-only preparation'
-    Assert-Binding ($script:Reads -eq 1 -and $script:Confirmations -eq 0 -and $script:NextStarts -eq 0 -and $script:DefaultStarts -eq 0) 'Initial read precedes consent and mutation'
+    Assert-Binding ($script:Reads -eq 1 -and $script:Presentations -eq 1 -and $script:RestartVerification.SceneConsentUtc -and -not $script:RestartVerification.SceneState -and $script:NextStarts -eq 0 -and $script:DefaultStarts -eq 0) 'UX53 early consent latches intent only; initial protected read precedes mutation'
+    $consent=$script:RestartVerification.SceneConsentUtc
+    Request-SceneExecutionConsent -Context $script:RestartVerification -RecordToken $script:RestartVerification.SceneRecordToken
+    Assert-Binding ($script:RestartVerification.SceneConsentUtc -eq $consent) 'UX53 duplicate consent cannot renew the deadline'
     Complete-CoordinatorTick
-    Assert-Binding ($script:Confirmations -eq 1 -and $script:Reads -eq 2 -and $script:NextStarts -eq 0 -and $script:RestartVerification.ScenePlanJson -ceq $script:ConfirmedJson) 'Consent binds exact plan and independent revalidation'
+    Assert-Binding ($script:Presentations -eq 1 -and $script:Reads -eq 2 -and $script:NextStarts -eq 0 -and $script:RestartVerification.Confirmed -and $script:RestartVerification.ScenePlanJson -ceq $script:RestartVerification.SceneState.PlanJson -and [object]::ReferenceEquals($script:RestartVerification.SceneProgress,$script:SceneSurface)) 'UX53-55 consent binds exact plan and independent revalidation on the same surface'
     Drive-Coordinator
     Assert-Binding ($script:PowerStarts -eq 1 -and $script:PowerAction -ceq 'Restart' -and ($script:Order -join ',') -ceq 'read,read,next,read,read,power') 'Keep default end-to-end ordering with one fixed dispatch'
     Assert-Binding ($script:LastOutcome.Outcome -ceq 'PowerRequested' -and $script:LastOutcome.DefaultEffect -ceq 'Unchanged' -and (Get-SceneExecutionJournalContext $script:FixtureJournal).RecoveryRequired) 'Power request journal records observed effects without boot success'
@@ -311,8 +317,26 @@ try {
     Assert-Binding ($script:PowerStarts -eq 1 -and $script:PowerAction -ceq 'Shutdown' -and ($script:Order -join ',') -ceq 'read,read,default,read,next,read,read,power') 'Default sync precedes explicit next, then independent final shutdown dispatch'
     Assert-Binding ($script:LastOutcome.DefaultEffect -ceq 'Verified' -and $script:LastOutcome.NextEffect -ceq 'Verified' -and $script:LastOutcome.PowerEffect -ceq 'Requested') 'Both effects verified and exact power identity retained'
     Assert-Binding (Reset-Coordinator $record $a $a $false) 'Cancellation scenario admitted'
+    Complete-CoordinatorTick
+    Request-SceneExecutionCancellation
     Drive-Coordinator
     Assert-Binding ($script:NextStarts -eq 0 -and $script:DefaultStarts -eq 0 -and $script:PowerStarts -eq 0 -and (Get-SceneExecutionJournalContext $script:FixtureJournal).Status -ceq 'Missing') 'Rejected confirmation leaves no mutation or journal'
+    Assert-Binding (Reset-Coordinator $record $a $a $true $false) 'UX53 preparation without consent admitted'
+    Complete-CoordinatorTick
+    Assert-Binding ($script:Reads -eq 1 -and $script:RestartVerification.SceneState.Stage -ceq 'Confirm' -and $script:DefaultStarts -eq 0 -and $script:PowerStarts -eq 0) 'UX53 preparation completion cannot initiate mutation without consent'
+    Request-SceneExecutionConsent -Context $script:RestartVerification -RecordToken 'wrong-token'
+    Assert-Binding (-not $script:RestartVerification.SceneConsentUtc) 'UX53 mismatched displayed record cannot latch consent'
+    Request-SceneExecutionConsent -Context $script:RestartVerification -RecordToken $script:RestartVerification.SceneRecordToken
+    Drive-Coordinator
+    Assert-Binding ($script:Presentations -eq 1 -and $script:PowerStarts -eq 1 -and $script:PowerAction -ceq 'Shutdown') 'UX53 late consent uses the same surface and exact fixed action'
+    Assert-Binding (Reset-Coordinator $record $a $a) 'UX53 expired early consent scenario admitted'
+    $script:RestartVerification.SceneConsentUtc=[datetime]::UtcNow.AddSeconds(-31)
+    Drive-Coordinator
+    Assert-Binding ($script:DefaultStarts -eq 0 -and $script:NextStarts -eq 0 -and $script:PowerStarts -eq 0 -and $script:OutcomeEvent -ceq 'Timeout') 'UX53 expired early consent blocks all writes and power'
+    Assert-Binding (Reset-Coordinator $record $a $a) 'UX53 changed record scenario admitted'
+    $script:RestartVerification.SceneRecordToken='changed-token'
+    Drive-Coordinator
+    Assert-Binding ($script:DefaultStarts -eq 0 -and $script:NextStarts -eq 0 -and $script:PowerStarts -eq 0 -and $script:OutcomeEvent -ceq 'Failure') 'UX53 changed record after early consent blocks every write'
     Assert-Binding (Reset-Coordinator $record $a $a) 'Post-consent drift scenario admitted'
     $script:ReadDrift=2
     Drive-Coordinator
@@ -350,8 +374,8 @@ try {
     Assert-Binding (Start-SceneRecoveryInspection -JournalPath $script:FixtureJournal) 'Explicit recovery review can be repeated without mutation'
     Complete-CoordinatorTick
     Assert-Binding ($script:RecoveryCalls -eq 2 -and -not (Get-SceneExecutionJournalContext $script:FixtureJournal).RecoveryRequired -and ($script:DefaultStarts+$script:NextStarts+$script:PowerStarts) -eq $beforeWrites) 'Acknowledgement records review only, no write or power action'
-    Write-Host "LBS286 SCENE BINDING TOTAL $script:checks/57"
-    if ($script:checks -ne 57) {throw "Unexpected binding total: $script:checks"}
+    Write-Host "LBS286 SCENE BINDING TOTAL $script:checks/66"
+    if ($script:checks -ne 66) {throw "Unexpected binding total: $script:checks"}
 } finally {
     if ($script:BootNextPendingGuid) {Stop-BootNextSelectionWorker}
     if ($script:DefaultTargetChangePending) {Stop-DefaultTargetChangeWorker}

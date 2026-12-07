@@ -1,9 +1,7 @@
 {
   "schemaVersion": 2,
-  "version": "2.0.0.13",
+  "version": "2.0.0.14",
   "releaseProfile": "patch",
-  "protectedFragmentIntent": [
-    "ps:Export-RuntimeDiagnosticPackage"
-  ],
+  "protectedFragmentIntent": [],
   "repositoryDeleteIntent": []
 }
