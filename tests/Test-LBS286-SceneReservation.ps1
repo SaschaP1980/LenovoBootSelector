@@ -23,7 +23,12 @@ function Get-EntryByGuid {param($Guid) return [pscustomobject]@{Guid=$Guid;Title
 function Get-EntryDisplayTitle {param($Entry) return $Entry.Title}
 function Get-LocalizedString {param($Key,$Values) return $Key}
 function New-RuntimeDiagnosticData {param($Data) return $Data}
-function Write-RuntimeDiagnosticEvent {param($Event,$Stage,$Success,$Data,$Level,$ErrorRecord)}
+function Write-RuntimeDiagnosticEvent {
+    param($Event,$Stage,$Success,$Data,$Level,$ErrorRecord)
+    if($script:CoordinatorMode -and $Event -cin @('SCENE_EXECUTION','SCENE_EXECUTION_OBSERVATION')){
+        $script:SceneDiagnostics+=,[pscustomobject]@{Event=$Event;Stage=$Stage;Success=$Success;Data=$Data}
+    }
+}
 function Test-SceneExecutionProtectedObservationCurrent {param($Observation) return $script:ProtectedCurrent}
 function Start-BackgroundRefreshWorkerProcess {throw 'Unexpected read worker'}
 # Existing controllers run with real WinForms timers and isolated fake
@@ -255,6 +260,7 @@ try {
     }
     function Reset-Coordinator($record,$beforeDefault,$beforeNext,[bool]$accept=$true) {
         $script:CoordinatorMode=$true
+        $script:SceneDiagnostics=@()
         $script:Accept=$accept;$script:Confirmations=0;$script:ConfirmedJson='';$script:NextStarts=0;$script:DefaultStarts=0
         $script:PowerStarts=0;$script:PowerAction='';$script:Reads=0;$script:Order=@();$script:LastOutcome=$null;$script:OutcomeEvent=''
         $script:MockDefault=$beforeDefault;$script:MockNext=$beforeNext;$script:DefaultGuid=$beforeDefault;$script:SelectedGuid=$beforeNext
@@ -290,6 +296,15 @@ try {
     Drive-Coordinator
     Assert-Binding ($script:PowerStarts -eq 1 -and $script:PowerAction -ceq 'Restart' -and ($script:Order -join ',') -ceq 'read,read,next,read,read,power') 'Keep default end-to-end ordering with one fixed dispatch'
     Assert-Binding ($script:LastOutcome.Outcome -ceq 'PowerRequested' -and $script:LastOutcome.DefaultEffect -ceq 'Unchanged' -and (Get-SceneExecutionJournalContext $script:FixtureJournal).RecoveryRequired) 'Power request journal records observed effects without boot success'
+    $journalAttempt=(Get-SceneExecutionJournalContext $script:FixtureJournal).Record.attemptId
+    $prepare=@($script:SceneDiagnostics|Where-Object {$_.Event -ceq 'SCENE_EXECUTION' -and $_.Stage -ceq 'Prepare'})
+    $confirm=@($script:SceneDiagnostics|Where-Object {$_.Event -ceq 'SCENE_EXECUTION' -and $_.Stage -ceq 'Confirm'})
+    Assert-Binding ($prepare.Count -eq 1 -and $confirm.Count -eq 1 -and $prepare[0].Data.defaultIntent -ceq 'KeepUnchanged' -and $confirm[0].Data.intendedNextGuid -ceq $a -and $confirm[0].Data.requestId -ceq $journalAttempt) 'LBS316 actual diagnostic preparation and confirmation bind intended target to journal attempt'
+    $reads=@($script:SceneDiagnostics|Where-Object {$_.Event -ceq 'SCENE_EXECUTION_OBSERVATION'})
+    Assert-Binding ($reads.Count -eq 4 -and ($reads.Stage -join ',') -ceq 'Prepare,Revalidate,AfterNext,FinalRead' -and $reads[0].Data.nextGuid -ceq $b -and $reads[-1].Data.nextGuid -ceq $a -and $reads[-1].Data.defaultGuid -ceq $a) 'LBS316 protected readback diagnostics preserve observed before and final targets'
+    $bad=@($script:SceneDiagnostics|Where-Object {$_.Data.requestId -cne $journalAttempt -or $_.Data.ContainsKey('PlanJson') -or $_.Data.ContainsKey('LibraryToken') -or $_.Data.ContainsKey('Name')})
+    $terminal=@($script:SceneDiagnostics|Where-Object {$_.Stage -ceq 'Terminal'})
+    Assert-Binding ($bad.Count -eq 0 -and $terminal.Count -eq 1 -and $terminal[0].Data.outcome -ceq 'PowerRequested' -and $terminal[0].Data.powerEffect -ceq 'Requested') 'LBS316 one attempt correlation without reusable plan or actual boot success claim'
     $record=New-LocalSceneRecord -Name 'Set' -Icon none -DefaultIntent SetTarget -DefaultTarget $b -NextTarget $a -PowerAction Shutdown
     Assert-Binding (Reset-Coordinator $record $a $a) 'Set default scene admitted'
     Drive-Coordinator
@@ -335,8 +350,8 @@ try {
     Assert-Binding (Start-SceneRecoveryInspection -JournalPath $script:FixtureJournal) 'Explicit recovery review can be repeated without mutation'
     Complete-CoordinatorTick
     Assert-Binding ($script:RecoveryCalls -eq 2 -and -not (Get-SceneExecutionJournalContext $script:FixtureJournal).RecoveryRequired -and ($script:DefaultStarts+$script:NextStarts+$script:PowerStarts) -eq $beforeWrites) 'Acknowledgement records review only, no write or power action'
-    Write-Host "LBS286 SCENE BINDING TOTAL $script:checks/54"
-    if ($script:checks -ne 54) {throw "Unexpected binding total: $script:checks"}
+    Write-Host "LBS286 SCENE BINDING TOTAL $script:checks/57"
+    if ($script:checks -ne 57) {throw "Unexpected binding total: $script:checks"}
 } finally {
     if ($script:BootNextPendingGuid) {Stop-BootNextSelectionWorker}
     if ($script:DefaultTargetChangePending) {Stop-DefaultTargetChangeWorker}
