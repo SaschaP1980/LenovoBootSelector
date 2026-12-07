@@ -169,7 +169,14 @@ function Set-SceneExecutionEvent {
     foreach($key in $Values.Keys){$event[$key]=$Values[$key]}
     $Context.SceneState=Resolve-SceneExecutionTransitionCore $state ([pscustomobject]$event) ([guid]::NewGuid().ToString('N')) ([datetime]::UtcNow)
     try {Update-SceneExecutionJournal -Context $Context}
-    catch {$Context.SceneJournalError=$true;throw}
+    catch {
+        $Context.SceneJournalError=$true
+        Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION' -Stage $Context.SceneState.Stage -Success $false -Level warning -Data (New-RuntimeDiagnosticData @{
+            requestId=$Context.Id;phaseId=$Context.SceneState.PhaseId;action=$Context.Action;outcome='JournalWriteFailed'
+            defaultEffect=$Context.SceneState.DefaultEffect;nextEffect=$Context.SceneState.NextEffect;powerEffect=$Context.SceneState.PowerEffect
+        })
+        throw
+    }
     Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION' -Stage $Context.SceneState.Stage -Success ($Context.SceneState.Stage -cne 'Terminal' -or $Context.SceneState.Outcome -ceq 'PowerRequested') -Data (New-RuntimeDiagnosticData @{
         requestId=$Context.Id;phaseId=$Context.SceneState.PhaseId;action=$Context.Action;outcome=$Context.SceneState.Outcome
         defaultEffect=$Context.SceneState.DefaultEffect;nextEffect=$Context.SceneState.NextEffect;powerEffect=$Context.SceneState.PowerEffect
@@ -191,6 +198,9 @@ function Finish-SceneExecution {
         return
     }
     try {
+        if (-not $Context.SceneState -and $Context.SceneReadPhaseStage -cne 'Recovery') {
+            Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION' -Stage 'Terminal' -Success $false -Data (New-RuntimeDiagnosticData @{requestId=$Context.Id;action=$Context.Action;outcome=$Event;defaultEffect='NotStarted';nextEffect='NotStarted';powerEffect='NotStarted'})
+        }
         if ($Context.SceneState -and $Context.SceneState.Stage -cne 'Terminal') {
             Set-SceneExecutionEvent $Context $Event
         }
@@ -240,6 +250,10 @@ function Start-SceneExecution {
             SceneRecordId=$Id;SceneLibraryToken=$LibraryToken;ScenePreparedObservedUtc=$null;SceneRecovery=$null
         }
         if (-not (Try-ReservePowerActionContext -Context $context)) {return $false}
+        Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION' -Stage 'Prepare' -Success $true -Data (New-RuntimeDiagnosticData @{
+            requestId=$context.Id;action=$context.Action;defaultIntent=$record.defaultIntent
+            intendedDefaultGuid=$record.defaultTarget;intendedNextGuid=$record.nextTarget
+        })
         Update-PopupRows -Reason 'restart-verification'
         Update-RestartTargetUi
         Update-TaskBrokerUiState -Fast | Out-Null
@@ -366,12 +380,21 @@ function Complete-SceneExecution {
         $result=Get-BackgroundRefreshResult -ResultPath $Context.ResultPath
         $evidence=Get-RestartReadbackEvidence -Context $Context -Result $result
         $observation=Get-SceneExecutionProtectedObservation -Record $record -LibraryToken $library.Token -Evidence $evidence -Result $result -StartedUtc $Context.StartedUtc
+        Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION_OBSERVATION' -Stage $Context.SceneReadPhaseStage -Success $true -Data (New-RuntimeDiagnosticData @{
+            requestId=$Context.Id;phaseId=$Context.SceneReadPhaseId;action=$Context.Action
+            observedUtc=$observation.ObservedUtc.ToString('o');defaultKind=$observation.DefaultKind;defaultGuid=$observation.DefaultGuid
+            nextKind=$observation.NextKind;nextGuid=$observation.NextGuid;intendedNextGuid=$record.nextTarget
+        })
         Clear-RestartVerificationWorker -Context $Context
         if ($initial) {
             $json=New-SceneExecutionPlanCore $record $observation ([datetime]::UtcNow)
             $Context.ScenePlanJson=$json
             $Context.ScenePreparedObservedUtc=$observation.ObservedUtc
             $Context.SceneState=New-SceneExecutionAttemptCore $json $Context.Id ([guid]::NewGuid().ToString('N')) ([datetime]::UtcNow)
+            Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION' -Stage 'Confirm' -Success $true -Data (New-RuntimeDiagnosticData @{
+                requestId=$Context.Id;phaseId=$Context.SceneState.PhaseId;action=$Context.Action
+                defaultIntent=$record.defaultIntent;intendedDefaultGuid=$record.defaultTarget;intendedNextGuid=$record.nextTarget
+            })
             Close-SceneExecutionProgress -Context $Context
             $accepted=Confirm-SceneExecutionPlan -Context $Context -State $Context.SceneState
             if (-not (Test-SceneExecutionLiveContext $Context)) {return}
