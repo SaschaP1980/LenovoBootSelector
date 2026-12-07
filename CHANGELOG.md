@@ -1,5 +1,12 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.12 - Verified scene execution (LBS-286)
+
+- Execute an available scene through fresh protected preparation, explicit confirmation and independent revalidation, with exclusive coordination of the existing standard-target, one-shot BootNext and verified power-action owners.
+- Show localized execution progress and allow stopping at a safe boundary; report partial or unknown effects without retrying, rolling back or claiming a successful boot.
+- Retain a local non-executable interruption journal and require explicit acknowledgement of read-only protected recovery inspection before another scene attempt.
+- Preserve the installed task allowlist, privileges, firmware order, manual action boundaries and scene editor; no new privileged route or automatic recovery mutation.
+
 ## v2.0.0.11 - Scene readiness native acceptance correction (LBS-286)
 
 - Accept one confirmed USB boot candidate even when other nonboot USB disks are attached, using the existing storage classification without physical mapping claims.

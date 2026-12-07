@@ -25,6 +25,7 @@ function Stop-DefaultTargetChangeWorker {
     $script:DefaultTargetChangeResultPath = $null
     $script:DefaultTargetChangeProgressPath = $null
     $script:DefaultTargetChangeRequestedGuid = $null
+    $script:DefaultTargetChangeScenePhase = $null
     $script:DefaultTargetChangeOperation = ''
     $script:DefaultTargetChangeStage = ''
     $script:DefaultTargetChangePending = $false
@@ -33,17 +34,23 @@ function Stop-DefaultTargetChangeWorker {
 }
 
 function Start-DefaultTargetChange {
-    param([AllowNull()][string]$Guid)
+    param([AllowNull()][string]$Guid,$ScenePhase)
+    $sceneRequest=$null -ne $ScenePhase
+    if ($sceneRequest) {
+        if (-not (Test-SceneWriterPhase $ScenePhase DefaultSet $Guid Offered)) {return}
+    } elseif ($script:RestartVerification) {return}
     # A pending save is a single immutable intent. No superseding click
     # may create a second SYSTEM task or overlap a one-shot BootNext writer.
-    if ($script:RestartVerification -or $script:DefaultTargetChangePending -or $script:BootNextPendingGuid -or
+    if ($script:DefaultTargetChangePending -or $script:BootNextPendingGuid -or
         $script:IsManageEntriesMode -or (Test-MaintenanceBusy)) { return }
     $capabilities = Get-CurrentSystemFunctionsCapabilities
     if ([string]$capabilities.State -ne 'Ready' -or -not $capabilities.CanSetDefaultTarget) { return }
     $normalized = Normalize-TaskBrokerGuid -Guid $Guid
     if ($Guid -and (-not $normalized -or -not (Get-EntryByGuid $normalized) -or
         -not (Get-TaskBrokerTarget -Guid $normalized))) { return }
-    if ([string]$script:DefaultGuid -eq [string]$normalized) { return }
+    if (-not $sceneRequest -and [string]$script:DefaultGuid -eq [string]$normalized) { return }
+    if ($sceneRequest -and -not (Enter-SceneWriterAdmission $ScenePhase DefaultSet $normalized)) {return}
+    $script:DefaultTargetChangeScenePhase=$ScenePhase
     $script:DefaultTargetChangePending = $true
     $script:DefaultTargetChangeRequestedGuid = if ($normalized) { [string]$normalized } else { $null }
     $script:DefaultTargetChangeOperation = if ($normalized) { 'set' } else { 'clear' }
@@ -70,6 +77,7 @@ function Start-DefaultTargetChange {
     catch {
         Write-RuntimeDiagnosticEvent -Event 'DEFAULT_TARGET_ASYNC_START_FAILED' -Stage 'default' -Success $false -ErrorRecord $_ -Level error
         Stop-DefaultTargetChangeWorker -Reason 'ui-start-failed'
+        if ($sceneRequest) { [void](Publish-SceneWriterResult -Phase $ScenePhase -Success $false -DefaultVerified $false -NextVerified $false); return }
         Update-DefaultUi
         Update-RestartTargetUi
         Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Settings.DefaultTarget') -Heading (Get-LocalizedString -Key 'Default.SaveErrorHeading') -Message (Get-LocalizedString -Key 'Default.SaveErrorMessage') -Kind Error
@@ -89,6 +97,9 @@ function Start-AuthorizedDefaultTargetWorker {
         throw 'Default-target operation is not allowlisted.'
     }
     if ($clear -and $requested) { throw 'Clear default cannot have a target.' }
+    $scenePhase=$script:DefaultTargetChangeScenePhase
+    if ($scenePhase -and ($clear -or -not (Test-SceneWriterPhase $scenePhase DefaultSet $requested Admitted))) {throw 'Scene default phase is no longer admissible.'}
+    if ($script:RestartVerification -and -not $scenePhase) {throw 'A different power reservation is active.'}
     # The read-only startup refresh must not race a persistent default write.
     if ($script:BackgroundRefreshState -and
         (Test-BackgroundRefreshActive -State $script:BackgroundRefreshState)) {
@@ -100,6 +111,7 @@ function Start-AuthorizedDefaultTargetWorker {
     $token = [guid]::NewGuid().ToString('N')
     $resultPath = Join-Path $script:TaskBrokerLocalDir ("runtime-default-{0}.json" -f $token)
     $progressPath = Join-Path $script:TaskBrokerLocalDir ("runtime-default-{0}.progress" -f $token)
+    if ($scenePhase -and -not (Enter-SceneWriterLaunch $scenePhase DefaultSet $requested)) {throw 'Scene default launch is no longer admissible.'}
     $process = Start-DefaultTargetWorkerProcess -ScriptPath $script:ScriptPath -Guid $requested -Clear $clear -ResultPath $resultPath -ProgressPath $progressPath -RuntimeSessionId $script:RuntimeSessionId
     $script:DefaultTargetChangeProcess = $process
     $script:DefaultTargetChangeResultPath = $resultPath
@@ -114,7 +126,9 @@ function Complete-DefaultTargetChange {
         try { Start-AuthorizedDefaultTargetWorker }
         catch {
             Write-RuntimeDiagnosticEvent -Event 'DEFAULT_TARGET_ASYNC_START_FAILED' -Stage 'default' -Success $false -ErrorRecord $_ -Level error
+            $scenePhase=$script:DefaultTargetChangeScenePhase
             Stop-DefaultTargetChangeWorker -Reason 'worker-start-failed'
+            if ($scenePhase) { [void](Publish-SceneWriterResult -Phase $scenePhase -Success $false -DefaultVerified $false -NextVerified $false); return }
             Update-DefaultUi
             Update-RestartTargetUi
             Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Settings.DefaultTarget') -Heading (Get-LocalizedString -Key 'Default.SaveErrorHeading') -Message (Get-LocalizedString -Key 'Default.SaveErrorMessage') -Kind Error
@@ -139,6 +153,7 @@ function Complete-DefaultTargetChange {
     if (-not $process.HasExited -and -not $timeout) { return }
     $requested = [string]$script:DefaultTargetChangeRequestedGuid
     $operation = [string]$script:DefaultTargetChangeOperation
+    $scenePhase=$script:DefaultTargetChangeScenePhase
     $verifiedDefault = $false
     $verifiedNext = $false
     $workerSuccess = $false
@@ -156,6 +171,7 @@ function Complete-DefaultTargetChange {
             [string]$result.RequestedGuid -ne $requested) {
             throw 'Default worker result does not match the pending request.'
         }
+        if ($scenePhase -and ($result.Success -isnot [bool] -or $result.NextVerified -isnot [bool])) {throw 'Scene default worker result has invalid verification types.'}
         $workerSuccess = ($process.ExitCode -eq 0 -and [bool]$result.Success)
         if (-not $workerSuccess) {
             throw ('Default worker did not confirm completion: ' + [string]$result.Error)
@@ -191,7 +207,7 @@ function Complete-DefaultTargetChange {
             $script:SelectedGuid = if ($readNext) { $readNext.ToLowerInvariant() } else { $null }
             $script:NextBootFirmwareReadVerified = $true
             $script:SystemStatusNextObservedUtc = if ($result.NextObservedHash -and (Test-SystemStatusObservationMatch $managerText $result.NextObservedHash)) { $result.NextObservedUtc } else { $null }
-            $verifiedNext = $true
+            $verifiedNext = (-not $scenePhase -or [bool]$script:SystemStatusNextObservedUtc)
         }
         catch { $failure = $_ }
     }
@@ -223,6 +239,10 @@ function Complete-DefaultTargetChange {
     Update-DefaultUi
     Update-RestartTargetUi
     Update-PopupRows
+    if ($scenePhase) {
+        [void](Publish-SceneWriterResult -Phase $scenePhase -Success ($outcome -eq 'complete') -DefaultVerified $verifiedDefault -DefaultGuid $readGuid -NextVerified $verifiedNext -NextGuid $(if($verifiedNext){$script:SelectedGuid}else{''}))
+        return
+    }
     if ($outcome -ne 'complete') {
         Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Settings.DefaultTarget') -Heading (Get-LocalizedString -Key $(if ($outcome -eq 'partial') { 'Default.ChangePartialHeading' } else { 'Default.SaveErrorHeading' })) -Message (Get-LocalizedString -Key $(if ($outcome -eq 'partial') { 'Default.ChangePartial' } else { 'Default.SaveErrorMessage' })) -Kind $(if ($outcome -eq 'partial') { 'Warning' } else { 'Error' })
     }

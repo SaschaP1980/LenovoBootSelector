@@ -56,6 +56,7 @@ function Stop-BootNextSelectionWorker {
         $script:BootNextSelectionResultPath = $null
     }
     $script:BootNextPendingGuid = $null
+    $script:BootNextSelectionScenePhase = $null
     $script:BootNextSelectionDeferred = $false
     $script:BootNextSelectionStartedUtc = [datetime]::MinValue
 }
@@ -73,6 +74,9 @@ function Start-AuthorizedPendingBootNextWorker {
     if (-not $entry -or -not (Get-TaskBrokerTarget -Guid $requested)) {
         throw 'Requested BootNext target is no longer available or allowlisted.'
     }
+    $scenePhase=$script:BootNextSelectionScenePhase
+    if ($scenePhase -and -not (Test-SceneWriterPhase $scenePhase BootNext $requested Admitted)) {throw 'Scene BootNext phase is no longer admissible.'}
+    if ($script:RestartVerification -and -not $scenePhase) {throw 'A different power reservation is active.'}
     # Warm Ready requests can safely retire a stale refresh. A deferred cold
     # request never gets here until its readiness-producing worker has finished.
     if ($script:BackgroundRefreshState -and
@@ -83,6 +87,7 @@ function Start-AuthorizedPendingBootNextWorker {
         [void](New-Item -ItemType Directory -Path $script:TaskBrokerLocalDir -Force)
     }
     $resultPath = Join-Path $script:TaskBrokerLocalDir ("runtime-bootnext-{0}.json" -f [guid]::NewGuid().ToString('N'))
+    if ($scenePhase -and -not (Enter-SceneWriterLaunch $scenePhase BootNext $requested)) {throw 'Scene BootNext launch is no longer admissible.'}
     $process = Start-BootNextSelectionWorkerProcess -ScriptPath $script:ScriptPath -Guid $requested -ResultPath $resultPath -RuntimeSessionId $script:RuntimeSessionId
     $script:BootNextSelectionResultPath = $resultPath
     $script:BootNextSelectionProcess = $process
@@ -94,15 +99,20 @@ function Fail-DeferredBootNextSelection {
     param([string]$Reason = 'not-ready', [switch]$Timeout)
     $requested = [string]$script:BootNextPendingGuid
     Write-RuntimeDiagnosticEvent -Event $(if ($Timeout) { 'BOOTNEXT_DEFERRED_TIMEOUT' } else { 'BOOTNEXT_DEFERRED_REJECTED' }) -Stage 'bootnext' -Success $false -Level warning -Data (New-RuntimeDiagnosticData @{ guid=$requested; reason=$Reason })
+    $scenePhase=$script:BootNextSelectionScenePhase
     Stop-BootNextSelectionWorker -Reason $Reason
+    if ($scenePhase) { [void](Publish-SceneWriterResult -Phase $scenePhase -Success $false -DefaultVerified $false -NextVerified $false); return }
     $script:LastStatusText = Get-LocalizedString -Key 'BootNext.SelectionFailed'
     Update-PopupRows
     Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Boot.ChangeErrorTitle') -Heading (Get-LocalizedString -Key 'Boot.ChangeErrorHeading') -Message (Get-LocalizedString -Key 'Boot.ChangeErrorMessage') -Kind Error
 }
 
 function Start-BootNextSelection {
-    param([Parameter(Mandatory=$true)][string]$Guid)
-    if ($script:RestartVerification) { return }
+    param([Parameter(Mandatory=$true)][string]$Guid,$ScenePhase)
+    $sceneRequest=$null -ne $ScenePhase
+    if ($sceneRequest) {
+        if (-not (Test-SceneWriterPhase $ScenePhase BootNext $Guid Offered)) {return}
+    } elseif ($script:RestartVerification) { return }
     if ($script:DefaultTargetChangePending) {
         Write-RuntimeDiagnosticEvent -Event 'BOOTNEXT_CLICK_REJECTED' -Stage 'bootnext' -Success $false -Data (New-RuntimeDiagnosticData @{ reason='default-target-changing' })
         return
@@ -118,6 +128,7 @@ function Start-BootNextSelection {
     $refreshActive = [bool]($script:BackgroundRefreshState -and (Test-BackgroundRefreshActive -State $script:BackgroundRefreshState))
     $admission = Resolve-BootNextSelectionAdmissionCore -CapabilityState ([string]$capabilities.State) -CanSetBootNext ([bool]$capabilities.CanSetBootNext) -CanUseCachedBootState ([bool]$capabilities.CanUseCachedBootState) -RefreshActive $refreshActive -TargetAllowlisted $targetAllowed
     if ($script:IsManageEntriesMode -or (Test-MaintenanceBusy)) { $admission = 'reject' }
+    if ($sceneRequest -and ($admission -ne 'start' -or $refreshActive)) {return}
     if ($admission -eq 'reject') {
         Write-RuntimeDiagnosticEvent -Event 'BOOTNEXT_CLICK_REJECTED' -Stage 'bootnext' -Success $false -Data (New-RuntimeDiagnosticData @{ guid=$normalized; state=[string]$capabilities.State; refreshActive=$refreshActive })
         $script:LastStatusText = Get-LocalizedString -Key 'BootNext.SelectionFailed'
@@ -129,13 +140,15 @@ function Start-BootNextSelection {
     # readback, never for a cached projection. An in-flight refresh makes
     # even a previously verified GUID ineligible for this no-op.
     # Admission and all interlocks are checked before changing any GUI state.
-    if ($admission -eq 'start' -and $script:NextBootFirmwareReadVerified -and
+    if (-not $sceneRequest -and $admission -eq 'start' -and $script:NextBootFirmwareReadVerified -and
         $normalized -and $script:SelectedGuid -and
         $normalized -eq $script:SelectedGuid -and -not $refreshActive) {
         return
     }
     $deferred = ($admission -eq 'deferred')
+    if ($sceneRequest -and -not (Enter-SceneWriterAdmission $ScenePhase BootNext $normalized)) {return}
     try {
+        $script:BootNextSelectionScenePhase=$ScenePhase
         $script:BootNextPendingGuid = $normalized
         $script:BootNextSelectionDeferred = $deferred
         $script:BootNextSelectionStartedUtc = [datetime]::UtcNow
@@ -159,6 +172,7 @@ function Start-BootNextSelection {
     catch {
         Write-RuntimeDiagnosticEvent -Event 'BOOTNEXT_SELECTION_START_FAILED' -Stage 'bootnext' -Success $false -ErrorRecord $_ -Level error
         Stop-BootNextSelectionWorker -Reason 'start-failed'
+        if ($sceneRequest) { [void](Publish-SceneWriterResult -Phase $ScenePhase -Success $false -DefaultVerified $false -NextVerified $false); return }
         $script:LastStatusText = Get-LocalizedString -Key 'BootNext.SelectionFailed'
         Update-PopupRows
         Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Boot.ChangeErrorTitle') -Heading (Get-LocalizedString -Key 'Boot.ChangeErrorHeading') -Message (Get-LocalizedString -Key 'Boot.ChangeErrorMessage') -Kind Error
@@ -201,6 +215,7 @@ function Complete-BootNextSelection {
         if (([datetime]::UtcNow - $script:BootNextSelectionStartedUtc).TotalSeconds -lt 75) { return }
     }
     $requested = [string]$script:BootNextPendingGuid
+    $scenePhase=$script:BootNextSelectionScenePhase
     $verified = $false
     try {
         if (-not $process.HasExited) { throw 'BootNext worker timed out before a verified result.' }
@@ -209,12 +224,13 @@ function Complete-BootNextSelection {
             throw 'BootNext worker produced no completion record.'
         }
         $result = ([IO.File]::ReadAllText($path,[Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop)
+        if ($scenePhase -and ($result.Success -isnot [bool] -or [string]$result.Guid -cne $requested)) {throw 'Scene BootNext result identity mismatch.'}
         if ($process.ExitCode -ne 0 -or
             -not (Test-BootNextWorkerResultCore -RequestedGuid $requested -ReturnedGuid ([string]$result.Guid) -Success ([bool]$result.Success))) {
             throw ('BootNext worker failed: ' + [string]$result.Error)
         }
         [void](Refresh-EffectiveNextBootState)
-        if ($script:SelectedGuid -ne $requested) {
+        if ($script:SelectedGuid -ne $requested -or ($scenePhase -and -not $script:NextBootFirmwareReadVerified)) {
             throw 'Firmware next-boot target changed after worker verification.'
         }
         $verified = $true
@@ -237,6 +253,10 @@ function Complete-BootNextSelection {
             $script:LastStatusText = Get-LocalizedString -Key 'BootNext.SelectionFailed'
         }
         Update-PopupRows
+    }
+    if ($scenePhase) {
+        [void](Publish-SceneWriterResult -Phase $scenePhase -Success $verified -DefaultVerified $false -NextVerified $verified -NextGuid $(if($verified){$requested}else{''}))
+        return
     }
     if (-not $verified) {
         Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Boot.ChangeErrorTitle') -Heading (Get-LocalizedString -Key 'Boot.ChangeErrorHeading') -Message (Get-LocalizedString -Key 'Boot.ChangeErrorMessage') -Kind Error

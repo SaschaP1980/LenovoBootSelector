@@ -1,7 +1,7 @@
 #requires -version 5.1
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-foreach ($p in @('src\Core\PortablePreferences.ps1','src\Core\SceneLibrary.ps1','src\Core\SceneReadiness.ps1','src\Core\FirmwareParsing.ps1','src\Core\StorageResolution.ps1','src\Infrastructure\TaskBroker.ps1','src\Infrastructure\SceneReadback.ps1','src\Application\SceneReadinessService.ps1','src\Infrastructure\PreferencesFileRepository.ps1','src\Application\SceneLibraryService.ps1')) { . (Join-Path $root $p) }
+foreach ($p in @('src\Core\PortablePreferences.ps1','src\Core\SceneLibrary.ps1','src\Core\SceneReadiness.ps1','src\Core\SceneExecution.ps1','src\Core\FirmwareParsing.ps1','src\Core\StorageResolution.ps1','src\Infrastructure\TaskBroker.ps1','src\Infrastructure\SceneReadback.ps1','src\Infrastructure\SceneExecutionJournal.ps1','src\Core\BootTargetDrift.ps1','src\Application\SceneReadinessService.ps1','src\Infrastructure\PreferencesFileRepository.ps1','src\Application\SceneLibraryService.ps1')) { . (Join-Path $root $p) }
 $script:passed=0
 function Assert-Scene([bool]$Value,[string]$Name) {
     if (-not $Value) { throw "FAIL $Name" }
@@ -253,6 +253,204 @@ try {
     $newCtx=Complete-SceneLibraryChange $path $ctx Edit -Id $one.id -Record $newRecord
     $staleReview=Get-SceneReadinessPreviewPlan -Path $path -Context $ctx -Id $one.id
     Assert-Scene ($staleReview.Plan.Reason -ceq 'LibraryChanged' -and $staleReview.Plan.Readiness -ceq 'Invalid' -and -not $staleReview.Plan.SnapshotToken -and (Get-SceneLibraryContext $path).Token -ceq $newCtx.Token) 'Stale scene selection is never silently rebound or written'
-    Write-Host "LBS286 SCENE LIBRARY TOTAL $script:passed/80"
-    if ($script:passed -ne 80) { exit 1 }
+    # Part 4 deterministic state-machine qualification. The new core is
+    # deliberately not wired into the runtime until the production consumers,
+    # exclusive reservation, recovery and dispatch gate are qualified.
+    $clock=[datetime]::UtcNow
+    function New-ExecutionFixture($record,$defaultGuid=$null,$nextGuid=$null){
+        [pscustomobject]@{
+            Verified=$true;ObservedUtc=$clock;EntriesUtc=$clock
+            RecordToken=(Get-SceneExecutionRecordTokenCore $record);LibraryToken='library';MetadataToken='metadata'
+            InventoryToken='inventory';OrderToken='order';WriterToken='writer';OriginToken='origin';StorageToken='storage'
+            DefaultKind=$(if($defaultGuid){'Value'}else{'None'});DefaultGuid=$defaultGuid
+            NextKind=$(if($nextGuid){'Value'}else{'FirmwareOrder'});NextGuid=$nextGuid
+        }
+    }
+    function New-ExecutionFixtureAttempt($record,$obs){
+        $json=New-SceneExecutionPlanCore $record $obs $clock
+        New-SceneExecutionAttemptCore $json ([guid]::NewGuid().ToString('N')) ([guid]::NewGuid().ToString('N')) $clock
+    }
+    function Step-ExecutionFixture($state,$kind,$values=@{},$at=$clock){
+        $ev=@{AttemptId=$state.Id;PhaseId=$state.PhaseId;Kind=$kind}
+        foreach($key in $values.Keys){$ev[$key]=$values[$key]}
+        Resolve-SceneExecutionTransitionCore $state ([pscustomobject]$ev) ([guid]::NewGuid().ToString('N')) $at
+    }
+    $obs=New-ExecutionFixture $one $b $b
+    $attempt=New-ExecutionFixtureAttempt $one $obs
+    Assert-Scene ($attempt.Stage -ceq 'Confirm' -and -not $attempt.Consent -and $attempt.DefaultEffect -ceq 'NotStarted' -and $attempt.NextEffect -ceq 'NotStarted') 'P4 fresh plan has no consent or effect'
+    $cancel=Step-ExecutionFixture $attempt Cancel
+    Assert-Scene ($cancel.Stage -ceq 'Terminal' -and $cancel.Outcome -ceq 'Cancelled' -and $cancel.NextEffect -ceq 'NotStarted') 'P4 pre-write cancel has no effect'
+    $expired=Step-ExecutionFixture $attempt Consent @{Accepted=$true;PlanJson=$attempt.PlanJson} $clock.AddSeconds(30)
+    Assert-Scene ($expired.Outcome -ceq 'Timeout' -and -not $expired.Consent) 'P4 exact consent expiry fails closed'
+    $wrong=Step-ExecutionFixture $attempt Consent @{Accepted=$true;PlanJson='different'}
+    Assert-Scene ($wrong.Outcome -ceq 'ConsentRejected') 'P4 consent cannot be rebound'
+    $consent=Step-ExecutionFixture $attempt Consent @{Accepted=$true;PlanJson=$attempt.PlanJson}
+    Assert-Scene ($consent.Stage -ceq 'Revalidate' -and $consent.Consent -and $attempt.Stage -ceq 'Confirm' -and -not $attempt.Consent) 'P4 consent copies state and starts independent revalidation'
+    $staleEvent=[pscustomobject]@{AttemptId=$consent.Id;PhaseId=$attempt.PhaseId;Kind='Observation';Observation=$obs}
+    $ignored=Resolve-SceneExecutionTransitionCore $consent $staleEvent ([guid]::NewGuid().ToString('N')) $clock
+    Assert-Scene ($ignored.Stage -ceq 'Revalidate' -and $ignored.PhaseId -ceq $consent.PhaseId) 'P4 stale callback cannot advance current phase'
+    $changed=New-ExecutionFixture $one $b $b;$changed.LibraryToken='changed'
+    Assert-Scene ((Step-ExecutionFixture $consent Observation @{Observation=$changed}).Outcome -ceq 'EvidenceChanged') 'P4 library drift blocks before write'
+    $changed=New-ExecutionFixture $one $b $b;$changed.WriterToken='changed'
+    Assert-Scene ((Step-ExecutionFixture $consent Observation @{Observation=$changed}).Stage -ceq 'Terminal') 'P4 pre-write writer drift blocks'
+    $changed=New-ExecutionFixture $one $b $b;$changed.StorageToken='changed'
+    Assert-Scene ((Step-ExecutionFixture $consent Observation @{Observation=$changed}).Outcome -ceq 'EvidenceChanged') 'P4 storage change invalidates consent'
+    $changed=New-ExecutionFixture $one $b $b;$changed.ObservedUtc=$clock.AddSeconds(-6)
+    Assert-Scene ((Step-ExecutionFixture $consent Observation @{Observation=$changed}).Stage -ceq 'Terminal') 'P4 stale firmware evidence blocks'
+    $writeNext=Step-ExecutionFixture $consent Observation @{Observation=$obs}
+    Assert-Scene ($writeNext.Stage -ceq 'NextWrite' -and $writeNext.DefaultEffect -ceq 'Unchanged' -and $writeNext.NextEffect -ceq 'Unknown') 'P4 KeepUnchanged skips default mutation'
+    $failed=Step-ExecutionFixture $writeNext NextResult @{Success=$false;NextVerified=$false}
+    Assert-Scene ($failed.Outcome -ceq 'NextFailed' -and $failed.NextEffect -ceq 'Unknown' -and $failed.PowerEffect -ceq 'NotStarted') 'P4 failed next write never dispatches'
+    $timeout=Step-ExecutionFixture $writeNext Timeout @{} $clock.AddSeconds(75)
+    Assert-Scene ($timeout.Outcome -ceq 'Timeout' -and $timeout.NextEffect -ceq 'Unknown') 'P4 timeout preserves unknown write effect'
+    $afterNext=Step-ExecutionFixture $writeNext NextResult @{Success=$true;NextVerified=$true;NextGuid=$a}
+    Assert-Scene ($afterNext.Stage -ceq 'AfterNext' -and $afterNext.NextEffect -ceq 'Verified' -and $afterNext.PowerEffect -ceq 'NotStarted') 'P4 owner result requires independent post-write observation'
+    $newObs=New-ExecutionFixture $one $b $a;$newObs.WriterToken='next-writer';$newObs.OriginToken='next-origin'
+    Assert-Scene ((Step-ExecutionFixture $afterNext Observation @{Observation=$newObs;OwnWriterVerified=$false}).Outcome -ceq 'WriterChanged') 'P4 unknown writer delta blocks'
+    $final=Step-ExecutionFixture $afterNext Observation @{Observation=$newObs;OwnWriterVerified=$true}
+    Assert-Scene ($final.Stage -ceq 'FinalRead' -and $final.PowerEffect -ceq 'NotStarted') 'P4 first post-write proof cannot dispatch'
+    $changed=New-ExecutionFixture $one $b $a;$changed.WriterToken='next-writer';$changed.OriginToken='external-origin'
+    Assert-Scene ((Step-ExecutionFixture $final Observation @{Observation=$changed}).Outcome -ceq 'WriterChanged') 'P4 origin drift immediately before dispatch blocks'
+    $changed=New-ExecutionFixture $one $a $a;$changed.WriterToken='next-writer';$changed.OriginToken='next-origin'
+    Assert-Scene ((Step-ExecutionFixture $final Observation @{Observation=$changed}).Outcome -ceq 'EvidenceChanged') 'P4 keep-default drift blocks final dispatch'
+    $changed=New-ExecutionFixture $one $b $b;$changed.WriterToken='next-writer';$changed.OriginToken='next-origin'
+    Assert-Scene ((Step-ExecutionFixture $final Observation @{Observation=$changed}).Outcome -ceq 'NextMismatch') 'P4 exact next target mismatch blocks'
+    $dispatch=Step-ExecutionFixture $final Observation @{Observation=$newObs}
+    Assert-Scene ($dispatch.Stage -ceq 'Dispatch' -and $dispatch.PowerEffect -ceq 'Unknown' -and $dispatch.Consent) 'P4 final independent matching proof yields only dispatch intent'
+    $requested=Step-ExecutionFixture $dispatch PowerResult @{Accepted=$true}
+    Assert-Scene ($requested.Outcome -ceq 'PowerRequested' -and $requested.PowerEffect -ceq 'Requested' -and -not $requested.Consent) 'P4 power request accepted is not boot success'
+    Assert-Scene ((Step-ExecutionFixture $requested Observation @{Observation=$newObs}).Stage -ceq 'Terminal') 'P4 terminal cannot be revived'
+    $unknown=Step-ExecutionFixture $dispatch PowerResult @{Accepted=$false}
+    Assert-Scene ($unknown.Outcome -ceq 'PowerUnknown' -and $unknown.PowerEffect -ceq 'Unknown') 'P4 unsuccessful dispatch never retries'
+    $obsTwo=New-ExecutionFixture $two $a $a
+    $twoAttempt=New-ExecutionFixtureAttempt $two $obsTwo
+    $twoConsent=Step-ExecutionFixture $twoAttempt Consent @{Accepted=$true;PlanJson=$twoAttempt.PlanJson}
+    $defaultWrite=Step-ExecutionFixture $twoConsent Observation @{Observation=$obsTwo}
+    Assert-Scene ($defaultWrite.Stage -ceq 'DefaultWrite' -and $defaultWrite.DefaultEffect -ceq 'Unknown' -and $defaultWrite.NextEffect -ceq 'Unknown') 'P4 default write may also affect next boot'
+    $partial=Step-ExecutionFixture $defaultWrite DefaultResult @{Success=$false;DefaultVerified=$true;DefaultGuid=$b;NextVerified=$false}
+    Assert-Scene ($partial.Outcome -ceq 'DefaultFailed' -and $partial.DefaultEffect -ceq 'Verified' -and $partial.NextEffect -ceq 'Unknown') 'P4 partial default outcome preserves verified effect and blocks next write'
+    $defaultDone=Step-ExecutionFixture $defaultWrite DefaultResult @{Success=$true;DefaultVerified=$true;DefaultGuid=$b;NextVerified=$true;NextGuid=$b}
+    Assert-Scene ($defaultDone.Stage -ceq 'AfterDefault' -and $defaultDone.ExpectedNextGuid -ceq $b) 'P4 default synchronization readback retained, not replaced by intended next'
+    $afterDefaultObs=New-ExecutionFixture $two $b $b;$afterDefaultObs.WriterToken='default-writer';$afterDefaultObs.OriginToken='default-origin'
+    $nextWrite=Step-ExecutionFixture $defaultDone Observation @{Observation=$afterDefaultObs;OwnWriterVerified=$true}
+    Assert-Scene ($nextWrite.Stage -ceq 'NextWrite' -and $nextWrite.DefaultEffect -ceq 'Verified') 'P4 explicit next write follows verified default and independent read'
+    $cancelPending=Step-ExecutionFixture $defaultWrite Cancel
+    Assert-Scene ($cancelPending.Stage -ceq 'DefaultWrite' -and $cancelPending.CancelRequested -and $cancelPending.DefaultEffect -ceq 'Unknown') 'P4 cancellation during writer does not claim rollback'
+    $cancelRead=Step-ExecutionFixture $cancelPending DefaultResult @{Success=$true;DefaultVerified=$true;DefaultGuid=$b;NextVerified=$true;NextGuid=$b}
+    $cancelDone=Step-ExecutionFixture $cancelRead Observation @{Observation=$afterDefaultObs;OwnWriterVerified=$true}
+    Assert-Scene ($cancelDone.Outcome -ceq 'Cancelled' -and $cancelDone.DefaultEffect -ceq 'Verified' -and $cancelDone.PowerEffect -ceq 'NotStarted') 'P4 cancellation stops progression at safe verified boundary'
+    $same=New-ExecutionFixture $two $b $a
+    $sameAttempt=New-ExecutionFixtureAttempt $two $same
+    $sameConsent=Step-ExecutionFixture $sameAttempt Consent @{Accepted=$true;PlanJson=$sameAttempt.PlanJson}
+    Assert-Scene ((Step-ExecutionFixture $sameConsent Observation @{Observation=$same}).Stage -ceq 'NextWrite') 'P4 already-matching default does not write'
+    $shutdown=New-LocalSceneRecord -Name 'Shutdown' -Icon none -DefaultIntent KeepUnchanged -NextTarget $a -PowerAction Shutdown
+    $shutdownObs=New-ExecutionFixture $shutdown $null $b
+    $shutdownAttempt=New-ExecutionFixtureAttempt $shutdown $shutdownObs
+    Assert-Scene (($shutdownAttempt.PlanJson | ConvertFrom-Json).Record.powerAction -ceq 'Shutdown') 'P4 exact shutdown action is bound to the immutable plan'
+    $bad=New-ExecutionFixture $one $b $b;$bad.Verified='true'
+    Assert-Scene (Reject {New-SceneExecutionPlanCore $one $bad $clock}) 'P4 nonboolean protected proof fails closed'
+    $bad=New-ExecutionFixture $one $b $b;$bad.EntriesUtc=$clock.AddSeconds(1)
+    Assert-Scene (Reject {New-SceneExecutionPlanCore $one $bad $clock}) 'P4 future inventory observation fails closed'
+    # Writer provenance delta and journal recovery contracts.
+    $writerA='LenovoBootSelector-Set-aaaaaaaa111111111111111111111111'
+    $writerB='LenovoBootSelector-Default-Restore'
+    $before="${writerA}:100:0|${writerB}:50:0"
+    $after="${writerA}:101:0|${writerB}:50:0"
+    Assert-Scene (Test-SceneExecutionWriterDeltaCore $before $after $writerA) 'P4 exact expected writer advances successfully'
+    Assert-Scene (-not (Test-SceneExecutionWriterDeltaCore $before $before $writerA)) 'P4 prior writer success cannot authorize new attempt'
+    Assert-Scene (-not (Test-SceneExecutionWriterDeltaCore $before "${writerA}:101:0|${writerB}:51:0" $writerA)) 'P4 delayed Default Restore blocks'
+    Assert-Scene (-not (Test-SceneExecutionWriterDeltaCore $before "${writerA}:101:1|${writerB}:50:0" $writerA)) 'P4 failed scheduled writer cannot authorize progression'
+    Assert-Scene (-not (Test-SceneExecutionWriterDeltaCore $before "${writerA}:101:0|${writerA}:102:0" $writerA)) 'P4 ambiguous writer inventory fails closed'
+    $usb=[pscustomobject]@{Number=1;Model='Test';SerialNumber='serial-one';Path='path-one';BusType='USB';PartitionStyle='GPT';IsBootCandidate=$true;HasEfiSystemPartition=$true;HasActiveFatPartition=$false}
+    $storage=[pscustomobject]@{UsbResolution='Candidate';UsbBootCandidates=@($usb);UsbDisks=@($usb,[pscustomobject]@{Number=2})}
+    $usbToken=Get-SceneExecutionStorageTokenCore $storage $true
+    Assert-Scene ($usbToken -and (Get-SceneExecutionStorageTokenCore $storage $false) -ceq 'not-required') 'P4 one-of-many storage candidate evidence is local-only'
+    $usb.SerialNumber='serial-two'
+    Assert-Scene ((Get-SceneExecutionStorageTokenCore $storage $true) -cne $usbToken) 'P4 observable replacement changes storage binding'
+    $usb.SerialNumber='';$usb.Path=''
+    Assert-Scene (Reject {Get-SceneExecutionStorageTokenCore $storage $true}) 'P4 insufficient candidate identity fails closed'
+    $storage.UsbResolution='Ambiguous'
+    Assert-Scene (Reject {Get-SceneExecutionStorageTokenCore $storage $true}) 'P4 ambiguous USB cannot authorize execution'
+    $journalPath=Join-Path $dir 'scene-execution.json'
+    $missing=Get-SceneExecutionJournalContext $journalPath
+    Assert-Scene ($missing.Status -ceq 'Missing' -and -not $missing.RecoveryRequired) 'P4 no journal does not fabricate recovery'
+    $token=Save-SceneExecutionJournal $journalPath $missing.Token $defaultWrite Restart
+    $recovery=Get-SceneExecutionJournalContext $journalPath
+    Assert-Scene ($recovery.Token -ceq $token -and $recovery.RecoveryRequired -and $recovery.Record.defaultEffect -ceq 'Unknown' -and $recovery.Record.nextEffect -ceq 'Unknown') 'P4 crash before worker result preserves possible effects'
+    Assert-Scene (-not (Read-PreferencesFileSnapshot $journalPath).Text.Contains($a) -and -not (Read-PreferencesFileSnapshot $journalPath).Text.Contains('PlanJson')) 'P4 journal does not persist executable intent'
+    Assert-Scene (Reject {Save-SceneExecutionJournal $journalPath $missing.Token $defaultWrite Restart}) 'P4 stale journal cannot be overwritten'
+    $ack=Complete-SceneExecutionJournalAcknowledgement $journalPath $recovery
+    Assert-Scene ($ack.Record.acknowledged -and -not $ack.RecoveryRequired -and $ack.Record.defaultEffect -ceq 'Unknown') 'P4 explicit acknowledgement does not pretend rollback or resume'
+    Assert-Scene (Reject {Complete-SceneExecutionJournalAcknowledgement $journalPath $recovery}) 'P4 stale recovery acknowledgement rejected'
+    $token=Save-SceneExecutionJournal $journalPath $ack.Token $requested Restart
+    Assert-Scene ((Get-SceneExecutionJournalContext $journalPath).RecoveryRequired -and (Get-SceneExecutionJournalContext $journalPath).Record.powerEffect -ceq 'Requested') 'P4 accepted power request never claims boot success'
+    [IO.File]::WriteAllText($journalPath,'{"stage":"Dispatch"}')
+    Assert-Scene ((Get-SceneExecutionJournalContext $journalPath).Status -ceq 'Invalid' -and (Get-SceneExecutionJournalContext $journalPath).RecoveryRequired) 'P4 corrupt journal blocks execution without auto repair'
+
+    # Actual protected restart readback plus the Part 4 observation adapter.
+    # Only scheduler/default/current-entry providers are fixture backed.
+    function Get-RestartOriginStamp { return 'fixture-origin' }
+    function Get-EntryByGuid { param([string]$Guid) return @($script:CurrentEntries | Where-Object {$_.Guid -ceq $Guid})[0] }
+    $script:FixtureDefaultGuid=$a;$script:FixtureWriterDrift=$false;$script:FixtureDefaultDrift=$false
+    $script:FixtureWriterReads=0;$script:FixtureDefaultReads=0
+    $script:CurrentEntries=@([pscustomobject]@{Guid=$a;Hidden=$true},[pscustomobject]@{Guid=$b})
+    [IO.File]::WriteAllText($script:TaskBrokerMetadataPath,$metaText)
+    [IO.File]::WriteAllText($managerPath,$managerText)
+    [IO.File]::WriteAllText($entriesPath,$entriesText)
+    function New-ExecutionReadbackFixture($entryText=$entriesText,$orderText=$managerText) {
+        $started=[datetime]::UtcNow.AddSeconds(-2)
+        $written=$started.AddMilliseconds(500)
+        $observed=$written.AddMilliseconds(500)
+        [IO.File]::WriteAllText($managerPath,$orderText)
+        [IO.File]::WriteAllText($entriesPath,$entryText)
+        [IO.File]::SetLastWriteTimeUtc($managerPath,$written)
+        [IO.File]::SetLastWriteTimeUtc($entriesPath,$written)
+        $context=[pscustomobject]@{StartedUtc=$started;Baseline=[pscustomobject]@{ManagerWriteUtc=$started.AddSeconds(-1);EntriesWriteUtc=$started.AddSeconds(-1)}}
+        $result=[pscustomobject]@{
+            Success=$true;RestartVerified=$true;Stage='complete'
+            EntriesObservedUtc=$observed.ToString('o');ManagerObservedUtc=$observed.ToString('o')
+            EntriesObservedHash=Get-SystemStatusObservationHash $entryText
+            ManagerObservedHash=Get-SystemStatusObservationHash $orderText
+            RestartOriginStamp='fixture-origin';RestartWriterFingerprint='stable'
+            StorageContext=$null;StorageObservedUtc=$null
+        }
+        [pscustomobject]@{Context=$context;Result=$result}
+    }
+    $f=New-ExecutionReadbackFixture
+    $e=Get-RestartReadbackEvidence -Context $f.Context -Result $f.Result
+    $o=Get-SceneExecutionProtectedObservation -Record $one -LibraryToken 'actual-library' -Evidence $e -Result $f.Result -StartedUtc $f.Context.StartedUtc
+    Assert-Scene ($o.Verified -and $o.DefaultKind -ceq 'Value' -and $o.DefaultGuid -ceq $a -and $o.NextKind -ceq 'FirmwareOrder' -and $o.StorageToken -ceq 'not-required') 'P4 actual existing restart verifier and adapter produce independent execution evidence'
+    Assert-Scene (Test-SceneExecutionProtectedObservationCurrent $o) 'P4 actual protected evidence is rechecked at handoff'
+    Assert-Scene ((New-SceneExecutionAttemptCore (New-SceneExecutionPlanCore $one $o ([datetime]::UtcNow)) ([guid]::NewGuid().ToString('N')) ([guid]::NewGuid().ToString('N')) ([datetime]::UtcNow)).Stage -ceq 'Confirm') 'P4 actual protected observation enters the pure confirmation state'
+    [IO.File]::WriteAllText($managerPath,$managerText+[Environment]::NewLine)
+    Assert-Scene (-not (Test-SceneExecutionProtectedObservationCurrent $o)) 'P4 changed actual manager content blocks handoff'
+    $f=New-ExecutionReadbackFixture
+    $e=Get-RestartReadbackEvidence -Context $f.Context -Result $f.Result
+    $f.Result.RestartWriterFingerprint='other'
+    Assert-Scene (Reject {Get-SceneExecutionProtectedObservation -Record $one -LibraryToken 'actual-library' -Evidence $e -Result $f.Result -StartedUtc $f.Context.StartedUtc}) 'P4 changed worker writer fingerprint fails adapter'
+    $f.Result.RestartWriterFingerprint='stable'
+    $o=Get-SceneExecutionProtectedObservation -Record $one -LibraryToken 'actual-library' -Evidence $e -Result $f.Result -StartedUtc $f.Context.StartedUtc
+    $script:FixtureDefaultGuid=$b
+    Assert-Scene (-not (Test-SceneExecutionProtectedObservationCurrent $o)) 'P4 changed protected default fails final handoff'
+    $script:FixtureDefaultGuid=$a
+    $f=New-ExecutionReadbackFixture ($entriesText+[Environment]::NewLine+"identifier $a")
+    $e=Get-RestartReadbackEvidence -Context $f.Context -Result $f.Result
+    Assert-Scene (Reject {Get-SceneExecutionProtectedObservation -Record $one -LibraryToken 'actual-library' -Evidence $e -Result $f.Result -StartedUtc $f.Context.StartedUtc}) 'P4 duplicate inventory identity fails execution adapter'
+    $f=New-ExecutionReadbackFixture $entriesText ($managerText.Replace("             $b",[string]::Empty))
+    $e=Get-RestartReadbackEvidence -Context $f.Context -Result $f.Result
+    Assert-Scene (Reject {Get-SceneExecutionProtectedObservation -Record $one -LibraryToken 'actual-library' -Evidence $e -Result $f.Result -StartedUtc $f.Context.StartedUtc}) 'P4 actual allowlist and firmware order drift fail adapter'
+    $f=New-ExecutionReadbackFixture $usbText
+    $e=Get-RestartReadbackEvidence -Context $f.Context -Result $f.Result
+    Assert-Scene (Reject {Get-SceneExecutionProtectedObservation -Record $one -LibraryToken 'actual-library' -Evidence $e -Result $f.Result -StartedUtc $f.Context.StartedUtc}) 'P4 actual generic USB target requires attempt-specific storage proof'
+    $usb.SerialNumber='serial-one';$usb.Path='path-one'
+    $storage.UsbResolution='Candidate'
+    $f.Result.StorageContext=$storage
+    $f.Result.StorageObservedUtc=$f.Context.StartedUtc.AddMilliseconds(250).ToString('o')
+    $usbObservation=Get-SceneExecutionProtectedObservation -Record $one -LibraryToken 'actual-library' -Evidence $e -Result $f.Result -StartedUtc $f.Context.StartedUtc
+    Assert-Scene ($usbObservation.StorageToken -ceq (Get-SceneExecutionStorageTokenCore $storage $true)) 'P4 actual adapter binds one-of-many USB candidate without physical mapping'
+    $f.Result.StorageObservedUtc=$f.Context.StartedUtc.AddSeconds(-1).ToString('o')
+    Assert-Scene (Reject {Get-SceneExecutionProtectedObservation -Record $one -LibraryToken 'actual-library' -Evidence $e -Result $f.Result -StartedUtc $f.Context.StartedUtc}) 'P4 storage evidence from before this attempt cannot authorize'
+
+    Write-Host "LBS286 SCENE LIBRARY TOTAL $script:passed/141"
+    if ($script:passed -ne 141) { exit 1 }
 } finally { [IO.Directory]::Delete($dir,$true) }

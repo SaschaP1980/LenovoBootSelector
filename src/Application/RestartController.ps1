@@ -22,6 +22,15 @@ function Get-RestartAdmissionBlocker {
     return ''
 }
 
+# One in-process reservation slot is shared by manual power requests and
+# the scene coordinator. This does not grant a privileged operation.
+function Try-ReservePowerActionContext {
+    param($Context)
+    if (-not $Context -or $script:RestartVerification) { return $false }
+    $script:RestartVerification=$Context
+    return $true
+}
+
 function Test-RestartAdmission {
     return (-not (Get-RestartAdmissionBlocker))
 }
@@ -138,7 +147,7 @@ function Start-RestartVerificationPhase {
     }
     $Context.ResultPath=Join-Path $script:TaskBrokerLocalDir ("runtime-restart-{0}.json" -f [guid]::NewGuid().ToString('N'))
     $Context.StartedUtc=[datetime]::UtcNow
-    $Context.Process=Start-BackgroundRefreshWorkerProcess -ScriptPath $script:ScriptPath -ResultPath $Context.ResultPath -RefreshStorage $false -RefreshFirmware $true -RuntimeSessionId $script:RuntimeSessionId -VerifyRestart
+    $Context.Process=Start-BackgroundRefreshWorkerProcess -ScriptPath $script:ScriptPath -ResultPath $Context.ResultPath -RefreshStorage ([bool]($Context.Kind -ceq 'Scene')) -RefreshFirmware $true -RuntimeSessionId $script:RuntimeSessionId -VerifyRestart
     $Context.Timer=New-BackgroundRefreshCompletionTimer -TickAction { Complete-RestartVerification }
     $Context.Timer.Start()
 }
@@ -171,7 +180,7 @@ function Start-VerifiedRestart {
     }
     $context.ExpectedGuid=$normalized
     $context.TargetName=Get-RestartIntentDisplayName -Guid $normalized
-    $script:RestartVerification=$context
+    if (-not (Try-ReservePowerActionContext -Context $context)) { return }
     try {
         $waiting=[bool]($script:BackgroundRefreshState -and (Test-BackgroundRefreshActive -State $script:BackgroundRefreshState))
         $context.Stage=if ($waiting) { 'waiting-refresh' } else { 'pre-confirmation' }
@@ -276,22 +285,79 @@ function Complete-RestartDispatch {
             }) -Level $(if ($code -eq 0) { 'info' } else { 'error' })
             if ($code -ne 0) { throw 'Windows power-action command returned failure.' }
             $Context.Stage='requested'
+            if ($Context.Kind -ceq 'Scene') {Set-SceneExecutionPowerResult -Context $Context -Accepted $true}
         }
         if (([datetime]::UtcNow-$Context.DispatchUtc).TotalSeconds -ge 30) {
             Write-RestartVerificationEvent -Context $Context -Outcome $(if ($Context.Action -eq 'Shutdown') { 'shutdown-outcome-unconfirmed' } else { 'restart-outcome-unconfirmed' }) -Success $false -Dispatched $true
+            if ($Context.Kind -ceq 'Scene') {
+                Set-SceneExecutionPowerResult -Context $Context -Accepted $false
+                Finish-SceneExecution $Context
+                return
+            }
             Stop-RestartVerification
             Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'OutcomeUnknown') -Message (Get-PowerActionLocalizedString -Context $Context -Suffix 'OutcomeMessage') -Kind Warning
         }
     } catch {
         Write-RestartVerificationEvent -Context $Context -Outcome 'dispatch-failed' -Success $false -Dispatched $true -Failure $_
+        if ($Context.Kind -ceq 'Scene') {
+            Set-SceneExecutionPowerResult -Context $Context -Accepted $false
+            Finish-SceneExecution $Context
+            return
+        }
         Stop-RestartVerification
         Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedHeading') -Message (Get-PowerActionLocalizedString -Context $Context -Suffix 'DispatchFailed') -Kind Error
     }
 }
 
+# Shared final power-dispatch boundary. Only an exact, confirmed live
+# reservation with a retired read worker and current matching readback enters.
+# Scene orchestration must qualify its additional evidence before using this owner.
+function Start-VerifiedPowerDispatch {
+    param($Context,$Evidence)
+    if (-not $Context -or -not [object]::ReferenceEquals($script:RestartVerification,$Context) -or
+        $Context.Stage -cne 'post-confirmation' -or $Context.Confirmed -isnot [bool] -or -not $Context.Confirmed -or
+        $Context.Process -or $Context.Timer -or $Context.ResultPath -or -not $Evidence -or
+        [string]$Evidence.Guid -cne [string]$Context.ExpectedGuid -or
+        (-not $Context.ExpectedGuid -and $Context.ConfirmedOrder -cne ($Evidence.DisplayOrder -join '|'))) {
+        throw 'Final power dispatch lacks matching confirmed reservation.'
+    }
+    if ($Context.Kind -ceq 'Scene' -and -not (Test-SceneFinalDispatchCurrent -Context $Context -Evidence $Evidence)) {throw 'Scene final evidence changed.'}
+    $age=([datetime]::UtcNow-([datetime]$Evidence.ObservedUtc).ToUniversalTime()).TotalSeconds
+    if ($age -lt 0 -or $age -gt 5 -or (Get-RestartOriginStamp) -cne $Evidence.OriginStamp) {
+        throw 'Final evidence changed or expired before dispatch.'
+    }
+    # The final evidence is already bound to this attempt and the captured
+    # intent. Do not refresh/repaint or ask for another confirmation here.
+    $context.Stage='dispatching'
+    $context.DispatchUtc=[datetime]::UtcNow
+    try {
+        $context.Process=switch ($context.Action) {
+            'Restart' { Invoke-RestartDispatch }
+            'Shutdown' { Invoke-ShutdownDispatch }
+            default { throw 'Invalid power-action identity.' }
+        }
+    } catch {
+        Write-RestartVerificationEvent -Context $context -Outcome 'dispatch-not-started' -Success $false -Evidence $evidence -Failure $_
+        if ($context.Kind -ceq 'Scene') {
+            Set-SceneExecutionPowerResult -Context $context -Accepted $false
+            Finish-SceneExecution $context
+            return
+        }
+        Stop-RestartVerification
+        Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedHeading') -Message (Get-PowerActionLocalizedString -Context $Context -Suffix 'DispatchFailed') -Kind Error
+        return
+    }
+    Write-RestartVerificationEvent -Context $context -Outcome $(if ($context.Action -eq 'Shutdown') { 'shutdown-requested' } else { 'restart-requested' }) -Success $true -Evidence $evidence -Dispatched $true
+    $context.Timer=New-BackgroundRefreshCompletionTimer -TickAction { Complete-RestartVerification }
+    $context.Timer.Start()
+    Update-RestartTargetUi
+    if ($context.Kind -ceq 'Scene') {Update-SceneExecutionProgress -Context $context}
+}
+
 function Complete-RestartVerification {
     $context=$script:RestartVerification
     if (-not $context) { return }
+    if ($context.Kind -ceq 'Scene' -and $context.Stage -cnotin @('dispatching','requested')) {Complete-SceneExecution -Context $context;return}
     if ($context.Stage -eq 'waiting-refresh') {
         # Existing timer bounds only the reservation. Never kill the ordinary
         # refresh or start a competing firmware read on timeout.
@@ -348,28 +414,7 @@ function Complete-RestartVerification {
             Start-RestartVerificationPhase -Context $context -Stage 'post-confirmation'
             return
         }
-        if (-not $context.Confirmed) { throw 'Final verification lacks confirmation.' }
-        if (([datetime]::UtcNow-$evidence.ObservedUtc).TotalSeconds -gt 5 -or (Get-RestartOriginStamp) -cne $evidence.OriginStamp) { throw 'Final evidence changed or expired before dispatch.' }
-        # The final evidence is already bound to this attempt and the captured
-        # intent. Do not refresh/repaint or ask for another confirmation here.
-        $context.Stage='dispatching'
-        $context.DispatchUtc=[datetime]::UtcNow
-        try {
-            $context.Process=switch ($context.Action) {
-                'Restart' { Invoke-RestartDispatch }
-                'Shutdown' { Invoke-ShutdownDispatch }
-                default { throw 'Invalid power-action identity.' }
-            }
-        } catch {
-            Write-RestartVerificationEvent -Context $context -Outcome 'dispatch-not-started' -Success $false -Evidence $evidence -Failure $_
-            Stop-RestartVerification
-            Show-LenovoNoticeDialog -Title (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedTitle') -Heading (Get-PowerActionLocalizedString -Context $Context -Suffix 'FailedHeading') -Message (Get-PowerActionLocalizedString -Context $Context -Suffix 'DispatchFailed') -Kind Error
-            return
-        }
-        Write-RestartVerificationEvent -Context $context -Outcome $(if ($context.Action -eq 'Shutdown') { 'shutdown-requested' } else { 'restart-requested' }) -Success $true -Evidence $evidence -Dispatched $true
-        $context.Timer=New-BackgroundRefreshCompletionTimer -TickAction { Complete-RestartVerification }
-        $context.Timer.Start()
-        Update-RestartTargetUi
+        Start-VerifiedPowerDispatch -Context $context -Evidence $evidence
     } catch {
         if ($script:RestartVerification -and $script:RestartVerification.Id -eq $context.Id) {
             if ($context.Stage -eq 'dispatching') {
