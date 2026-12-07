@@ -57,7 +57,8 @@ function Start-BootNextSelectionWorkerProcess {
         $script:MockNext=$Guid;$script:NextStamp++;$script:Origin='origin-'+$script:NextStamp
         $script:Order+='next'
     }
-    [IO.File]::WriteAllText($ResultPath,(@{Success=$true;Guid=$Guid}|ConvertTo-Json -Compress))
+    $success=-not ($script:CoordinatorMode -and ($script:FailNext -eq $script:NextStarts -or $script:FailNext -eq -2))
+    [IO.File]::WriteAllText($ResultPath,(@{Success=$success;Guid=$Guid}|ConvertTo-Json -Compress))
     return (New-FakeProcess)
 }
 function Start-DefaultTargetWorkerProcess {
@@ -67,7 +68,8 @@ function Start-DefaultTargetWorkerProcess {
     if($script:CoordinatorMode){
         $script:MockDefault=$Guid;$script:MockNext=$Guid;$script:DefaultStamp++;$script:Order+='default'
     }
-    [IO.File]::WriteAllText($ResultPath,(@{Success=$true;Operation='set';RequestedGuid=$Guid;NextVerified=$true;NextGuid=$script:MockNext;NextObservedUtc=[datetime]::UtcNow.ToString('o');NextObservedHash='fixture-hash'}|ConvertTo-Json -Compress))
+    $success=-not ($script:CoordinatorMode -and $script:FailDefault -eq $script:DefaultStarts)
+    [IO.File]::WriteAllText($ResultPath,(@{Success=$success;Operation='set';RequestedGuid=$Guid;NextVerified=$success;NextGuid=$script:MockNext;NextObservedUtc=[datetime]::UtcNow.ToString('o');NextObservedHash='fixture-hash'}|ConvertTo-Json -Compress))
     return (New-FakeProcess)
 }
 function Refresh-EffectiveNextBootState {$script:SelectedGuid=$script:MockNext;$script:NextBootFirmwareReadVerified=$true;return $script:SelectedGuid}
@@ -146,9 +148,11 @@ try {
     $rejected=$false;try {[void](New-SceneWriterPhase $ctx $obs)}catch{$rejected=$true}
     Assert-Binding $rejected 'Completed phase cannot be replaced or relaunched before progression'
     Stop-RestartVerification -Shutdown
-    Assert-Binding (-not $script:RestartVerification -and -not (New-SceneExecutionReservation $consent $library $journal)) 'Unacknowledged interrupted journal prevents new reservation'
-    $ack=Complete-SceneExecutionJournalAcknowledgement $journal (Get-SceneExecutionJournalContext $journal)
-    Assert-Binding ($ack.Record.acknowledged -and -not $ack.RecoveryRequired) 'Read-only recovery acknowledgement clears admission blocker only'
+    Assert-Binding (-not $script:RestartVerification -and -not (New-SceneExecutionReservation $consent $library $journal)) 'Interrupted journal requires exact snapshot binding for new reservation'
+    $prior=Get-SceneExecutionJournalContext $journal
+    $reserved=New-SceneExecutionReservation $consent $library $journal -ExpectedJournalToken $prior.Token
+    Assert-Binding ($reserved -and (Get-SceneExecutionJournalContext $journal).Token -ceq $prior.Token) 'UX64 exact prior token permits fresh revalidation without changing prior journal'
+    Stop-RestartVerification -Shutdown
     $edit=New-LocalSceneRecord -Name 'Edited' -Icon none -DefaultIntent KeepUnchanged -NextTarget $a -Id $record.id
     [void](Complete-SceneLibraryChange -Path $library -Context $saved -Operation Edit -Id $record.id -Record $edit)
     Assert-Binding (-not (New-SceneExecutionReservation $consent $library $journal)) 'Changed local record invalidates old confirmation'
@@ -211,7 +215,7 @@ try {
     function Update-TaskBrokerUiState {param([switch]$Fast) return $true}
     function Update-SceneExecutionProgress {
         param($Context)
-        if($Context.SceneReadPhaseStage -cne 'Recovery' -and -not [object]::ReferenceEquals($Context.SceneProgress,$script:SceneSurface)){throw 'Scene surface replaced'}
+        if(-not [object]::ReferenceEquals($Context.SceneProgress,$script:SceneSurface)){throw 'Scene surface replaced'}
     }
     function Close-SceneExecutionProgress {param($Context) $Context.SceneProgress=$null}
     function Show-SceneExecutionOutcome {param($Context,$Event) $script:LastOutcome=$Context.SceneState;$script:OutcomeEvent=$Event}
@@ -232,7 +236,9 @@ try {
         if(-not $RefreshStorage -or -not $RefreshFirmware -or -not $VerifyRestart){throw 'Read not protected'}
         $script:Reads++;$script:Order+='read'
         [IO.File]::WriteAllText($ResultPath,'{"RestartWriterFingerprint":"recovery-writer"}')
-        return (New-FakeProcess)
+        $p=New-FakeProcess
+        if($script:FailReadExit -eq $script:Reads -or $script:FailReadExit -eq -2){$p.ExitCode=1}
+        return $p
     }
     function Read-BackgroundRefreshResultText {param($Path) return [IO.File]::ReadAllText($Path)}
     function Get-RestartReadbackEvidence {
@@ -263,18 +269,20 @@ try {
     function Invoke-ShutdownDispatch {
         $script:PowerStarts++;$script:PowerAction='Shutdown';$script:Order+='power';return (New-FakeProcess)
     }
-    function Reset-Coordinator($record,$beforeDefault,$beforeNext,[bool]$accept=$true,[bool]$early=$true) {
+    function Reset-Coordinator($record,$beforeDefault,$beforeNext,[bool]$accept=$true,[bool]$early=$true,[string]$priorJournal='') {
         $script:CoordinatorMode=$true
         $script:SceneDiagnostics=@()
         $script:Accept=$accept;$script:EarlyConsent=$early;$script:Presentations=0;$script:SceneSurface=[pscustomobject]@{Id='surface'};$script:NextStarts=0;$script:DefaultStarts=0
         $script:PowerStarts=0;$script:PowerAction='';$script:Reads=0;$script:Order=@();$script:LastOutcome=$null;$script:OutcomeEvent=''
         $script:MockDefault=$beforeDefault;$script:MockNext=$beforeNext;$script:DefaultGuid=$beforeDefault;$script:SelectedGuid=$beforeNext
         $script:DefaultStamp=100;$script:NextStamp=100;$script:RestoreStamp=100;$script:Origin='origin-100'
+        $script:FailNext=-1;$script:FailDefault=-1;$script:FailReadExit=-1
         $script:ReadFailure=-1;$script:ReadDrift=-1;$script:ProtectedCurrent=$true;$script:NextBootFirmwareReadVerified=$true
         $lp=Join-Path $dir (([guid]::NewGuid().ToString('N'))+'.json')
         $jp=Join-Path $dir (([guid]::NewGuid().ToString('N'))+'.journal.json')
         $saved=Complete-SceneLibraryChange -Path $lp -Context (Get-SceneLibraryContext $lp) -Operation Create -Record $record
         $script:FixtureJournal=$jp
+        if($priorJournal){[IO.File]::WriteAllText($jp,$priorJournal)}
         return (Start-SceneExecution -LibraryPath $lp -LibraryToken $saved.Token -Id $record.id -JournalPath $jp)
     }
     function Complete-CoordinatorTick {
@@ -303,7 +311,7 @@ try {
     Assert-Binding ($script:Presentations -eq 1 -and $script:Reads -eq 2 -and $script:NextStarts -eq 0 -and $script:RestartVerification.Confirmed -and $script:RestartVerification.ScenePlanJson -ceq $script:RestartVerification.SceneState.PlanJson -and [object]::ReferenceEquals($script:RestartVerification.SceneProgress,$script:SceneSurface)) 'UX53-55 consent binds exact plan and independent revalidation on the same surface'
     Drive-Coordinator
     Assert-Binding ($script:PowerStarts -eq 1 -and $script:PowerAction -ceq 'Restart' -and ($script:Order -join ',') -ceq 'read,read,next,read,read,power') 'Keep default end-to-end ordering with one fixed dispatch'
-    Assert-Binding ($script:LastOutcome.Outcome -ceq 'PowerRequested' -and $script:LastOutcome.DefaultEffect -ceq 'Unchanged' -and (Get-SceneExecutionJournalContext $script:FixtureJournal).RecoveryRequired) 'Power request journal records observed effects without boot success'
+    Assert-Binding ($script:LastOutcome.Outcome -ceq 'PowerRequested' -and $script:LastOutcome.DefaultEffect -ceq 'Unchanged' -and -not (Get-SceneExecutionJournalContext $script:FixtureJournal).RecoveryRequired) 'UX63 completed power request journal does not require user recovery'
     $journalAttempt=(Get-SceneExecutionJournalContext $script:FixtureJournal).Record.attemptId
     $prepare=@($script:SceneDiagnostics|Where-Object {$_.Event -ceq 'SCENE_EXECUTION' -and $_.Stage -ceq 'Prepare'})
     $confirm=@($script:SceneDiagnostics|Where-Object {$_.Event -ceq 'SCENE_EXECUTION' -and $_.Stage -ceq 'Confirm'})
@@ -392,31 +400,65 @@ try {
     Drive-Coordinator
     Assert-Binding ($script:DefaultStarts -eq 1 -and $script:NextStarts -eq 1 -and $script:PowerStarts -eq 0 -and $script:LastOutcome.DefaultEffect -ceq 'Verified' -and $script:LastOutcome.NextEffect -ceq 'Verified') 'Lost final evidence cannot dispatch and retains known effects'
 
-    # Recover the interrupted journal from the final-read failure. No plan is
-    # loaded or reconstructed; only current protected state is observed.
-    function Read-SceneProtectedPlanningObservation {
-        param($ManagerHash,$EntriesHash)
-        [pscustomobject]@{WriterFingerprint='recovery-writer';OriginStamp=$script:Origin;DefaultKind='configured';DefaultGuid=$script:MockDefault;AllowedGuids=@($a,$b)}
-    }
-    function Confirm-SceneRecoveryInspection {
-        param($Context,$Evidence,$Proof)
-        $script:RecoveryCalls++
-        $script:RecoveryObserved=($Evidence.Guid -ceq $a -and $Proof.DefaultGuid -ceq $b)
-        return $script:RecoveryAccept
-    }
-    function Update-SceneRecoveryPresentation {}
-    $script:ReadFailure=-1;$script:RecoveryCalls=0;$script:RecoveryAccept=$false;$script:RecoveryObserved=$false
-    $beforeWrites=$script:DefaultStarts+$script:NextStarts+$script:PowerStarts
-    Assert-Binding (Start-SceneRecoveryInspection -JournalPath $script:FixtureJournal) 'Recovery starts independent protected read without executable plan'
-    Assert-Binding (-not $script:RestartVerification.SceneState -and -not (Start-SceneRecoveryInspection -JournalPath $script:FixtureJournal)) 'Recovery retains one exclusive read-only reservation'
+    # A previous attempt is evidence only. No UI acknowledgement, no replay.
+    $priorText=(Read-PreferencesFileSnapshot $script:FixtureJournal).Text
+    Assert-Binding (Reset-Coordinator $record $a $a $false $false $priorText) 'UX64 interrupted journal admits a new scene without review'
     Complete-CoordinatorTick
-    Assert-Binding ($script:RecoveryCalls -eq 1 -and $script:RecoveryObserved -and (Get-SceneExecutionJournalContext $script:FixtureJournal).RecoveryRequired) 'Dismissed recovery leaves historical journal unacknowledged'
-    $script:RecoveryAccept=$true
-    Assert-Binding (Start-SceneRecoveryInspection -JournalPath $script:FixtureJournal) 'Explicit recovery review can be repeated without mutation'
-    Complete-CoordinatorTick
-    Assert-Binding ($script:RecoveryCalls -eq 2 -and -not (Get-SceneExecutionJournalContext $script:FixtureJournal).RecoveryRequired -and ($script:DefaultStarts+$script:NextStarts+$script:PowerStarts) -eq $beforeWrites) 'Acknowledgement records review only, no write or power action'
-    Write-Host "LBS286 SCENE BINDING TOTAL $script:checks/79"
-    if ($script:checks -ne 79) {throw "Unexpected binding total: $script:checks"}
+    Assert-Binding ((Read-PreferencesFileSnapshot $script:FixtureJournal).Text -ceq $priorText -and $script:PowerStarts -eq 0 -and $script:NextStarts -eq 0) 'UX64 preparation never alters old journal or firmware before consent'
+    Request-SceneExecutionCancellation
+    Assert-Binding ((Read-PreferencesFileSnapshot $script:FixtureJournal).Text -ceq $priorText -and -not $script:RestartVerification) 'UX64 cancel preserves prior evidence'
+    Assert-Binding (Reset-Coordinator $record $a $a $true $true $priorText) 'UX64 new confirmed scene automatically reconciles old journal'
+    Drive-Coordinator
+    Assert-Binding ($script:PowerStarts -eq 1 -and $script:Presentations -eq 1 -and -not (Get-SceneExecutionJournalContext $script:FixtureJournal).RecoveryRequired -and @($script:SceneDiagnostics|Where-Object {$_.Stage -ceq 'JournalReconciled'}).Count -eq 1) 'UX64 old journal superseded only on verified new execution'
+    $invalid='{"stage":"Dispatch"}'
+    Assert-Binding (Reset-Coordinator $record $a $a $true $true $invalid) 'UX64 readable malformed historical journal admits fresh preparation'
+    Drive-Coordinator
+    Assert-Binding ($script:PowerStarts -eq 1 -and (Get-SceneExecutionJournalContext $script:FixtureJournal).Status -ceq 'Loaded' -and @($script:SceneDiagnostics|Where-Object {$_.Stage -ceq 'JournalReconciled' -and $_.Data.reason -ceq 'invalid-journal-replaced-after-proof'}).Count -eq 1) 'UX64 corrupt readable journal replaced after proof, not replayed'
+    Assert-Binding (Reset-Coordinator $record $a $a $true $true $priorText) 'UX64 changing journal case admitted'
+    [IO.File]::WriteAllText($script:FixtureJournal,$invalid)
+    Drive-Coordinator
+    Assert-Binding ($script:PowerStarts -eq 0 -and $script:NextStarts -eq 0 -and $script:DefaultStarts -eq 0 -and (Read-PreferencesFileSnapshot $script:FixtureJournal).Text -ceq $invalid) 'UX64 stale prior token cannot overwrite changed journal'
+    Assert-Binding (Reset-Coordinator $record $a $a $true $true $priorText) 'UX64 failed revalidation case admitted'
+    $script:ReadFailure=2
+    Drive-Coordinator
+    Assert-Binding ($script:PowerStarts -eq 0 -and $script:DefaultStarts -eq 0 -and (Read-PreferencesFileSnapshot $script:FixtureJournal).Text -ceq $priorText) 'UX64 failed revalidation retains historical journal'
+    Assert-Binding (Reset-Coordinator $record $a $a) 'UX65 transient read failure case admitted'
+    $script:FailReadExit=2
+    Drive-Coordinator
+    Assert-Binding ($script:PowerStarts -eq 1 -and $script:Presentations -eq 1 -and @($script:SceneDiagnostics|Where-Object {$_.Stage -ceq 'ReadRetry'}).Count -eq 1) 'UX65 exited read failure is retried once on same surface'
+    Assert-Binding (Reset-Coordinator $record $a $a) 'UX65 persistent read failure case admitted'
+    $script:FailReadExit=-2
+    Drive-Coordinator
+    # Reset already started the successful first preparation worker before fault injection.
+    Write-Host ('UX65 persistent read fixture: reads={0}; default={1}; next={2}; power={3}' -f $script:Reads,$script:DefaultStarts,$script:NextStarts,$script:PowerStarts)
+    Assert-Binding ($script:Reads -eq 3 -and $script:PowerStarts -eq 0 -and $script:NextStarts -eq 0 -and $script:DefaultStarts -eq 0 -and @($script:SceneDiagnostics|Where-Object {$_.Stage -ceq 'ReadRetry'}).Count -eq 1) 'UX65 repeated read failure stops at bounded retry'
+    Assert-Binding (Reset-Coordinator $record $a $a) 'UX65 failed default result case admitted'
+    $script:FailDefault=1
+    Drive-Coordinator
+    Assert-Binding ($script:PowerStarts -eq 1 -and $script:Presentations -eq 1 -and $script:DefaultStarts -eq 1 -and $script:NextStarts -eq 1 -and @($script:SceneDiagnostics|Where-Object {$_.Stage -ceq 'RepairAdmitted'}).Count -eq 1) 'UX65 fresh proof of matching default avoids repeating default writer'
+    $record=New-LocalSceneRecord -Name 'Keep repair' -Icon none -DefaultIntent KeepUnchanged -NextTarget $a
+    Assert-Binding (Reset-Coordinator $record $b $b) 'UX65 failed next result case admitted'
+    $script:FailNext=1
+    Drive-Coordinator
+    Assert-Binding ($script:PowerStarts -eq 1 -and $script:Presentations -eq 1 -and $script:DefaultStarts -eq 0 -and $script:NextStarts -eq 2 -and $script:MockDefault -ceq $b) 'UX65 next writer retry requires new plan and preserves default'
+    Assert-Binding (Reset-Coordinator $record $b $b) 'UX65 persistent next failure case admitted'
+    $script:FailNext=-2
+    Drive-Coordinator
+    Assert-Binding ($script:PowerStarts -eq 0 -and $script:NextStarts -eq 2 -and $script:DefaultStarts -eq 0 -and $script:LastOutcome.Outcome -ceq 'NextFailed') 'UX65 no third writer attempt and no power on repeated failure'
+    Assert-Binding (Reset-Coordinator $record $b $b) 'UX65 foreign writer case admitted'
+    $script:FailNext=1
+    Complete-CoordinatorTick;Complete-CoordinatorTick;Complete-CoordinatorTick
+    $script:RestoreStamp++
+    Drive-Coordinator
+    Assert-Binding ($script:PowerStarts -eq 0 -and $script:NextStarts -eq 1 -and $script:DefaultStarts -eq 0) 'UX65 unrelated writer change blocks automatic retry'
+    Assert-Binding (Reset-Coordinator $record $b $b) 'UX65 cancellation of reconciliation case admitted'
+    $script:FailNext=1
+    Complete-CoordinatorTick;Complete-CoordinatorTick;Complete-CoordinatorTick
+    Request-SceneExecutionCancellation
+    Drive-Coordinator
+    Assert-Binding ($script:PowerStarts -eq 0 -and $script:NextStarts -eq 1) 'UX65 cancellation while reconciling prevents retry and dispatch'
+    Write-Host "LBS286 SCENE BINDING TOTAL $script:checks/99"
+    if ($script:checks -ne 99) {throw "Unexpected binding total: $script:checks"}
 } finally {
     if ($script:BootNextPendingGuid) {Stop-BootNextSelectionWorker}
     if ($script:DefaultTargetChangePending) {Stop-DefaultTargetChangeWorker}

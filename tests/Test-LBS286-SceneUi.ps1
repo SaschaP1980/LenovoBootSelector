@@ -403,6 +403,14 @@ try {
     Assert-Ui ($mode.GetType().Name -ceq 'LenovoSceneActionButton' -and $mode.Glyph -ceq 'edit' -and $mode.Height -eq 28 -and $mode.FlatAppearance.BorderSize -eq 0 -and $mode.TabStop) 'UX36 native Edit is frameless icon text action'
     Assert-Ui ($review.GetType().Name -ceq 'LenovoSceneActionButton' -and $review.Glyph -ceq 'play' -and $review.Height -eq 28 -and $review.AccessibleDescription.Contains((Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'))) 'UX49 accessible Execute with play glyph'
     Assert-Ui (-not $viewport.Controls[0].Controls['ScenePreviewButton'] -and $review.Text -ceq (Get-LocalizedString -Key 'Scenes.Execute')) 'UX49 no separate Review action despite unknown cached evidence'
+    # Historical incomplete records never substitute a review action for Execute.
+    $journalPath=Get-SceneExecutionJournalPath
+    [IO.File]::WriteAllText($journalPath,'{"stage":"Dispatch"}')
+    $panel.Tag.Fingerprint=''
+    Update-SceneTiles -Panel $panel -Scale ([double]$script:Popup.Tag)
+    $mode=$panel.Controls['SceneModeButton'];$review=$viewport.Controls[0].Controls['SceneExecuteButton']
+    Assert-Ui ($mode.Glyph -ceq 'edit' -and $review.Enabled -and $review.Text -ceq (Get-LocalizedString -Key 'Scenes.Execute')) 'UX64 previous invalid journal never locks Execute or management'
+    Assert-Ui (-not (Get-Command Invoke-SceneRecoveryPresentation -ErrorAction SilentlyContinue) -and -not (Get-Command Confirm-SceneRecoveryInspection -ErrorAction SilentlyContinue)) 'UX64 no manual recovery dialog entry points'
     $script:SceneUiStarts=0;$script:SceneUiConsents=0;$script:SceneUiCancels=0
     $review.PerformClick()
     [Windows.Forms.Application]::DoEvents()
@@ -853,8 +861,8 @@ try {
         }
     }
     [void](Set-ActiveLocale -Locale de-DE -Persist)
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/229"
-    if($script:checks -ne 229){exit 1}
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/231"
+    if($script:checks -ne 231){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)

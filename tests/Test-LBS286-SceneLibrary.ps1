@@ -381,13 +381,33 @@ try {
     Assert-Scene ($recovery.Token -ceq $token -and $recovery.RecoveryRequired -and $recovery.Record.defaultEffect -ceq 'Unknown' -and $recovery.Record.nextEffect -ceq 'Unknown') 'P4 crash before worker result preserves possible effects'
     Assert-Scene (-not (Read-PreferencesFileSnapshot $journalPath).Text.Contains($a) -and -not (Read-PreferencesFileSnapshot $journalPath).Text.Contains('PlanJson')) 'P4 journal does not persist executable intent'
     Assert-Scene (Reject {Save-SceneExecutionJournal $journalPath $missing.Token $defaultWrite Restart}) 'P4 stale journal cannot be overwritten'
-    $ack=Complete-SceneExecutionJournalAcknowledgement $journalPath $recovery
-    Assert-Scene ($ack.Record.acknowledged -and -not $ack.RecoveryRequired -and $ack.Record.defaultEffect -ceq 'Unknown') 'P4 explicit acknowledgement does not pretend rollback or resume'
-    Assert-Scene (Reject {Complete-SceneExecutionJournalAcknowledgement $journalPath $recovery}) 'P4 stale recovery acknowledgement rejected'
-    $token=Save-SceneExecutionJournal $journalPath $ack.Token $requested Restart
-    Assert-Scene ((Get-SceneExecutionJournalContext $journalPath).RecoveryRequired -and (Get-SceneExecutionJournalContext $journalPath).Record.powerEffect -ceq 'Requested') 'P4 accepted power request never claims boot success'
+    Assert-Scene ($recovery.Record.acknowledged -eq $false -and $recovery.Record.defaultEffect -ceq 'Unknown') 'UX64 historical journal preserves actual uncertain effects'
+    Assert-Scene (-not (Get-Command Complete-SceneExecutionJournalAcknowledgement -ErrorAction SilentlyContinue)) 'UX64 no manual journal acknowledgement owner remains'
+    $token=Save-SceneExecutionJournal $journalPath $recovery.Token $requested Restart
+    Assert-Scene (-not (Get-SceneExecutionJournalContext $journalPath).RecoveryRequired -and (Get-SceneExecutionJournalContext $journalPath).Record.powerEffect -ceq 'Requested') 'UX63 coherent accepted power request needs no recovery acknowledgement'
     [IO.File]::WriteAllText($journalPath,'{"stage":"Dispatch"}')
-    Assert-Scene ((Get-SceneExecutionJournalContext $journalPath).Status -ceq 'Invalid' -and (Get-SceneExecutionJournalContext $journalPath).RecoveryRequired) 'P4 corrupt journal blocks execution without auto repair'
+    Assert-Scene ((Get-SceneExecutionJournalContext $journalPath).Status -ceq 'Invalid' -and (Get-SceneExecutionJournalContext $journalPath).RecoveryRequired) 'UX64 corrupt journal is identified as non-authorizing evidence'
+
+    $completed=Get-SceneExecutionJournalContext $journalPath
+    Assert-Scene ($completed.Status -ceq 'Invalid' -and $completed.Token) 'UX64 readable invalid journal retains compare token'
+    $inconsistent=[pscustomobject]@{stage='Terminal';outcome='PowerRequested';defaultEffect='Unchanged';nextEffect='Unknown';powerEffect='Requested';acknowledged=$false}
+    Assert-Scene (Test-SceneExecutionRecoveryRequiredCore $inconsistent) 'UX63 incoherent terminal request remains uncertain evidence'
+    $repairObs=New-ExecutionFixture $one $b $b;$repairObs.WriterToken=$before
+    $repairAttempt=New-ExecutionFixtureAttempt $one $repairObs
+    $repairConsent=Step-ExecutionFixture $repairAttempt Consent @{Accepted=$true;PlanJson=$repairAttempt.PlanJson}
+    $repairWrite=Step-ExecutionFixture $repairConsent Observation @{Observation=$repairObs}
+    $repairFailed=Step-ExecutionFixture $repairWrite NextResult @{Success=$false;NextVerified=$false}
+    $fresh=New-ExecutionFixture $one $b $a;$fresh.WriterToken=$after;$fresh.OriginToken='new-origin'
+    $repairJson=New-SceneExecutionRepairPlanCore $repairFailed $fresh $writerA $clock $clock
+    Assert-Scene (($repairJson|ConvertFrom-Json).RecordToken -ceq $repairObs.RecordToken -and ($repairJson|ConvertFrom-Json).IntendedDefaultGuid -ceq $b) 'UX65 repair preserves exact scene and unchanged default'
+    $fresh.DefaultGuid=$a
+    Assert-Scene (Reject {New-SceneExecutionRepairPlanCore $repairFailed $fresh $writerA $clock $clock}) 'UX65 keep-default drift cannot rebase consent'
+    $fresh.DefaultGuid=$b;$fresh.WriterToken="${writerA}:101:0|${writerB}:51:0"
+    Assert-Scene (Reject {New-SceneExecutionRepairPlanCore $repairFailed $fresh $writerA $clock $clock}) 'UX65 foreign writer change prevents fresh plan'
+    $fresh.WriterToken=$after;$fresh.StorageToken='changed'
+    Assert-Scene (Reject {New-SceneExecutionRepairPlanCore $repairFailed $fresh $writerA $clock $clock}) 'UX65 replaced storage identity prevents repair'
+    $fresh.StorageToken=$repairObs.StorageToken
+    Assert-Scene (Reject {New-SceneExecutionRepairPlanCore $requested $fresh $writerA $clock $clock}) 'UX65 power acceptance can never be retried'
 
     # Actual protected restart readback plus the Part 4 observation adapter.
     # Only scheduler/default/current-entry providers are fixture backed.
@@ -453,6 +473,6 @@ try {
     $f.Result.StorageObservedUtc=$f.Context.StartedUtc.AddSeconds(-1).ToString('o')
     Assert-Scene (Reject {Get-SceneExecutionProtectedObservation -Record $one -LibraryToken 'actual-library' -Evidence $e -Result $f.Result -StartedUtc $f.Context.StartedUtc}) 'P4 storage evidence from before this attempt cannot authorize'
 
-    Write-Host "LBS286 SCENE LIBRARY TOTAL $script:passed/142"
-    if ($script:passed -ne 142) { exit 1 }
+    Write-Host "LBS286 SCENE LIBRARY TOTAL $script:passed/149"
+    if ($script:passed -ne 149) { exit 1 }
 } finally { [IO.Directory]::Delete($dir,$true) }
