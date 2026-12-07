@@ -140,9 +140,13 @@ function Get-LocalizationCatalogCore {
             'Scenes.HiddenInTargets' = 'hidden in Boot Targets'
             'Scenes.SelectedView' = 'Selected view'
             'Scenes.SettingsNavigation' = 'Settings'
-            'Scenes.ExecutionUnavailable' = 'Review a scene before executing it. Every execution requires fresh confirmation and verification.'
+            'Scenes.ExecutionUnavailable' = 'Execute this saved scene after confirmation.'
             'Scenes.Execution.Execute' = 'Execute'
-            'Scenes.Execution.ConfirmTitle' = 'Confirm scene execution'
+            'Scenes.Execution.ConfirmTitle' = 'Execute scene'
+            'Scenes.Execution.Power.Restart' = 'Windows will restart. Save open documents first.'
+            'Scenes.Execution.Power.Shutdown' = 'Windows will shut down. The next target applies on power-on. Save open documents first.'
+            'Scenes.Execution.TargetUnavailable' = 'A saved boot target is not currently available or cannot be verified. No power action was requested.'
+            'Scenes.Execution.IntentChanged' = 'The saved scene changed during preparation. Select the scene again. No power action was requested.'
             'Scenes.Execution.ConfirmDetail' = 'These are the freshly observed current values and the exact planned changes. The plan will be checked again after confirmation.'
             'Scenes.Execution.ConfirmNotice' = 'The default and next target may change. After a write starts, stopping cannot undo it. Windows is requested to restart or shut down only after verification.'
             'Scenes.Execution.ProgressTitle' = 'Executing scene'
@@ -836,9 +840,13 @@ function Get-LocalizationCatalogCore {
             'Scenes.HiddenInTargets' = 'in Startziele ausgeblendet'
             'Scenes.SelectedView' = 'Ausgewählte Ansicht'
             'Scenes.SettingsNavigation' = 'Einstellungen'
-            'Scenes.ExecutionUnavailable' = 'Prüfe eine Szene vor dem Ausführen. Jeder Versuch erfordert eine neue Bestätigung und Verifikation.'
+            'Scenes.ExecutionUnavailable' = 'Diese gespeicherte Szene nach Bestätigung ausführen.'
             'Scenes.Execution.Execute' = 'Ausführen'
-            'Scenes.Execution.ConfirmTitle' = 'Szenenausführung bestätigen'
+            'Scenes.Execution.ConfirmTitle' = 'Szene ausführen'
+            'Scenes.Execution.Power.Restart' = 'Windows wird neu gestartet. Speichere zuvor offene Dokumente.'
+            'Scenes.Execution.Power.Shutdown' = 'Windows wird heruntergefahren. Das nächste Startziel gilt beim Einschalten. Speichere zuvor offene Dokumente.'
+            'Scenes.Execution.TargetUnavailable' = 'Ein gespeichertes Startziel ist momentan nicht verfügbar oder konnte nicht bestätigt werden. Es wurde keine Windows-Aktion angefordert.'
+            'Scenes.Execution.IntentChanged' = 'Die gespeicherte Szene wurde während der Vorbereitung geändert. Wähle die Szene erneut aus. Es wurde keine Windows-Aktion angefordert.'
             'Scenes.Execution.ConfirmDetail' = 'Dies sind die aktuell gelesenen Werte und die exakt geplanten Änderungen. Nach der Bestätigung wird der Plan erneut geprüft.'
             'Scenes.Execution.ConfirmNotice' = 'Standard- und nächstes Startziel können sich ändern. Ein Stopp macht begonnene Schreibvorgänge nicht rückgängig. Die Windows-Aktion wird erst nach der Prüfung angefordert.'
             'Scenes.Execution.ProgressTitle' = 'Szene wird ausgeführt'
@@ -5950,7 +5958,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.0.13'
+$script:AppVersion = '2.0.0.14'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -13383,6 +13391,7 @@ function Complete-RestartRefreshWait {
     $context=$script:RestartVerification
     if (-not $context -or $context.Stage -ne 'waiting-refresh' -or
         -not [object]::ReferenceEquals($context.WaitingProcess,$Process)) { return }
+    if ($context.Kind -ceq 'Scene') {Complete-SceneExecutionRefreshWait -Context $context -Succeeded $Succeeded;return}
     try {
         if (([datetime]::UtcNow-$context.StartedUtc).TotalSeconds -ge 45) {
             $context.Blocker='refresh-timeout'
@@ -14653,7 +14662,8 @@ function Test-SceneExecutionLibraryCurrent {
 }
 
 function Get-SceneExecutionAdmissionBlocker {
-    $blocker=Get-RestartAdmissionBlocker
+    param([switch]$AllowRefreshWait)
+    $blocker=Get-RestartAdmissionBlocker -AllowRefreshWait:$AllowRefreshWait
     if ($blocker) {return $blocker}
     if ($script:BackgroundRefreshState.PendingRequest) {return 'refresh-pending'}
     if ($script:UpdateState -and (Test-UpdateRuntimeBusy -State $script:UpdateState)) {return 'update-active'}
@@ -14683,6 +14693,7 @@ function New-SceneExecutionReservation {
             SceneJournalPath=$JournalPath;SceneJournalToken=$journal.Token;SceneWriterPhase=$null
             SceneJournalStarted=$false;SceneJournalError=$false;SceneAbort=$false
             SceneReadPhaseId='';SceneReadPhaseStage='';SceneFinalObservation=$null;SceneProgress=$null
+            SceneFailureKey=''
         }
         if ((Get-SceneExecutionAdmissionBlocker) -or $script:BackgroundRefreshState.PendingRequest -or
             -not (Try-ReservePowerActionContext -Context $context)) {return $null}
@@ -14871,7 +14882,7 @@ function Start-SceneExecutionRead {
 
 function Start-SceneExecution {
     param([string]$LibraryPath,[string]$LibraryToken,[string]$Id,[string]$JournalPath)
-    if ($script:RestartVerification -or (Get-SceneExecutionAdmissionBlocker) -or $script:BackgroundRefreshState.PendingRequest) {return $false}
+    if ($script:RestartVerification -or (Get-SceneExecutionAdmissionBlocker -AllowRefreshWait) -or $script:BackgroundRefreshState.PendingRequest) {return $false}
     $context=$null
     try {
         $library=Get-SceneLibraryContext -Path $LibraryPath
@@ -14888,7 +14899,8 @@ function Start-SceneExecution {
             SceneJournalPath=$JournalPath;SceneJournalToken=$journal.Token;SceneWriterPhase=$null
             SceneJournalStarted=$false;SceneJournalError=$false;SceneAbort=$false;SceneReadPhaseId='';SceneReadPhaseStage=''
             SceneFinalObservation=$null;SceneProgress=$null;SceneRecordToken=(Get-SceneExecutionRecordTokenCore $record)
-            SceneRecordId=$Id;SceneLibraryToken=$LibraryToken;ScenePreparedObservedUtc=$null;SceneRecovery=$null
+            SceneRecordId=$Id;SceneLibraryToken=$LibraryToken;SceneRecovery=$null
+            ScenePresentedUtc=$null;SceneConsentUtc=$null;SceneConsentToken='';SceneFailureKey=''
         }
         if (-not (Try-ReservePowerActionContext -Context $context)) {return $false}
         Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION' -Stage 'Prepare' -Success $true -Data (New-RuntimeDiagnosticData @{
@@ -14898,12 +14910,91 @@ function Start-SceneExecution {
         Update-PopupRows -Reason 'restart-verification'
         Update-RestartTargetUi
         Update-TaskBrokerUiState -Fast | Out-Null
-        Start-SceneExecutionRead -Context $context -Initial
+        # The same owned surface survives preparation, consent and all writes.
+        $context.ScenePresentedUtc=[datetime]::UtcNow
+        Open-SceneExecutionConfirmation -Context $context -Record $record
+        if (-not (Test-SceneExecutionLiveContext $context)) {return $true}
+        if ($script:BackgroundRefreshState -and (Test-BackgroundRefreshActive -State $script:BackgroundRefreshState)) {
+            $context.Stage='waiting-refresh'
+            $context.WaitingProcess=$script:BackgroundRefreshState.Process
+            $context.StartedUtc=[datetime]::UtcNow
+            $context.Timer=New-BackgroundRefreshCompletionTimer -TickAction {Complete-RestartVerification}
+            $context.Timer.Start()
+        } else {Start-SceneExecutionRead -Context $context -Initial}
         return $true
     } catch {
-        if (Test-SceneExecutionLiveContext $context) {Finish-SceneExecution $context}
+        if (Test-SceneExecutionLiveContext $context) {Finish-SceneExecution $context;return $true}
         return $false
     }
+}
+
+# The ordinary refresh is never counted as a protected scene observation.
+function Complete-SceneExecutionRefreshWait {
+    param($Context,[bool]$Succeeded)
+    if (-not (Test-SceneExecutionLiveContext $Context) -or $Context.Stage -cne 'waiting-refresh') {return}
+    try {
+        if (-not $Succeeded -or ([datetime]::UtcNow-$Context.StartedUtc).TotalSeconds -ge 45) {
+            Finish-SceneExecution $Context Failure
+            return
+        }
+        Clear-RestartVerificationWorker -Context $Context
+        $Context.WaitingProcess=$null
+        Start-SceneExecutionRead -Context $Context -Initial
+    } catch {Finish-SceneExecution $Context}
+}
+
+# Latch only the displayed, immutable saved intent. No plan, write or power
+# authorization exists until preparation has independently resolved that intent.
+function Request-SceneExecutionConsent {
+    param($Context,[string]$RecordToken)
+    if (-not (Test-SceneExecutionLiveContext $Context) -or $Context.Confirmed -or
+        -not $Context.ScenePresentedUtc -or $Context.SceneConsentUtc -or
+        $RecordToken -cne $Context.SceneRecordToken -or
+        ($Context.SceneState -and $Context.SceneState.Stage -cne 'Confirm')) {return}
+    $now=[datetime]::UtcNow
+    if ($now -lt $Context.ScenePresentedUtc -or
+        ($Context.SceneState -and ($now-$Context.SceneState.StageUtc).TotalSeconds -ge 30)) {
+        Finish-SceneExecution $Context Timeout
+        return
+    }
+    $Context.SceneConsentToken=$RecordToken
+    $Context.SceneConsentUtc=$now
+    Update-SceneExecutionProgress -Context $Context
+}
+
+function Complete-SceneExecutionConsent {
+    param($Context)
+    if (-not (Test-SceneExecutionLiveContext $Context) -or $Context.SceneState.Stage -cne 'Confirm') {return}
+    $now=[datetime]::UtcNow
+    if (($now-$Context.SceneState.StageUtc).TotalSeconds -ge 30) {Finish-SceneExecution $Context Timeout;return}
+    if (-not $Context.SceneConsentUtc) {return}
+    $age=($now-$Context.SceneConsentUtc).TotalSeconds
+    $plan=(Read-BoundedPreferencesJsonCore $Context.ScenePlanJson).Value
+    if ($age -lt 0 -or $age -ge 30 -or $Context.SceneConsentToken -cne $Context.SceneRecordToken -or
+        $plan.RecordToken -cne $Context.SceneRecordToken -or $plan.LibraryToken -cne $Context.SceneLibraryToken -or
+        -not (Test-SceneExecutionLibraryCurrent -Path $Context.SceneLibraryPath -Plan $plan)) {
+        Finish-SceneExecution $Context Failure
+        return
+    }
+    Set-SceneExecutionEvent $Context Consent @{Accepted=$true;PlanJson=$Context.ScenePlanJson}
+    if ($Context.SceneState.Stage -ceq 'Terminal') {Finish-SceneExecution $Context Failure;return}
+    Clear-RestartVerificationWorker -Context $Context
+    # Keep the existing independent reservation checks and transfer only the
+    # presentation surface; no message pump between release and reacquisition.
+    $script:RestartVerification=$null
+    $next=New-SceneExecutionReservation $Context.SceneState $Context.SceneLibraryPath $Context.SceneJournalPath
+    if (-not $next) {
+        Close-SceneExecutionProgress -Context $Context
+        Update-PopupRows -Reason 'restart-verification'
+        Update-RestartTargetUi
+        Update-TaskBrokerUiState -Fast | Out-Null
+        Show-SceneExecutionOutcome -Context $Context -Event Failure
+        return
+    }
+    $next.SceneProgress=$Context.SceneProgress
+    $Context.SceneProgress=$null
+    try {Start-SceneExecutionRead -Context $next}
+    catch {Finish-SceneExecution $next}
 }
 
 function Start-SceneExecutionWriter {
@@ -14928,7 +15019,6 @@ function Request-SceneExecutionCancellation {
     if (-not (Test-SceneExecutionLiveContext $context) -or $context.Stage -cin @('dispatching','requested') -or ($context.SceneState -and $context.SceneState.Stage -ceq 'Dispatch')) {return}
     try {
         if (-not $context.SceneState) {Finish-SceneExecution $context Cancel;return}
-        if ($context.SceneState.Stage -ceq 'Confirm') {return}
         Set-SceneExecutionEvent $context Cancel
         if ($context.SceneState.Stage -ceq 'Terminal') {Finish-SceneExecution $context Cancel;return}
         Update-SceneExecutionProgress -Context $context
@@ -14964,6 +15054,7 @@ function Set-SceneExecutionPowerResult {
     if (-not (Test-SceneExecutionLiveContext $Context) -or -not $Context.SceneState -or $Context.SceneState.Stage -cne 'Dispatch') {return}
     try {Set-SceneExecutionEvent $Context PowerResult @{Accepted=$Accepted}}
     catch {$Context.SceneJournalError=$true}
+    if ($Accepted) {try {Update-SceneExecutionProgress -Context $Context} catch {Write-Verbose 'Scene progress update failed after power dispatch.'}}
 }
 
 function Complete-SceneExecution {
@@ -14971,6 +15062,15 @@ function Complete-SceneExecution {
     if (-not (Test-SceneExecutionLiveContext $Context)) {return}
     try {
         $state=$Context.SceneState
+        if (-not $Context.Confirmed -and $Context.PSObject.Properties['SceneConsentUtc'] -and $Context.SceneConsentUtc) {
+            $age=([datetime]::UtcNow-$Context.SceneConsentUtc).TotalSeconds
+            if ($age -lt 0 -or $age -ge 30) {Finish-SceneExecution $Context Timeout;return}
+        }
+        if ($Context.Stage -ceq 'waiting-refresh') {
+            if (([datetime]::UtcNow-$Context.StartedUtc).TotalSeconds -ge 45) {Finish-SceneExecution $Context Timeout}
+            return
+        }
+        if ($state -and $state.Stage -ceq 'Confirm') {Complete-SceneExecutionConsent -Context $Context;return}
         if ($Context.SceneAbort) {
             if ($script:DefaultTargetChangePending -or $script:BootNextPendingGuid) {return}
             # Retain exact known owner effects even when further progression
@@ -15030,30 +15130,19 @@ function Complete-SceneExecution {
         if ($initial) {
             $json=New-SceneExecutionPlanCore $record $observation ([datetime]::UtcNow)
             $Context.ScenePlanJson=$json
-            $Context.ScenePreparedObservedUtc=$observation.ObservedUtc
             $Context.SceneState=New-SceneExecutionAttemptCore $json $Context.Id ([guid]::NewGuid().ToString('N')) ([datetime]::UtcNow)
             Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION' -Stage 'Confirm' -Success $true -Data (New-RuntimeDiagnosticData @{
                 requestId=$Context.Id;phaseId=$Context.SceneState.PhaseId;action=$Context.Action
                 defaultIntent=$record.defaultIntent;intendedDefaultGuid=$record.defaultTarget;intendedNextGuid=$record.nextTarget
             })
-            Close-SceneExecutionProgress -Context $Context
-            $accepted=Confirm-SceneExecutionPlan -Context $Context -State $Context.SceneState
-            if (-not (Test-SceneExecutionLiveContext $Context)) {return}
-            Set-SceneExecutionEvent $Context Consent @{Accepted=($accepted -is [bool] -and $accepted);PlanJson=$json}
-            if ($Context.SceneState.Stage -ceq 'Terminal') {Finish-SceneExecution $Context Cancel;return}
-            # No message pump or external operation between release and the
-            # confirmed reservation handoff. Re-read library/journal/admission.
-            $script:RestartVerification=$null
-            $next=New-SceneExecutionReservation $Context.SceneState $Context.SceneLibraryPath $Context.SceneJournalPath
-            if (-not $next) {
-                Update-PopupRows -Reason 'restart-verification'
-                Update-RestartTargetUi
-                Update-TaskBrokerUiState -Fast | Out-Null
-                Show-SceneExecutionOutcome -Context $Context -Event Failure
-                return
+            $Context.Stage='scene-confirmation'
+            $Context.SceneReadPhaseStage='Confirm'
+            Update-SceneExecutionProgress -Context $Context
+            if ($Context.SceneConsentUtc) {Complete-SceneExecutionConsent -Context $Context}
+            else {
+                $Context.Timer=New-BackgroundRefreshCompletionTimer -TickAction {Complete-RestartVerification}
+                $Context.Timer.Start()
             }
-            $Context=$next
-            Start-SceneExecutionRead -Context $Context
             return
         }
         $ownWriter=$false
@@ -15079,6 +15168,16 @@ function Complete-SceneExecution {
     } catch {
         if (Test-SceneExecutionLiveContext $Context) {
             Write-Verbose 'Scene execution stopped before further progression.'
+            if ($Context.PSObject.Properties['SceneFailureKey']) {
+                $Context.SceneFailureKey=switch -CaseSensitive ($_.Exception.Message) {
+                    'SceneTargetUnavailable' {'Scenes.Execution.TargetUnavailable'}
+                    'SceneStorageObservationUnbound' {'Scenes.Execution.TargetUnavailable'}
+                    'Scene library changed.' {'Scenes.Execution.IntentChanged'}
+                    'Scene record changed.' {'Scenes.Execution.IntentChanged'}
+                    'Scene preparation changed.' {'Scenes.Execution.IntentChanged'}
+                    default {''}
+                }
+            }
             Finish-SceneExecution $Context
         }
     }
@@ -22391,144 +22490,23 @@ function Add-SceneTileLabel {
 # All three states use one card shell and one design geometry. Only saved cards
 # bind management actions; draft controls are disabled and reserved cards have
 # no actions or fabricated scene content.
-# Part 3: a separate read-only preview, with no confirmation or power route.
-function Get-SceneReadinessDescription {
-    param($Plan,[switch]$OmitState)
-    $state=Get-LocalizedString -Key ('Scenes.Readiness.State.'+$Plan.Readiness)
-    $reason=Get-LocalizedString -Key ('Scenes.Readiness.Reason.'+$Plan.Reason)
-    $observed=ConvertTo-SystemStatusObservedTime $Plan.ObservedUtc
-    $time=if($observed){Get-LocalizedString -Key 'Scenes.Readiness.Observed' -Values @{Time=$observed.ToLocalTime().ToString('G')}}else{Get-LocalizedString -Key 'Scenes.Readiness.NoObservation'}
-    $detail=$reason+[Environment]::NewLine+$time+[Environment]::NewLine+(Get-LocalizedString -Key 'Scenes.ExecutionUnavailable')
-    if($OmitState){return $detail}
-    return ($state+[Environment]::NewLine+$detail)
-}
-
-function New-SceneReadinessPreviewForm {
-    param($Plan,[bool]$CanRefresh,[switch]$CanExecute,[switch]$Confirmation)
-    $form=[Windows.Forms.Form]::new()
-    $form.Name=if($Confirmation){'SceneExecutionConfirmation'}else{'SceneReadinessPreview'}
-    $form.FormBorderStyle=[Windows.Forms.FormBorderStyle]::None
-    $form.ShowInTaskbar=$false;$form.TopMost=$true;$form.KeyPreview=$true
-    $form.ClientSize=[Drawing.Size]::new(500,500)
-    $root=[Windows.Forms.Panel]::new();$root.Name='SceneReadinessRoot';$form.Controls.Add($root)
-    $hc=[Windows.Forms.SystemInformation]::HighContrast
-    $primary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorPrimary}
-    $secondary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorSecondary}
-    $surface=if($hc){[Drawing.SystemColors]::Window}else{[Drawing.Color]::FromArgb(21,21,21)}
-    $titleFont=[Drawing.Font]::new('Segoe UI',[single]11,[Drawing.FontStyle]::Bold)
-    $bodyFont=[Drawing.Font]::new('Segoe UI',[single]9.5)
-    $captionFont=[Drawing.Font]::new('Segoe UI',[single]9)
-    $fonts=@($titleFont,$bodyFont,$captionFont)
-    $form.Add_Disposed({foreach($font in $fonts){$font.Dispose()}}.GetNewClosure())
-    $title=New-Label -Text (Get-LocalizedString -Key $(if($Confirmation){'Scenes.Execution.ConfirmTitle'}else{'Scenes.Readiness.Title'})) -Font $titleFont -ForeColor $primary -X 20 -Y 12 -Width 440 -Height 24
-    $divider=[Windows.Forms.Panel]::new();$divider.BackColor=$script:ColorAccent
-    $state=Get-LocalizedString -Key ('Scenes.Readiness.State.'+$Plan.Readiness)
-    $heading=New-Label -Text $state -Font $titleFont -ForeColor $primary -X 20 -Y 0 -Width 440 -Height 24
-    $heading.Name='SceneReadinessHeading';$heading.AccessibleName=$state
-    $kind=if($Plan.Readiness -ceq 'Available'){'Success'}elseif($Plan.Readiness -cin @('Unavailable','Invalid')){'Warning'}else{'Info'}
-    $glyph=[LenovoStatusIcon]::new([LenovoStatusKind]$kind,24,30)
-    $glyph.AccessibleName=$state
-    $detail=New-Label -Text $(if($Confirmation){Get-LocalizedString -Key 'Scenes.Execution.ConfirmDetail'}else{Get-SceneReadinessDescription -Plan $Plan -OmitState}) -Font $bodyFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 80
-    $detail.Name='SceneReadinessDetail';$detail.AccessibleName=$detail.Text
-    $unknown=Get-LocalizedString -Key 'SystemStatus.Unknown'
-    $beforeDefault=switch($Plan.CurrentDefaultKind){
-        'None' {Get-LocalizedString -Key 'SystemStatus.NoDefault'}
-        'Value' {Get-SceneTargetText -Guid $Plan.CurrentDefaultGuid}
-        default {$unknown}
-    }
-    $afterDefault=if($Plan.DefaultIntent -ceq 'KeepUnchanged'){
-        (Get-LocalizedString -Key 'Scenes.EditorKeepDefault')+' — '+$beforeDefault
-    }elseif($Plan.IntendedDefaultGuid){Get-SceneTargetText -Guid $Plan.IntendedDefaultGuid}else{$unknown}
-    $beforeNext=switch($Plan.CurrentNextKind){
-        'FirmwareOrder' {Get-LocalizedString -Key 'Boot.DefaultOrder'}
-        'Value' {Get-SceneTargetText -Guid $Plan.CurrentNextGuid}
-        default {$unknown}
-    }
-    $afterNext=if($Plan.NextGuid){Get-SceneTargetText -Guid $Plan.NextGuid}else{$unknown}
-    $power=if($Plan.PowerAction -cin @('Restart','Shutdown')){
-        (Get-LocalizedString -Key ('Scenes.Power.'+$Plan.PowerAction))+' — '+(Get-LocalizedString -Key ('Scenes.Readiness.Power.'+$Plan.PowerAction))
-    }else{$unknown}
-    $currentKey=Get-LocalizedString -Key 'Scenes.Readiness.Current'
-    $plannedKey=Get-LocalizedString -Key 'Scenes.Readiness.Planned'
-    $blocks=@(
-        @{Name='SceneReadinessScene';Caption=(Get-LocalizedString -Key 'Scenes.Name');Value=$(if($Plan.Name){$Plan.Name}else{$unknown})},
-        @{Name='SceneReadinessDefault';Caption=(Get-LocalizedString -Key 'Scenes.Default');Value=($currentKey+': '+$beforeDefault+[Environment]::NewLine+$plannedKey+': '+$afterDefault)},
-        @{Name='SceneReadinessNext';Caption=(Get-LocalizedString -Key 'Scenes.Next');Value=($currentKey+': '+$beforeNext+[Environment]::NewLine+$plannedKey+': '+$afterNext)},
-        @{Name='SceneReadinessPower';Caption=(Get-LocalizedString -Key 'Scenes.Power.Label');Value=$power}
-    )
-    $content=@($heading,$detail)
-    foreach($block in $blocks){
-        $label=New-Label -Text $block.Caption -Font $captionFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 24
-        $value=New-Label -Text $block.Value -Font $bodyFont -ForeColor $primary -X 20 -Y 0 -Width 440 -Height 40
-        $value.Name=$block.Name+'Value';$value.AccessibleName=$block.Caption;$value.AccessibleDescription=$value.Text
-        $content+=,(New-LenovoDialogInformationBlock -Name $block.Name -Caption $label -Value $value -Surface $surface)
-    }
-    $notice=New-Label -Text (Get-LocalizedString -Key $(if($Confirmation){'Scenes.Execution.ConfirmNotice'}else{'Scenes.Readiness.ReadOnly'})) -Font $bodyFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 40
-    $notice.Name='SceneReadinessNotice';$notice.AccessibleName=$notice.Text
-    $content+=,$notice
-    $close=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Common.Close') -Glyph 'x' -X 0 -Y 0 -Width 140 -Height 36 -Footer
-    $close.Name='SceneReadinessClose';$close.DialogResult=[Windows.Forms.DialogResult]::Cancel;$close.TabIndex=0
-    $buttons=@($close)
-    if($Confirmation -or $CanExecute){
-        $execute=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Execution.Execute') -Glyph 'check' -X 0 -Y 0 -Width 180 -Height 36 -Footer
-        $execute.Name=if($Confirmation){'SceneConfirmButton'}else{'SceneExecuteButton'}
-        $execute.DialogResult=[Windows.Forms.DialogResult]::Yes;$execute.TabIndex=1
-        $buttons+=,$execute
-    }elseif($CanRefresh){
-        $refresh=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Readiness.Refresh') -Glyph 'inspect' -X 0 -Y 0 -Width 200 -Height 36 -Footer
-        $refresh.Name='SceneReadinessRefresh';$refresh.DialogResult=[Windows.Forms.DialogResult]::Retry;$refresh.TabIndex=1
-        $buttons+=,$refresh
-    }
-    foreach($button in $buttons){$root.Controls.Add($button)}
-    $form.AcceptButton=$close;$form.CancelButton=$close
-    Initialize-LenovoRegularDialog -Form $form -Root $root -Title $title -Divider $divider -Glyph $glyph -Content $content -Buttons $buttons
-    if($hc){
-        $root.BackColor=[Drawing.SystemColors]::Window;$form.BackColor=$root.BackColor
-        foreach($panel in @($root.Tag.Header,$root.Tag.Viewport,$root.Tag.Body,$root.Tag.Footer)){$panel.BackColor=$root.BackColor}
-        $title.BackColor=$root.BackColor
-        $divider.BackColor=[Drawing.SystemColors]::WindowText
-    }
-    return $form
-}
-
-function Invoke-SceneReadinessPreview {
+# Normal scene actions enter the single owned execution surface directly.
+function Invoke-SceneExecutionPresentation {
     param([Windows.Forms.Panel]$Panel,[string]$Id,[Windows.Forms.Control]$Trigger)
     if(-not $Panel -or -not $Panel.Visible -or $Panel.Tag.Editing -or $script:ActiveMainView -cne 'BootScenes' -or
         $script:ActiveOwnedDialog -or $script:ActiveAuxiliaryPopup -or (Test-SceneInspectionBlocked) -or
-        -not $Trigger -or $Trigger.IsDisposed -or $Trigger.Name -cne 'ScenePreviewButton' -or
+        -not $Trigger -or $Trigger.IsDisposed -or $Trigger.Name -cne 'SceneExecuteButton' -or
         $Trigger.Tag.Id -cne $Id -or $Trigger.FindForm() -ne $Panel.FindForm()) {return}
-    $result=Get-SceneReadinessPreviewPlan -Path (Get-SceneLibraryPath) -Context $Panel.Tag.Context -Id $Id
     $Panel.Tag.Recovery=Get-SceneExecutionJournalContext -Path (Get-SceneExecutionJournalPath)
     if($Panel.Tag.Recovery.RecoveryRequired){Invoke-SceneRecoveryPresentation;Update-SceneRecoveryPresentation;return}
-    $canExecute=($result.Plan.Readiness -ceq 'Available' -and $result.Plan.SnapshotKind -ceq 'Protected')
-    $form=New-SceneReadinessPreviewForm -Plan $result.Plan -CanRefresh $result.CanRefresh -CanExecute:$canExecute
-    $owner=$Panel.FindForm()
-    try {
-        Prepare-LenovoDialogDpiLayout -Form $form -Owner $owner -Role 'scene-readiness'
-        $dismiss=Show-LenovoOwnedDialog -Form $form -Owner $owner
-    } finally {$form.Dispose()}
-    if($Panel.IsDisposed -or -not $owner -or $owner.IsDisposed){return}
-    if($result.Plan.Reason -ceq 'LibraryChanged'){
-        $Panel.Tag.Context=Get-SceneLibraryContext -Path (Get-SceneLibraryPath)
+    if(-not (Start-SceneExecution -LibraryPath (Get-SceneLibraryPath) -LibraryToken $Panel.Tag.Context.Token -Id $Id -JournalPath (Get-SceneExecutionJournalPath))){
+        Update-SceneRecoveryPresentation
+        Show-SceneExecutionUnavailable
     }
-    # Refresh is a deliberate read-only request through the existing reader
-    # workflow. Never reopen the dialog automatically or reuse the snapshot.
-    if($dismiss -eq [Windows.Forms.DialogResult]::Yes -and $canExecute -and -not (Test-SceneInspectionBlocked)){
-        if(-not (Start-SceneExecution -LibraryPath (Get-SceneLibraryPath) -LibraryToken $Panel.Tag.Context.Token -Id $Id -JournalPath (Get-SceneExecutionJournalPath))){
-            Update-SceneRecoveryPresentation
-            Show-SceneExecutionUnavailable
-        }
-        return
-    }
-    if($dismiss -eq [Windows.Forms.DialogResult]::Retry -and $result.CanRefresh -and -not (Test-SceneInspectionBlocked)){
-        $caps=Get-CurrentSystemFunctionsCapabilities
-        if($caps.CanRefresh -eq $true){Start-BackgroundBootRefresh -RefreshStorage -Origin Manual}
-    }
-    Update-SceneTiles -Panel $Panel -Scale ([double]$owner.Tag)
 }
 
 function New-SceneCard {
-    param([ValidateSet('Draft','Reserved','Saved')][string]$Mode,[int]$X,[int]$Y,[int]$Width,[string]$Operation,$Scene,[Windows.Forms.ToolTip]$ToolTip,[switch]$Management,$Plan,[switch]$InspectionBlocked)
+    param([ValidateSet('Draft','Reserved','Saved')][string]$Mode,[int]$X,[int]$Y,[int]$Width,[string]$Operation,$Scene,[Windows.Forms.ToolTip]$ToolTip,[switch]$Management,[switch]$InspectionBlocked)
     $hc=[Windows.Forms.SystemInformation]::HighContrast
     $primary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorPrimary}
     $secondary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorSecondary}
@@ -22582,21 +22560,18 @@ function New-SceneCard {
     # Status is not a per-card execution verdict. The draft's local change
     # state is displayed beside the editor preview heading instead.
     if($Mode -ceq 'Saved' -and -not $Management){
-        # A distinct read-only action, not the future Execute route.
-        if (-not $Plan) { $Plan=New-SceneReadinessPlanCore -Record $Scene -Facts $null }
-        $status=Get-LocalizedString -Key ('Scenes.Readiness.State.'+$Plan.Readiness)
-        $review=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Readiness.Action' -Values @{Status=$status}) -Glyph 'inspect' -X 8 -Y 152 -Width ($Width-16)
-        $review.Name='ScenePreviewButton'
+        $review=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Execute') -Glyph 'play' -X 8 -Y 152 -Width ($Width-16)
+        $review.Name='SceneExecuteButton'
         $review.Tag=[pscustomobject]@{Id=$Scene.id}
         $review.Enabled=-not $InspectionBlocked;$review.TabStop=$review.Enabled
         if (-not $review.Enabled) { $review.Cursor=[Windows.Forms.Cursors]::Default }
         $review.AccessibleName=$review.Text+' '+$Scene.name
-        $review.AccessibleDescription=Get-SceneReadinessDescription -Plan $Plan
+        $review.AccessibleDescription=Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'
         if($ToolTip){$ToolTip.SetToolTip($review,$review.AccessibleDescription)}
         $review.Add_Click({
             param($sender,$eventArgs)
             $panel=$sender.FindForm().Controls['PopupRoot'].Controls['SceneLibraryPanel']
-            Invoke-SceneReadinessPreview -Panel $panel -Id $sender.Tag.Id -Trigger $sender
+            Invoke-SceneExecutionPresentation -Panel $panel -Id $sender.Tag.Id -Trigger $sender
         })
         $card.Controls.Add($review)
     }else{
@@ -22671,15 +22646,15 @@ function Set-SceneCardContent {
 }
 
 function New-SceneTile {
-    param($Scene,[int]$X,[int]$Y,[int]$Width,[double]$Scale,[switch]$Management,$Plan,[switch]$InspectionBlocked)
-    $tile=New-SceneCard -Mode Saved -X $X -Y $Y -Width $Width -Scene $Scene -ToolTip $script:BootTypeToolTip -Management:$Management -Plan $Plan -InspectionBlocked:$InspectionBlocked
+    param($Scene,[int]$X,[int]$Y,[int]$Width,[double]$Scale,[switch]$Management,[switch]$InspectionBlocked)
+    $tile=New-SceneCard -Mode Saved -X $X -Y $Y -Width $Width -Scene $Scene -ToolTip $script:BootTypeToolTip -Management:$Management -InspectionBlocked:$InspectionBlocked
     $tile.Tag=$Scene.id
     $default=if($Scene.defaultIntent -ceq 'KeepUnchanged'){Get-LocalizedString -Key 'Scenes.EditorKeepDefault'}else{Get-SceneTargetText -Guid $Scene.defaultTarget}
     $defaultAccent=if($Scene.defaultIntent -ceq 'KeepUnchanged'){[Drawing.Color]::Empty}else{Get-SceneTargetAccent -Guid $Scene.defaultTarget}
     Set-SceneCardContent -Card $tile -Title $Scene.name -Icon $Scene.icon -DefaultText $default -NextText (Get-SceneTargetText -Guid $Scene.nextTarget) -PowerAction $Scene.powerAction -ToolTip $script:BootTypeToolTip -DefaultAccent $defaultAccent -NextAccent (Get-SceneTargetAccent -Guid $Scene.nextTarget)
     Set-PopupControlPhysicalScale -Control $tile -Scale $Scale -UseStoredBaseline $false
     $tile.DesignScale=$Scale
-    $tile.AccessibleDescription=if ($Plan -and -not $Management) {Get-SceneReadinessDescription -Plan $Plan}else{Get-LocalizedString -Key 'Scenes.StoredOnly'}
+    $tile.AccessibleDescription=if (-not $Management) {Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'}else{Get-LocalizedString -Key 'Scenes.StoredOnly'}
     if($script:BootTypeToolTip){$script:BootTypeToolTip.SetToolTip($tile,$tile.Text+[Environment]::NewLine+$tile.AccessibleDescription)}
     return $tile
 }
@@ -22779,28 +22754,25 @@ function Update-SceneTiles {
     $create.Visible=$createVisible;$create.Enabled=($createVisible -and -not $locked);$create.TabStop=$create.Enabled
     # Rebuild only for real presentation changes; never read firmware or the
     # scene file on a background refresh. Preserve scroll/focus where possible.
-    $facts=if ($valid -and -not $empty -and -not $editing) {Get-ScenePlanningFacts -LibraryToken $context.Token}else{$null}
-    $plans=@{}
+    $inspectionBlocked=(Test-SceneInspectionBlocked)
     $projection=@(foreach($scene in $context.Scenes){
         $t=Get-SceneIntentText $scene
         $defaultInk=if($scene.defaultIntent -ceq 'KeepUnchanged'){[Drawing.Color]::Empty}else{Get-SceneTargetAccent -Guid $scene.defaultTarget}
-        $plan=if ($facts) {New-SceneReadinessPlanCore -Record $scene -Facts $facts}else{$null}
-        if($plan){$plans[[string]$scene.id]=$plan}
-        @($scene.id,$t.Default,$t.Next,$defaultInk.ToArgb(),(Get-SceneTargetAccent -Guid $scene.nextTarget).ToArgb(),$plan.Readiness,$plan.Reason,$plan.ObservedUtc,$facts.InspectionBlocked)
+        @($scene.id,$t.Default,$t.Next,$defaultInk.ToArgb(),(Get-SceneTargetAccent -Guid $scene.nextTarget).ToArgb(),$inspectionBlocked)
     })
     $fingerprint=ConvertTo-Json -Compress -Depth 6 -InputObject @($context.Status,$context.Token,$locale,$Scale,$editing,$recover,$locked,$projection)
     if ($Panel.Tag.Fingerprint -ceq $fingerprint) {return}
     # Keep the originating tile/button alive for the shared modal cutout.
     # Reconcile the latest cached projection after the editor closes.
     if (($script:ActiveAuxiliaryPopup -and $script:ActiveAuxiliaryPopup.Name -eq 'SceneEditor') -or
-        ($script:ActiveOwnedDialog -and $script:ActiveOwnedDialog.Name -ceq 'SceneReadinessPreview')) {return}
+        ($script:ActiveOwnedDialog -and $script:ActiveOwnedDialog.Name -ceq 'SceneExecutionConfirmation')) {return}
     $Panel.Tag.Fingerprint=$fingerprint
     $oldScroll=[int][Math]::Round($viewport.Tag.Offset*$Scale/$viewport.Tag.Scale)
     $focusId='';$focusAction=''
     if ($viewport.ContainsFocus) {
         foreach ($tile in $viewport.Controls) {
             foreach ($control in $tile.Controls) {
-                if ($control.Focused -and $control.Tag -and ($control.Name -like 'SceneAction-*' -or $control.Name -ceq 'ScenePreviewButton')) {$focusId=$control.Tag.Id;$focusAction=$control.Name}
+                if ($control.Focused -and $control.Tag -and ($control.Name -like 'SceneAction-*' -or $control.Name -ceq 'SceneExecuteButton')) {$focusId=$control.Tag.Id;$focusAction=$control.Name}
             }
         }
     }
@@ -22848,7 +22820,7 @@ function Update-SceneTiles {
             $placements=@(Get-SceneGridPlacements -Scenes $context.Scenes)
             foreach($placement in $placements){
                 $r=$placement.Bounds
-                $tile=New-SceneTile -Scene $placement.Scene -X $r.X -Y $r.Y -Width $r.Width -Scale $Scale -Management:$editing -Plan $plans[[string]$placement.Scene.id] -InspectionBlocked:([bool]$facts.InspectionBlocked)
+                $tile=New-SceneTile -Scene $placement.Scene -X $r.X -Y $r.Y -Width $r.Width -Scale $Scale -Management:$editing -InspectionBlocked:([bool]$inspectionBlocked)
                 $viewport.Controls.Add($tile)
                 Add-SceneViewportInputHandlers -Control $tile
             }
@@ -23497,35 +23469,151 @@ function Invoke-SceneRecoveryPresentation {
     if (-not (Start-SceneRecoveryInspection -JournalPath $path)) {Show-SceneExecutionUnavailable}
 }
 
-function Confirm-SceneExecutionPlan {
-    param($Context,$State)
-    $intent=(Read-BoundedPreferencesJsonCore $State.PlanJson).Value
-    $record=$intent.Record
-    $plan=[pscustomobject]@{
-        Readiness='Available';Reason='Ready';Name=$record.name;DefaultIntent=$record.defaultIntent
-        CurrentDefaultKind=$intent.BeforeDefaultKind;CurrentDefaultGuid=$intent.BeforeDefaultGuid
-        IntendedDefaultGuid=$intent.IntendedDefaultGuid;CurrentNextKind=$intent.BeforeNextKind
-        CurrentNextGuid=$intent.BeforeNextGuid;NextGuid=$record.nextTarget;PowerAction=$record.powerAction
-        ObservedUtc=$Context.ScenePreparedObservedUtc;SnapshotKind='Protected'
+# One owned modeless surface, protected by the same exclusive application
+# reservation as the former progress dialog. The form never starts a writer.
+function New-SceneExecutionConfirmationForm {
+    param($Record)
+    $scene=ConvertTo-SceneRecordCore $Record
+    $form=[Windows.Forms.Form]::new()
+    $form.Name='SceneExecutionConfirmation';$form.FormBorderStyle=[Windows.Forms.FormBorderStyle]::None
+    $form.ShowInTaskbar=$false;$form.TopMost=$true;$form.KeyPreview=$true;$form.ClientSize=[Drawing.Size]::new(500,340)
+    $root=[Windows.Forms.Panel]::new();$root.Name='SceneExecutionRoot';$form.Controls.Add($root)
+    $hc=[Windows.Forms.SystemInformation]::HighContrast
+    $primary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorPrimary}
+    $secondary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorSecondary}
+    $surface=if($hc){[Drawing.SystemColors]::Window}else{[Drawing.Color]::FromArgb(21,21,21)}
+    $titleFont=[Drawing.Font]::new('Segoe UI',[single]11,[Drawing.FontStyle]::Bold)
+    $bodyFont=[Drawing.Font]::new('Segoe UI',[single]9.5)
+    $captionFont=[Drawing.Font]::new('Segoe UI',[single]9)
+    $fonts=@($titleFont,$bodyFont,$captionFont)
+    $form.Add_Disposed({foreach($font in $fonts){$font.Dispose()}}.GetNewClosure())
+    $title=New-Label -Text (Get-LocalizedString -Key 'Scenes.Execution.ConfirmTitle') -Font $titleFont -ForeColor $primary -X 20 -Y 12 -Width 440 -Height 24
+    $divider=[Windows.Forms.Panel]::new();$divider.BackColor=$script:ColorAccent
+    $heading=New-Label -Text $scene.name -Font $titleFont -ForeColor $primary -X 20 -Y 0 -Width 440 -Height 24
+    $heading.Name='SceneExecutionName';$heading.AccessibleName=$heading.Text
+    $glyph=[LenovoStatusIcon]::new([LenovoStatusKind]::Warning,24,30)
+    $default=if($scene.defaultIntent -ceq 'KeepUnchanged'){Get-LocalizedString -Key 'Scenes.EditorKeepDefault'}else{Get-SceneTargetText -Guid $scene.defaultTarget}
+    $next=Get-SceneTargetText -Guid $scene.nextTarget
+    $blocks=@(
+        @{Name='SceneExecutionDefault';Caption=(Get-LocalizedString -Key 'Scenes.Default');Value=$default},
+        @{Name='SceneExecutionNext';Caption=(Get-LocalizedString -Key 'Scenes.Next');Value=$next}
+    )
+    $content=@($heading)
+    foreach($block in $blocks){
+        $label=New-Label -Text $block.Caption -Font $captionFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 24
+        $value=New-Label -Text $block.Value -Font $bodyFont -ForeColor $primary -X 20 -Y 0 -Width 440 -Height 24
+        $value.Name=$block.Name+'Value';$value.AccessibleName=$block.Caption;$value.AccessibleDescription=$value.Text
+        $content+=,(New-LenovoDialogInformationBlock -Name $block.Name -Caption $label -Value $value -Surface $surface)
     }
-    $form=New-SceneReadinessPreviewForm -Plan $plan -CanRefresh $false -Confirmation
+    $power=New-Label -Text (Get-LocalizedString -Key ('Scenes.Execution.Power.'+$scene.powerAction)) -Font $bodyFont -ForeColor $primary -X 20 -Y 0 -Width 440 -Height 32
+    $power.Name='SceneExecutionPowerValue';$power.AccessibleName=$power.Text
+    $content+=,$power
+    # Label-based native raster integrates with the existing regular dialog's
+    # measured/scrollable DPI layout, without a new timer or progress window.
+    $progress=New-Label -Text '' -Font $bodyFont -ForeColor $primary -X 20 -Y 0 -Width 440 -Height 22
+    $progress.Name='SceneExecutionProgressBar';$progress.TabStop=$false
+    $progress.AccessibleRole=[Windows.Forms.AccessibleRole]::ProgressBar
+    $progress.AccessibleName=Get-LocalizedString -Key 'Scenes.Execution.ProgressTitle'
+    $progress.Tag=0;$progress.AccessibleDescription='0%';$progress.Visible=$false
+    $progress.Add_Paint({
+        param($sender,$eventArgs)
+        $h=[Math]::Max(4,[int][Math]::Round($sender.Height*0.36))
+        $y=[int][Math]::Floor(($sender.Height-$h)/2.0)
+        $track=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::ControlDark}else{[Drawing.Color]::FromArgb(62,62,62)}
+        $ink=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Highlight}else{$script:ColorAccent}
+        $trackBrush=[Drawing.SolidBrush]::new($track);$inkBrush=[Drawing.SolidBrush]::new($ink)
+        try {
+            $eventArgs.Graphics.FillRectangle($trackBrush,0,$y,$sender.Width,$h)
+            $w=[int][Math]::Round($sender.Width*[int]$sender.Tag/100.0)
+            if($w -gt 0){$eventArgs.Graphics.FillRectangle($inkBrush,0,$y,$w,$h)}
+        } finally {$trackBrush.Dispose();$inkBrush.Dispose()}
+    })
+    $content+=,$progress
+    $cancel=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Common.Cancel') -Glyph 'x' -X 0 -Y 0 -Width 150 -Height 36 -Footer
+    $cancel.Name='SceneExecutionStop';$cancel.TabIndex=0
+    # The affirmative choice must not imply a known target when the local
+    # display identity cannot be resolved. Protected preparation still decides.
+    $confirm=New-SceneIconTextAction -Text (Get-LocalizedString -Key ($scene.powerAction+'.Action')) -Glyph $(if($scene.powerAction -ceq 'Restart'){'restart'}else{'shutdown'}) -X 0 -Y 0 -Width 180 -Height 36 -Footer -Primary
+    $confirm.Name='SceneConfirmButton';$confirm.TabIndex=1
+    $known=(Resolve-SceneTargetCore -Entries @($script:CurrentEntries) -Guid $scene.nextTarget).Status -ceq 'Present'
+    if($scene.defaultIntent -ceq 'SetTarget'){$known=$known -and (Resolve-SceneTargetCore -Entries @($script:CurrentEntries) -Guid $scene.defaultTarget).Status -ceq 'Present'}
+    $confirm.Enabled=[bool]$known;$confirm.TabStop=$confirm.Enabled
+    $form.AcceptButton=$cancel;$form.CancelButton=$cancel
+    Initialize-LenovoRegularDialog -Form $form -Root $root -Title $title -Divider $divider -Glyph $glyph -Content $content -Buttons @($cancel,$confirm)
+    $form.Tag=[pscustomobject]@{IntentToken=(Get-SceneExecutionRecordTokenCore $scene);Confirm=$confirm;Cancel=$cancel;Progress=$progress;Close=$root.Tag.Close;Title=$title}
+    $cancel.DialogResult=[Windows.Forms.DialogResult]::None
+    $root.Tag.Close.DialogResult=[Windows.Forms.DialogResult]::None
+    $cancel.Add_Click({
+        param($sender,$eventArgs)
+        $ctx=$script:RestartVerification
+        if($ctx -and [object]::ReferenceEquals($ctx.SceneProgress,$sender.FindForm())){Request-SceneExecutionCancellation}
+    })
+    $root.Tag.Close.Add_Click({
+        param($sender,$eventArgs)
+        $ctx=$script:RestartVerification
+        if($ctx -and [object]::ReferenceEquals($ctx.SceneProgress,$sender.FindForm())){Request-SceneExecutionCancellation}
+    })
+    $confirm.Add_Click({
+        param($sender,$eventArgs)
+        $ctx=$script:RestartVerification;$dialog=$sender.FindForm()
+        if($ctx -and [object]::ReferenceEquals($ctx.SceneProgress,$dialog)){Request-SceneExecutionConsent -Context $ctx -RecordToken $dialog.Tag.IntentToken}
+    })
+    $form.Add_FormClosing({
+        param($sender,$eventArgs)
+        if($script:RestartVerification -and [object]::ReferenceEquals($script:RestartVerification.SceneProgress,$sender) -and $eventArgs.CloseReason -eq [Windows.Forms.CloseReason]::UserClosing){
+            $eventArgs.Cancel=$true
+            Request-SceneExecutionCancellation
+        }
+    })
+    $form.Add_KeyDown({
+        param($sender,$eventArgs)
+        if($eventArgs.KeyCode -eq [Windows.Forms.Keys]::Escape){$eventArgs.Handled=$true;$eventArgs.SuppressKeyPress=$true;Request-SceneExecutionCancellation}
+    })
+    $form.Add_Shown({param($sender,$eventArgs) [void]$sender.CancelButton.Focus()})
+    if($hc){
+        $root.BackColor=[Drawing.SystemColors]::Window;$form.BackColor=$root.BackColor
+        foreach($panel in @($root.Tag.Header,$root.Tag.Viewport,$root.Tag.Body,$root.Tag.Footer)){$panel.BackColor=$root.BackColor}
+        $title.BackColor=$root.BackColor;$divider.BackColor=[Drawing.SystemColors]::WindowText
+    }
+    return $form
+}
+
+function Open-SceneExecutionConfirmation {
+    param($Context,$Record)
+    $form=New-SceneExecutionConfirmationForm -Record $Record
+    $Context.SceneProgress=$form
+    $owner=Get-LenovoDialogOwner
     try {
-        $owner=Get-LenovoDialogOwner
         Prepare-LenovoDialogDpiLayout -Form $form -Owner $owner -Role 'scene-execution-confirmation'
-        # Default Enter/Escape is Close. Expiry is enforced by the core,
-        # and the UI also withdraws the affirmative choice at the deadline.
-        $form.Add_Shown({param($sender,$eventArgs) [void]$sender.CancelButton.Focus()})
-        $timer=[Windows.Forms.Timer]::new()
-        $timer.Interval=[Math]::Max(1,[int](30000-([datetime]::UtcNow-$State.StageUtc).TotalMilliseconds))
-        $formLocal=$form
-        $timer.Add_Tick({
-            param($sender,$eventArgs)
-            $sender.Stop()
-            if(-not $formLocal.IsDisposed){$formLocal.DialogResult=[Windows.Forms.DialogResult]::Cancel;$formLocal.Close()}
-        }.GetNewClosure())
-        try {$timer.Start();return ((Show-LenovoOwnedDialog -Form $form -Owner $owner) -eq [Windows.Forms.DialogResult]::Yes)}
-        finally {$timer.Stop();$timer.Dispose()}
-    } finally {$form.Dispose()}
+        if($owner -and -not $owner.IsDisposed -and $owner.Visible){
+            $form.Show($owner)
+            $owner.Enabled=$false
+        }else{$form.Show()}
+    }catch{Close-SceneExecutionProgress -Context $Context;throw}
+}
+
+# Milestones represent completed protected operations, not elapsed time.
+# An unnecessary default write and readback are excluded from the total.
+function Get-SceneExecutionProgressValue {
+    param($Context)
+    $state=$Context.SceneState
+    if(-not $state){return 0}
+    $plan=(Read-BoundedPreferencesJsonCore $state.PlanJson).Value
+    $change=($plan.Record.defaultIntent -ceq 'SetTarget' -and [string]$plan.BeforeDefaultGuid -cne [string]$plan.IntendedDefaultGuid)
+    $extra=if($change){2}else{0}
+    $done=switch -CaseSensitive ($state.Stage){
+        'Confirm' {1}
+        'Revalidate' {1}
+        'DefaultWrite' {2}
+        'AfterDefault' {3}
+        'NextWrite' {2+$extra}
+        'AfterNext' {3+$extra}
+        'FinalRead' {4+$extra}
+        'Dispatch' {5+$extra}
+        'Terminal' {if($state.Outcome -ceq 'PowerRequested'){6+$extra}else{0}}
+        default {0}
+    }
+    return [int][Math]::Floor(100*$done/(6+$extra))
 }
 
 function New-SceneExecutionProgressForm {
@@ -23572,6 +23660,27 @@ function New-SceneExecutionProgressForm {
 
 function Update-SceneExecutionProgress {
     param($Context)
+    if($Context.SceneReadPhaseStage -cne 'Recovery'){
+        $form=$Context.SceneProgress
+        if(-not $form -or $form.IsDisposed -or $form.Name -cne 'SceneExecutionConfirmation'){throw 'Scene execution surface unavailable.'}
+        $accepted=$Context.Confirmed -or ($Context.PSObject.Properties['SceneConsentUtc'] -and $Context.SceneConsentUtc)
+        if($accepted){
+            $form.Tag.Confirm.Enabled=$false;$form.Tag.Confirm.TabStop=$false;$form.Tag.Confirm.Visible=$false
+            $form.Tag.Progress.Visible=$true
+            $value=Get-SceneExecutionProgressValue -Context $Context
+            if($value -ge [int]$form.Tag.Progress.Tag){
+                $form.Tag.Progress.Tag=$value;$form.Tag.Progress.AccessibleDescription=([string]$value+'%');$form.Tag.Progress.Invalidate()
+            }
+            $form.Tag.Cancel.Text=Get-LocalizedString -Key 'Scenes.Execution.Stop'
+            $form.Tag.Cancel.AccessibleName=$form.Tag.Cancel.Text
+            $form.Tag.Title.Text=Get-LocalizedString -Key 'Scenes.Execution.ProgressTitle'
+            $form.AccessibleName=$form.Tag.Title.Text
+            $canStop=($Context.Stage -cnotin @('dispatching','requested') -and -not ($Context.SceneState -and ($Context.SceneState.CancelRequested -or $Context.SceneState.Stage -ceq 'Dispatch')))
+            $form.Tag.Cancel.Enabled=$canStop;$form.Tag.Cancel.TabStop=$canStop
+            $form.Tag.Close.Enabled=$canStop;$form.Tag.Close.TabStop=$canStop
+        }
+        return
+    }
     $stage=if($Context.SceneReadPhaseStage -ceq 'Recovery'){'Recovery'}elseif(-not $Context.SceneState){'Prepare'}else{$Context.SceneState.Stage}
     if($Context.SceneState -and $Context.SceneState.CancelRequested){$stage='Stopping'}
     if($Context.Stage -cin @('dispatching','requested')){$stage='Dispatch'}
@@ -23624,8 +23733,10 @@ function Show-SceneExecutionOutcome {
     $state=$Context.SceneState
     if($Event -ceq 'Cancel' -and (-not $state -or ($state.DefaultEffect -ceq 'NotStarted' -and $state.NextEffect -ceq 'NotStarted' -and $state.PowerEffect -ceq 'NotStarted'))){return}
     $key=if($state -and $state.Outcome -ceq 'PowerRequested'){'Scenes.Execution.ResultRequested'}elseif($state -and $state.Outcome -ceq 'Cancelled'){'Scenes.Execution.ResultCancelled'}else{'Scenes.Execution.ResultUnknown'}
-    $message=Get-LocalizedString -Key $key
-    if($state){$message+=[Environment]::NewLine+[Environment]::NewLine+(Get-SceneExecutionEffectText $state.DefaultEffect $state.NextEffect $state.PowerEffect)}
+    $effects=$state -and ($state.DefaultEffect -cnotin @('NotStarted','Unchanged') -or $state.NextEffect -cne 'NotStarted' -or $state.PowerEffect -cne 'NotStarted')
+    $message=if(-not $effects -and $Event -cne 'Cancel'){Get-LocalizedString -Key 'Scenes.Execution.Unavailable'}else{Get-LocalizedString -Key $key}
+    if($Context.PSObject.Properties['SceneFailureKey'] -and $Context.SceneFailureKey){$message=Get-LocalizedString -Key $Context.SceneFailureKey}
+    if($effects){$message+=[Environment]::NewLine+[Environment]::NewLine+(Get-SceneExecutionEffectText $state.DefaultEffect $state.NextEffect $state.PowerEffect)}
     if($Context.SceneJournalError){$message+=[Environment]::NewLine+(Get-LocalizedString -Key 'Scenes.Execution.JournalError')}
     Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Scenes.Execution.ResultTitle') -Heading (Get-LocalizedString -Key 'Scenes.Execution.ResultBlocked') -Message $message -Kind Warning
 }

@@ -209,6 +209,7 @@ function Complete-RestartRefreshWait {
     $context=$script:RestartVerification
     if (-not $context -or $context.Stage -ne 'waiting-refresh' -or
         -not [object]::ReferenceEquals($context.WaitingProcess,$Process)) { return }
+    if ($context.Kind -ceq 'Scene') {Complete-SceneExecutionRefreshWait -Context $context -Succeeded $Succeeded;return}
     try {
         if (([datetime]::UtcNow-$context.StartedUtc).TotalSeconds -ge 45) {
             $context.Blocker='refresh-timeout'

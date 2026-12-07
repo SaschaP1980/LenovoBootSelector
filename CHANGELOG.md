@@ -1,5 +1,12 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.14 - Simplified scene execution (LBS-286)
+
+- Replace the scene Review action and sequential preview, preparation and confirmation surfaces with a single Execute confirmation that identifies the saved default intent, next target and restart or shutdown consequence.
+- Start protected read-only preparation when the confirmation opens. Latch one explicit consent to the displayed immutable scene intent, wait for the fresh plan, then independently revalidate it before any write.
+- Keep the same owned surface and display actual completed milestones in a compact progress bar. Retain safe cancellation, truthful failure and partial-effect reporting, and explicit recovery.
+- Preserve the existing protected evidence, writer priority, task allowlist, one-shot boot, final power admission, journal and diagnostic contracts.
+
 ## v2.0.0.13 - Cross-session scene diagnostics and isolated runtime log writers (LBS-316)
 
 - Include the current runtime session, the most recent prior scene-bearing session and the validated local scene journal in the existing diagnostics ZIP, so a post-reboot export can describe the preceding scene.
