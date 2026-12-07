@@ -1,5 +1,12 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.16 - Automatic scene reconciliation and recovery (LBS-286)
+
+- Remove the previous-scene recovery dialog and historical journal locks from normal Execute and scene management. A coherent accepted power request is completed historical evidence, not proof of a successful boot.
+- Reconcile incomplete and readable invalid journals during a newly confirmed scene. Preserve old evidence until fresh independent revalidation and the atomic new pre-write journal commit. Unreadable, changed or unwritable evidence fails closed.
+- Retry an exited transient protected read once; after a correlated writer failure allow at most one independently verified repair attempt with the same scene identity and unchanged-default semantics. Never replay a previous scene, blindly repeat an uncertain power request, or bypass the installed task, provenance, storage or final dispatch checks.
+- Retain the single owned confirmation/progress surface and localized final failure notice. Extend native and core tests for historical journals, cancellation, transient failures, safe writer reconciliation and foreign writer drift. Physical owner acceptance remains separate.
+
 ## v2.0.0.15 - Scene confirmation lifetime, power glyphs and admission diagnostics (LBS-286)
 
 - Keep the confirmation open until an explicit decision; retire idle read workers and renew expired protected preparation after a late affirmative choice without renewing consent.

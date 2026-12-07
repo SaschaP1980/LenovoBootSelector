@@ -11,13 +11,13 @@
 
 It changes the firmware's **one-time `bootsequence`**, not the permanent UEFI `BootOrder`. Boot targets must be supported by the installed TaskBroker configuration; the application cannot address arbitrary devices or independently select individual physical drives behind a generic firmware entry.
 
-**Current development version:** v2.0.0.15  
+**Current development version:** v2.0.0.16  
 **Technology:** Windows PowerShell 5.1 · WinForms · Windows Task Scheduler · `bcdedit.exe`  
 **Releases:** [Downloads and version history](downloads/README.md) · [Latest published version metadata](downloads/latest.json) · [Changelog](CHANGELOG.md)
 
 ## V2 Boot Scenes foundation (LBS-286)
 
-V2 provides Boot Scenes and Boot Targets tabs, a persistent local scene library and a scene editor. Scenes store independent default and next-target intents, a symbol and a restart or shutdown preference. They can be created, edited, duplicated, deleted and executed. A single confirmation displays the saved intent while protected read-only preparation runs; the application proceeds only after explicit consent, independent revalidation and final firmware verification. The existing verified manual operations remain available in Boot Targets. Dashboard personalization is separately deferred. See [Boot Scenes foundation](docs/BOOT_SCENES.md).
+V2 provides Boot Scenes and Boot Targets tabs, a persistent local scene library and a scene editor. Scenes store independent default and next-target intents, a symbol and a restart or shutdown preference. They can be created, edited, duplicated, deleted and executed. A single confirmation displays the saved intent while protected read-only preparation runs; the application proceeds only after explicit consent, independent revalidation and final firmware verification. Earlier scene records are reconciled internally during a newly confirmed execution; no manual recovery review or acknowledgement is required. A bounded retry is allowed only with fresh protected evidence and the same exact scene intent. The existing verified manual operations remain available in Boot Targets. Dashboard personalization is separately deferred. See [Boot Scenes foundation](docs/BOOT_SCENES.md).
 
 ## Why it exists
 

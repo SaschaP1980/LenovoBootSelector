@@ -250,6 +250,50 @@ function Test-SceneExecutionWriterDeltaCore {
     }catch{return $false}
 }
 
+# A failed writer is never promoted to success by this check. It may permit a
+# NEW attempt for the same explicit intent, after the protected reader proved
+# all installed tasks idle and supplied fresh observations. No foreign writer
+# delta, changed target identity, or KeepUnchanged default drift is accepted.
+function New-SceneExecutionRepairPlanCore {
+    param($State,$Observation,[string]$ExpectedTask,[datetime]$NowUtc,[datetime]$NotBeforeUtc)
+    if(-not $State -or $State.Stage -cne 'Terminal' -or $State.Outcome -cnotin @('DefaultFailed','NextFailed') -or
+        $State.CancelRequested -or $State.PowerEffect -cne 'NotStarted' -or
+        -not (Test-SceneExecutionObservationCore $Observation $NowUtc $NotBeforeUtc)){throw 'SceneRepairEvidenceInvalid'}
+    $plan=(Read-BoundedPreferencesJsonCore $State.PlanJson).Value
+    foreach($key in @('RecordToken','LibraryToken','MetadataToken','InventoryToken','OrderToken','StorageToken')){
+        if($Observation.$key -cne $plan.$key){throw 'SceneRepairIdentityChanged'}
+    }
+    $old=ConvertFrom-SceneWriterTokenCore $State.WriterToken
+    $new=ConvertFrom-SceneWriterTokenCore $Observation.WriterToken
+    if($old.Count -ne $new.Count -or -not $old.Contains($ExpectedTask) -or -not $new.Contains($ExpectedTask)){throw 'SceneRepairWriterChanged'}
+    $advanced=$false
+    foreach($key in $old.Keys){
+        if(-not $new.Contains($key)){throw 'SceneRepairWriterChanged'}
+        if($key -ceq $ExpectedTask -and $new[$key].Ticks -gt $old[$key].Ticks){$advanced=$true;continue}
+        if($new[$key].Ticks -ne $old[$key].Ticks -or $new[$key].Code -ne $old[$key].Code){throw 'SceneRepairWriterChanged'}
+    }
+    $intendedKind=if($plan.IntendedDefaultGuid){'Value'}else{'None'}
+    $defaultIntended=($Observation.DefaultKind -ceq $intendedKind -and [string]$Observation.DefaultGuid -ceq [string]$plan.IntendedDefaultGuid)
+    $defaultBefore=($Observation.DefaultKind -ceq $plan.BeforeDefaultKind -and [string]$Observation.DefaultGuid -ceq [string]$plan.BeforeDefaultGuid)
+    $nextBefore=($Observation.NextKind -ceq $State.ExpectedNextKind -and [string]$Observation.NextGuid -ceq [string]$State.ExpectedNextGuid)
+    if($State.Outcome -ceq 'DefaultFailed'){
+        if($plan.Record.defaultIntent -cne 'SetTarget' -or
+            ($State.DefaultEffect -ceq 'Verified' -and -not $defaultIntended) -or
+            (-not $defaultBefore -and -not $defaultIntended)){throw 'SceneRepairDefaultChanged'}
+        # The existing default owner may synchronize or clear BootNext.
+        $nextInScope=($nextBefore -or $Observation.NextKind -ceq 'FirmwareOrder' -or
+            ($Observation.NextKind -ceq 'Value' -and $Observation.NextGuid -ceq $plan.IntendedDefaultGuid))
+        if(-not $advanced -and -not $defaultBefore){throw 'SceneRepairWriterChanged'}
+    }else{
+        if(-not $defaultIntended){throw 'SceneRepairDefaultChanged'}
+        $nextInScope=($nextBefore -or ($Observation.NextKind -ceq 'Value' -and $Observation.NextGuid -ceq $plan.Record.nextTarget))
+    }
+    if(-not $nextInScope -or (-not $advanced -and (-not $nextBefore -or $Observation.OriginToken -cne $State.OriginToken))){
+        throw 'SceneRepairWriterChanged'
+    }
+    return (New-SceneExecutionPlanCore $plan.Record $Observation $NowUtc)
+}
+
 function Get-SceneExecutionStorageTokenCore {
     param($Storage,[bool]$Required)
     if(-not $Required){return 'not-required'}
@@ -303,6 +347,12 @@ function ConvertFrom-SceneExecutionJournalCore {
 function Test-SceneExecutionRecoveryRequiredCore {
     param($Record)
     if(-not $Record -or $Record.acknowledged -eq $true){return $false}
+    # A coherent accepted power request is completed historical evidence, not
+    # proof of the subsequent boot. Only incomplete/uncertain effects need
+    # reconciliation before a later scene writes a new journal.
+    if($Record.stage -ceq 'Terminal' -and $Record.outcome -ceq 'PowerRequested' -and
+        $Record.defaultEffect -cin @('Unchanged','Verified') -and $Record.nextEffect -ceq 'Verified' -and
+        $Record.powerEffect -ceq 'Requested'){return $false}
     return ($Record.stage -cne 'Terminal' -or $Record.defaultEffect -cin @('Unknown','Verified') -or
         $Record.nextEffect -cin @('Unknown','Verified') -or $Record.powerEffect -cin @('Unknown','Requested'))
 }
