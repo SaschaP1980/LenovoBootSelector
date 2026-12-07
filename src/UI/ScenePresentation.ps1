@@ -264,7 +264,7 @@ function Add-PopupSceneSection {
     $panel=New-Object Windows.Forms.Panel
     $panel.Name='SceneLibraryPanel';$panel.Bounds=[Drawing.Rectangle]::new(0,88,390,522)
     $panel.BackColor=$script:ColorBackground
-    $panel.Tag=[pscustomobject]@{Context=(Get-SceneLibraryContext -Path (Get-SceneLibraryPath));Fingerprint='';WheelAttached=$false;Editing=$false}
+    $panel.Tag=[pscustomobject]@{Context=(Get-SceneLibraryContext -Path (Get-SceneLibraryPath));Fingerprint='';WheelAttached=$false;Editing=$false;Recovery=(Get-SceneExecutionJournalContext -Path (Get-SceneExecutionJournalPath))}
     $heading=New-Label -Text (Get-LocalizedString -Key 'Scenes.MyScenes') -Font ([Drawing.Font]::new('Segoe UI',[single]9,[Drawing.FontStyle]::Bold)) -ForeColor $script:ColorSecondary -X 16 -Y 5 -Width 210 -Height 30
     $heading.Name='SceneLibraryHeading'
     $panel.Controls.Add($heading)
@@ -427,7 +427,9 @@ function Invoke-SceneMainViewChange {
 
 function Switch-SceneManagementMode {
     param([Windows.Forms.Panel]$Panel)
-    if(-not $Panel -or -not $Panel.Visible -or $script:ActiveMainView -cne 'BootScenes' -or $script:IsManageEntriesMode -or $script:ActiveOwnedDialog -or $script:ActiveAuxiliaryPopup -or (Test-MaintenanceBusy)){return}
+    if(-not $Panel -or -not $Panel.Visible -or $script:ActiveMainView -cne 'BootScenes' -or $script:IsManageEntriesMode -or $script:RestartVerification -or $script:ActiveOwnedDialog -or $script:ActiveAuxiliaryPopup -or (Test-MaintenanceBusy)){return}
+    $Panel.Tag.Recovery=Get-SceneExecutionJournalContext -Path (Get-SceneExecutionJournalPath)
+    if($Panel.Tag.Recovery.RecoveryRequired){Invoke-SceneRecoveryPresentation;return}
     $context=$Panel.Tag.Context
     if($context.Status -cnotin @('Missing','Loaded') -or $context.Scenes.Count -eq 0){return}
     $Panel.Tag.Editing=-not $Panel.Tag.Editing
@@ -460,9 +462,9 @@ function Get-SceneReadinessDescription {
 }
 
 function New-SceneReadinessPreviewForm {
-    param($Plan,[bool]$CanRefresh)
+    param($Plan,[bool]$CanRefresh,[switch]$CanExecute,[switch]$Confirmation)
     $form=[Windows.Forms.Form]::new()
-    $form.Name='SceneReadinessPreview'
+    $form.Name=if($Confirmation){'SceneExecutionConfirmation'}else{'SceneReadinessPreview'}
     $form.FormBorderStyle=[Windows.Forms.FormBorderStyle]::None
     $form.ShowInTaskbar=$false;$form.TopMost=$true;$form.KeyPreview=$true
     $form.ClientSize=[Drawing.Size]::new(500,500)
@@ -476,7 +478,7 @@ function New-SceneReadinessPreviewForm {
     $captionFont=[Drawing.Font]::new('Segoe UI',[single]9)
     $fonts=@($titleFont,$bodyFont,$captionFont)
     $form.Add_Disposed({foreach($font in $fonts){$font.Dispose()}}.GetNewClosure())
-    $title=New-Label -Text (Get-LocalizedString -Key 'Scenes.Readiness.Title') -Font $titleFont -ForeColor $primary -X 20 -Y 12 -Width 440 -Height 24
+    $title=New-Label -Text (Get-LocalizedString -Key $(if($Confirmation){'Scenes.Execution.ConfirmTitle'}else{'Scenes.Readiness.Title'})) -Font $titleFont -ForeColor $primary -X 20 -Y 12 -Width 440 -Height 24
     $divider=[Windows.Forms.Panel]::new();$divider.BackColor=$script:ColorAccent
     $state=Get-LocalizedString -Key ('Scenes.Readiness.State.'+$Plan.Readiness)
     $heading=New-Label -Text $state -Font $titleFont -ForeColor $primary -X 20 -Y 0 -Width 440 -Height 24
@@ -484,7 +486,7 @@ function New-SceneReadinessPreviewForm {
     $kind=if($Plan.Readiness -ceq 'Available'){'Success'}elseif($Plan.Readiness -cin @('Unavailable','Invalid')){'Warning'}else{'Info'}
     $glyph=[LenovoStatusIcon]::new([LenovoStatusKind]$kind,24,30)
     $glyph.AccessibleName=$state
-    $detail=New-Label -Text (Get-SceneReadinessDescription -Plan $Plan -OmitState) -Font $bodyFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 80
+    $detail=New-Label -Text $(if($Confirmation){Get-LocalizedString -Key 'Scenes.Execution.ConfirmDetail'}else{Get-SceneReadinessDescription -Plan $Plan -OmitState}) -Font $bodyFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 80
     $detail.Name='SceneReadinessDetail';$detail.AccessibleName=$detail.Text
     $unknown=Get-LocalizedString -Key 'SystemStatus.Unknown'
     $beforeDefault=switch($Plan.CurrentDefaultKind){
@@ -519,13 +521,18 @@ function New-SceneReadinessPreviewForm {
         $value.Name=$block.Name+'Value';$value.AccessibleName=$block.Caption;$value.AccessibleDescription=$value.Text
         $content+=,(New-LenovoDialogInformationBlock -Name $block.Name -Caption $label -Value $value -Surface $surface)
     }
-    $notice=New-Label -Text (Get-LocalizedString -Key 'Scenes.Readiness.ReadOnly') -Font $bodyFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 40
+    $notice=New-Label -Text (Get-LocalizedString -Key $(if($Confirmation){'Scenes.Execution.ConfirmNotice'}else{'Scenes.Readiness.ReadOnly'})) -Font $bodyFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 40
     $notice.Name='SceneReadinessNotice';$notice.AccessibleName=$notice.Text
     $content+=,$notice
     $close=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Common.Close') -Glyph 'x' -X 0 -Y 0 -Width 140 -Height 36 -Footer
     $close.Name='SceneReadinessClose';$close.DialogResult=[Windows.Forms.DialogResult]::Cancel;$close.TabIndex=0
     $buttons=@($close)
-    if($CanRefresh){
+    if($Confirmation -or $CanExecute){
+        $execute=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Execution.Execute') -Glyph 'check' -X 0 -Y 0 -Width 180 -Height 36 -Footer
+        $execute.Name=if($Confirmation){'SceneConfirmButton'}else{'SceneExecuteButton'}
+        $execute.DialogResult=[Windows.Forms.DialogResult]::Yes;$execute.TabIndex=1
+        $buttons+=,$execute
+    }elseif($CanRefresh){
         $refresh=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Readiness.Refresh') -Glyph 'inspect' -X 0 -Y 0 -Width 200 -Height 36 -Footer
         $refresh.Name='SceneReadinessRefresh';$refresh.DialogResult=[Windows.Forms.DialogResult]::Retry;$refresh.TabIndex=1
         $buttons+=,$refresh
@@ -549,7 +556,10 @@ function Invoke-SceneReadinessPreview {
         -not $Trigger -or $Trigger.IsDisposed -or $Trigger.Name -cne 'ScenePreviewButton' -or
         $Trigger.Tag.Id -cne $Id -or $Trigger.FindForm() -ne $Panel.FindForm()) {return}
     $result=Get-SceneReadinessPreviewPlan -Path (Get-SceneLibraryPath) -Context $Panel.Tag.Context -Id $Id
-    $form=New-SceneReadinessPreviewForm -Plan $result.Plan -CanRefresh $result.CanRefresh
+    $Panel.Tag.Recovery=Get-SceneExecutionJournalContext -Path (Get-SceneExecutionJournalPath)
+    if($Panel.Tag.Recovery.RecoveryRequired){Invoke-SceneRecoveryPresentation;Update-SceneRecoveryPresentation;return}
+    $canExecute=($result.Plan.Readiness -ceq 'Available' -and $result.Plan.SnapshotKind -ceq 'Protected')
+    $form=New-SceneReadinessPreviewForm -Plan $result.Plan -CanRefresh $result.CanRefresh -CanExecute:$canExecute
     $owner=$Panel.FindForm()
     try {
         Prepare-LenovoDialogDpiLayout -Form $form -Owner $owner -Role 'scene-readiness'
@@ -561,6 +571,13 @@ function Invoke-SceneReadinessPreview {
     }
     # Refresh is a deliberate read-only request through the existing reader
     # workflow. Never reopen the dialog automatically or reuse the snapshot.
+    if($dismiss -eq [Windows.Forms.DialogResult]::Yes -and $canExecute -and -not (Test-SceneInspectionBlocked)){
+        if(-not (Start-SceneExecution -LibraryPath (Get-SceneLibraryPath) -LibraryToken $Panel.Tag.Context.Token -Id $Id -JournalPath (Get-SceneExecutionJournalPath))){
+            Update-SceneRecoveryPresentation
+            Show-SceneExecutionUnavailable
+        }
+        return
+    }
     if($dismiss -eq [Windows.Forms.DialogResult]::Retry -and $result.CanRefresh -and -not (Test-SceneInspectionBlocked)){
         $caps=Get-CurrentSystemFunctionsCapabilities
         if($caps.CanRefresh -eq $true){Start-BackgroundBootRefresh -RefreshStorage -Origin Manual}
@@ -800,20 +817,24 @@ function Update-SceneTiles {
     $mode=$Panel.Controls['SceneModeButton']
     $valid=($context.Status -cin @('Missing','Loaded'))
     $empty=($valid -and $context.Scenes.Count -eq 0)
-    if(-not $valid -or $empty){$Panel.Tag.Editing=$false}
+    $recover=[bool]$Panel.Tag.Recovery.RecoveryRequired
+    $locked=[bool]$script:RestartVerification
+    if(-not $valid -or $empty -or $recover){$Panel.Tag.Editing=$false}
     $editing=[bool]$Panel.Tag.Editing
     $caption.Text=Get-LocalizedString -Key $(if($editing){'Scenes.Mode.Heading'}else{'Scenes.MyScenes'})
     $caption.Width=[int][Math]::Round($(if($editing){120}else{210})*$Scale)
     $caption.AccessibleName=$caption.Text
     $caption.AccessibleDescription=Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'
     if($script:BootTypeToolTip){$script:BootTypeToolTip.SetToolTip($caption,$caption.AccessibleDescription)}
-    $mode.Text=Get-LocalizedString -Key $(if($editing){'Scenes.Mode.Done'}else{'Scenes.Mode.Edit'})
+    $mode.Text=Get-LocalizedString -Key $(if($recover){'Scenes.Execution.RecoveryAction'}elseif($editing){'Scenes.Mode.Done'}else{'Scenes.Mode.Edit'})
     $mode.AccessibleName=$mode.Text
-    $mode.Glyph=if($editing){'check'}else{'edit'}
+    $mode.Glyph=if($recover){'inspect'}elseif($editing){'check'}else{'edit'}
     $mode.Emphasized=$editing
-    $mode.Enabled=($valid -and -not $empty);$mode.Visible=$mode.Enabled;$mode.TabStop=$mode.Enabled
+    $modeVisible=($recover -or ($valid -and -not $empty))
+    $mode.Visible=$modeVisible;$mode.Enabled=($modeVisible -and -not $locked);$mode.TabStop=$mode.Enabled
     $create.Text=Get-LocalizedString -Key 'Scenes.New';$create.AccessibleName=$create.Text
-    $create.Enabled=($valid -and $editing);$create.Visible=$create.Enabled;$create.TabStop=$create.Enabled
+    $createVisible=($valid -and $editing -and -not $recover)
+    $create.Visible=$createVisible;$create.Enabled=($createVisible -and -not $locked);$create.TabStop=$create.Enabled
     # Rebuild only for real presentation changes; never read firmware or the
     # scene file on a background refresh. Preserve scroll/focus where possible.
     $facts=if ($valid -and -not $empty -and -not $editing) {Get-ScenePlanningFacts -LibraryToken $context.Token}else{$null}
@@ -825,7 +846,7 @@ function Update-SceneTiles {
         if($plan){$plans[[string]$scene.id]=$plan}
         @($scene.id,$t.Default,$t.Next,$defaultInk.ToArgb(),(Get-SceneTargetAccent -Guid $scene.nextTarget).ToArgb(),$plan.Readiness,$plan.Reason,$plan.ObservedUtc,$facts.InspectionBlocked)
     })
-    $fingerprint=ConvertTo-Json -Compress -Depth 6 -InputObject @($context.Status,$context.Token,$locale,$Scale,$editing,$projection)
+    $fingerprint=ConvertTo-Json -Compress -Depth 6 -InputObject @($context.Status,$context.Token,$locale,$Scale,$editing,$recover,$locked,$projection)
     if ($Panel.Tag.Fingerprint -ceq $fingerprint) {return}
     # Keep the originating tile/button alive for the shared modal cutout.
     # Reconcile the latest cached projection after the editor closes.
@@ -866,7 +887,7 @@ function Update-SceneTiles {
             $body.TextAlign=[Drawing.ContentAlignment]::MiddleCenter;$body.AutoEllipsis=$false
             if ($valid) {
                 $button=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.First') -X 24 -Y 205 -Width 310 -Height 38 -Primary
-                $button.Name='SceneFirstButton'
+                $button.Name='SceneFirstButton';$button.Enabled=(-not $recover -and -not $locked)
                 $button.Add_Click({param($sender,$eventArgs) Invoke-SceneLibraryAction -Panel $sender.FindForm().Controls['PopupRoot'].Controls['SceneLibraryPanel'] -Operation Create -Trigger $sender})
                 $state.Controls.Add($button)
                 $hint=Add-SceneTileLabel -Parent $state -Text (Get-LocalizedString -Key 'Scenes.EmptyHint') -X 8 -Y 258 -Width 342 -Height 56
@@ -1423,7 +1444,8 @@ function Confirm-SceneDeletion {
 
 function Invoke-SceneLibraryAction {
     param([Windows.Forms.Panel]$Panel,[string]$Operation,[string]$Id,[Windows.Forms.Control]$Trigger)
-    if ($script:ActiveOwnedDialog -or $script:ActiveAuxiliaryPopup -or $script:IsManageEntriesMode -or (Test-MaintenanceBusy)) {return}
+    if ($script:RestartVerification -or $script:ActiveOwnedDialog -or $script:ActiveAuxiliaryPopup -or $script:IsManageEntriesMode -or (Test-MaintenanceBusy)) {return}
+    if((Get-SceneExecutionJournalContext -Path (Get-SceneExecutionJournalPath)).RecoveryRequired){Invoke-SceneRecoveryPresentation;return}
     $context=$Panel.Tag.Context
     if ($context.Status -cnotin @('Missing','Loaded')) {return}
     # Admission is mode-aware even if a stale native action is invoked.

@@ -12,6 +12,7 @@ CORE_FILES=[
     'src/Core/StorageResolution.ps1',
     'src/Core/BootTargetModel.ps1',
     'src/Core/UpdateModel.ps1',
+    'src/Core/SceneExecution.ps1',
 ]
 REMOVED_FROZEN={'Set-BootSequence','Invoke-BcdEdit'}
 

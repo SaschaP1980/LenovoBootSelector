@@ -96,7 +96,7 @@ function New-PopupForm {
     $form.Add_Deactivate({
         # The owned auxiliary Form is part of this popup's UI. The
         # ownership flag covers Deactivate before the child becomes visible.
-        if ($script:ActiveAuxiliaryPopup -or $script:ActiveOwnedDialog -or $script:PowerActionMenuActive) { return }
+        if ($script:ActiveAuxiliaryPopup -or $script:ActiveOwnedDialog -or $script:PowerActionMenuActive -or ($script:RestartVerification -and $script:RestartVerification.Kind -ceq 'Scene')) { return }
         $capabilities = Get-CurrentSystemFunctionsCapabilities
         if (-not $script:ExitRequested -and [string]$capabilities.State -ne 'Busy') { $this.Hide() }
     })
@@ -147,7 +147,8 @@ function Position-Popup {
 # A deliberate tray click must never hide the owner of a modal surface.
 # Prefer the deepest application-owned dialog; ownership is set before Shown.
 function Test-ActivateTrayModalSurface {
-    foreach ($modal in @($script:ActiveOwnedDialog,$script:ActiveAuxiliaryPopup)) {
+    $sceneProgress=if($script:RestartVerification -and $script:RestartVerification.Kind -ceq 'Scene'){$script:RestartVerification.SceneProgress}
+    foreach ($modal in @($script:ActiveOwnedDialog,$script:ActiveAuxiliaryPopup,$sceneProgress)) {
         if ($modal -and -not $modal.IsDisposed) {
             [LenovoSettingsWindowInput]::ActivateInitialSurface($modal)
             return $true
@@ -160,6 +161,7 @@ function Show-OrTogglePopup {
     param([switch]$FromTrayClick)
     if ($script:PreferencesUiActive) { return }
     if (Test-ActivateTrayModalSurface) { return }
+    if ($script:RestartVerification -and $script:RestartVerification.Kind -ceq 'Scene') {return}
     if (-not $script:Popup -or $script:Popup.IsDisposed) {
         $initialScreen = [System.Windows.Forms.Screen]::PrimaryScreen
         $initialScale = Get-LenovoUiCoordinateScale -Screen $initialScreen

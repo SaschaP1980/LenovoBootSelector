@@ -752,7 +752,7 @@ try {
     } finally {$probe.Dispose()}
     Update-SceneMainViewLayout -Form $script:Popup
     Assert-Ui ($tabs.Controls['MainView-BootScenes'].Text -ceq 'Start-Szenen' -and $tabs.Controls['MainView-BootTargets'].Text -ceq 'Startziele') 'German tab localization'
-    Assert-Ui ($settingsRow.AccessibleName -ceq 'Einstellungen' -and $panel.Controls['SceneLibraryHeading'].AccessibleDescription.Contains('noch nicht verfügbar')) 'UX28-31 German global hint and compact settings localization'
+    Assert-Ui ($settingsRow.AccessibleName -ceq 'Einstellungen' -and $panel.Controls['SceneLibraryHeading'].AccessibleDescription -ceq (Get-LocalizedString -Key 'Scenes.ExecutionUnavailable')) 'UX28-31 German global hint and compact settings localization'
     [IO.File]::WriteAllText((Get-SceneLibraryPath),'{broken')
     $panel.Tag.Context=Get-SceneLibraryContext (Get-SceneLibraryPath)
     Update-SceneMainViewLayout -Form $script:Popup
@@ -798,8 +798,34 @@ try {
     [void](Set-ActiveLocale -Locale de-DE -Persist)
     Assert-Ui ($once -and $fits) 'LBS286 v2011 no repeated preview status and full localized Refresh button text at 100 and 250 percent'
     Assert-Ui $accessible 'LBS286 v2011 full accessible state/action and safe Close preserved'
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/216"
-    if($script:checks -ne 216){exit 1}
+
+    # Part 4 execution controls: use actual generated native form builders.
+    foreach($locale in @('de-DE','en-US')){
+        [void](Set-ActiveLocale -Locale $locale -Persist)
+        $plan=New-SceneReadinessPlanCore -Record $null -Facts $null
+        $plan.Readiness='Available';$plan.Reason='Ready';$plan.Name='Fixture';$plan.PowerAction='Shutdown'
+        $plan.DefaultIntent='KeepUnchanged';$plan.CurrentDefaultKind='None';$plan.CurrentNextKind='Value';$plan.CurrentNextGuid=$a;$plan.NextGuid=$b
+        $preview=New-SceneReadinessPreviewForm -Plan $plan -CanRefresh $true -CanExecute
+        try{
+            $button=Get-UiControl $preview 'SceneExecuteButton'
+            Assert-Ui ($button -and $button.DialogResult -eq [Windows.Forms.DialogResult]::Yes -and $preview.AcceptButton.Name -ceq 'SceneReadinessClose' -and -not (Get-UiControl $preview 'SceneConfirmButton')) "Part 4 $locale review opens only a new preparation request; safe Close retained"
+        }finally{$preview.Dispose()}
+        $confirm=New-SceneReadinessPreviewForm -Plan $plan -CanRefresh $false -Confirmation
+        try{
+            Set-LenovoDialogDpiLayout -Form $confirm -Scale 1.0 -WorkingArea ([Drawing.Rectangle]::new(0,0,1800,1200))
+            $button=Get-UiControl $confirm 'SceneConfirmButton'
+            Assert-Ui ($confirm.Name -ceq 'SceneExecutionConfirmation' -and $button -and $button.DialogResult -eq [Windows.Forms.DialogResult]::Yes -and [object]::ReferenceEquals($confirm.AcceptButton,$confirm.CancelButton) -and -not (Get-UiControl $confirm 'SceneReadinessRefresh')) "Part 4 $locale exact affirmative confirmation separate from review"
+            Assert-Ui ((Get-UiControl $confirm 'SceneReadinessNextValue').Text.Contains((Get-SceneTargetText -Guid $b)) -and (Get-UiControl $confirm 'SceneReadinessPowerValue').Text.Contains((Get-LocalizedString -Key 'Scenes.Power.Shutdown')) -and (Get-UiControl $confirm 'SceneReadinessNotice').Text -ceq (Get-LocalizedString -Key 'Scenes.Execution.ConfirmNotice')) "Part 4 $locale actual confirmation discloses next target and power consequences"
+        }finally{$confirm.Dispose()}
+        $progress=New-SceneExecutionProgressForm
+        try{
+            Set-LenovoDialogDpiLayout -Form $progress -Scale 1.0 -WorkingArea ([Drawing.Rectangle]::new(0,0,1800,1200))
+            Assert-Ui ((Get-UiControl $progress 'SceneExecutionStop').Enabled -and (Get-UiControl $progress 'SceneExecutionStage').Text -ceq (Get-LocalizedString -Key 'Scenes.Execution.Stage.Prepare')) "Part 4 $locale native progress exposes safe stop and current stage"
+        }finally{$progress.Dispose()}
+    }
+    [void](Set-ActiveLocale -Locale de-DE -Persist)
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/224"
+    if($script:checks -ne 224){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)
