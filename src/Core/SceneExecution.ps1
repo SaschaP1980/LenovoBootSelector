@@ -108,6 +108,12 @@ function Resolve-SceneExecutionTransitionCore {
     try {
         $plan=(Read-BoundedPreferencesJsonCore $next.PlanJson).Value
         $age=($NowUtc.ToUniversalTime()-([datetime]$next.StageUtc).ToUniversalTime()).TotalSeconds
+        # Cancel is always safe while a prepared plan is awaiting a decision,
+        # even after that plan has expired. Affirmative consent still requires
+        # a fresh bounded plan; the controller renews expired preparation.
+        if ($next.Stage -ceq 'Confirm' -and $Event.Kind -ceq 'Cancel') {
+            Set-SceneExecutionTerminalCore $next 'Cancelled';return $next
+        }
         $limit=switch -CaseSensitive ($next.Stage){
             'Confirm' {30}; 'DefaultWrite' {75}; 'NextWrite' {75}; 'Dispatch' {30}
             'Revalidate' {45}; 'AfterDefault' {45}; 'AfterNext' {45}; 'FinalRead' {45}

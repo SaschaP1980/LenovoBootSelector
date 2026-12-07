@@ -226,6 +226,20 @@ function Update-SceneExecutionProgress {
         $form=$Context.SceneProgress
         if(-not $form -or $form.IsDisposed -or $form.Name -cne 'SceneExecutionConfirmation'){throw 'Scene execution surface unavailable.'}
         $accepted=$Context.Confirmed -or ($Context.PSObject.Properties['SceneConsentUtc'] -and $Context.SceneConsentUtc)
+        # An ordinary refresh may resolve previously unavailable display
+        # identities. Only update the unaccepted surface; never alter intent
+        # presented to an already consenting user.
+        if(-not $accepted -and $Context.SceneState -and $Context.SceneState.Stage -ceq 'Confirm'){
+            $record=(Read-BoundedPreferencesJsonCore $Context.SceneState.PlanJson).Value.Record
+            $default=$form.Controls.Find('SceneExecutionDefaultValue',$true)|Select-Object -First 1
+            $next=$form.Controls.Find('SceneExecutionNextValue',$true)|Select-Object -First 1
+            $default.Text=if($record.defaultIntent -ceq 'KeepUnchanged'){Get-LocalizedString -Key 'Scenes.EditorKeepDefault'}else{Get-SceneTargetText -Guid $record.defaultTarget}
+            $next.Text=Get-SceneTargetText -Guid $record.nextTarget
+            $default.AccessibleDescription=$default.Text;$next.AccessibleDescription=$next.Text
+            $known=(Resolve-SceneTargetCore -Entries @($script:CurrentEntries) -Guid $record.nextTarget).Status -ceq 'Present'
+            if($record.defaultIntent -ceq 'SetTarget'){$known=$known -and (Resolve-SceneTargetCore -Entries @($script:CurrentEntries) -Guid $record.defaultTarget).Status -ceq 'Present'}
+            $form.Tag.Confirm.Enabled=[bool]$known;$form.Tag.Confirm.TabStop=$form.Tag.Confirm.Enabled
+        }
         if($accepted){
             $form.Tag.Confirm.Enabled=$false;$form.Tag.Confirm.TabStop=$false;$form.Tag.Confirm.Visible=$false
             $form.Tag.Progress.Visible=$true

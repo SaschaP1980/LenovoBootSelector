@@ -825,6 +825,21 @@ try {
             $form=New-SceneExecutionConfirmationForm -Record $record
             try {
                 Assert-Ui ((Get-UiControl $form 'SceneExecutionDefaultValue').Text -ceq (Get-SceneTargetText -Guid $a) -and (Get-UiControl $form 'SceneExecutionNextValue').Text -ceq (Get-SceneTargetText -Guid $b) -and (Get-UiControl $form 'SceneExecutionPowerValue').Text -ceq (Get-LocalizedString -Key ('Scenes.Execution.Power.'+$action))) "UX51 $locale $action exact displayed intent"
+                $button=$form.Tag.Confirm
+                $glyph=if($action -ceq 'Restart'){'restart'}else{'shutdown'}
+                $painted=[Drawing.Bitmap]::new($button.Width,$button.Height)
+                $blank=[Drawing.Bitmap]::new($button.Width,$button.Height)
+                try {
+                    $button.DrawToBitmap($painted,[Drawing.Rectangle]::new(0,0,$button.Width,$button.Height))
+                    $actual=$button.Glyph;$button.Glyph=''
+                    $button.DrawToBitmap($blank,[Drawing.Rectangle]::new(0,0,$button.Width,$button.Height))
+                    $button.Glyph=$actual
+                    $delta=0
+                    for($y=0;$y -lt $painted.Height;$y++){for($x=0;$x -lt $painted.Width;$x++){
+                        if($painted.GetPixel($x,$y).ToArgb() -ne $blank.GetPixel($x,$y).ToArgb()){$delta++}
+                    }}
+                    Assert-Ui ($actual -ceq $glyph -and $delta -gt 12) "UX59 $locale $action actual native power glyph pixels"
+                }finally{$painted.Dispose();$blank.Dispose()}
                 $json=ConvertTo-Json -Compress -Depth 6 -InputObject @{Record=$record;BeforeDefaultGuid=$a;IntendedDefaultGuid=$a}
                 $state=[pscustomobject]@{PlanJson=$json;Stage='Revalidate';Outcome='';CancelRequested=$false}
                 $context=[pscustomobject]@{SceneProgress=$form;SceneReadPhaseStage='Revalidate';SceneState=$state;Confirmed=$true;Stage='post-confirmation'}
@@ -838,8 +853,8 @@ try {
         }
     }
     [void](Set-ActiveLocale -Locale de-DE -Persist)
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/225"
-    if($script:checks -ne 225){exit 1}
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/229"
+    if($script:checks -ne 229){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)
