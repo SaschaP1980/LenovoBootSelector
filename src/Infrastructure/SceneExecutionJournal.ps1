@@ -19,16 +19,3 @@ function Save-SceneExecutionJournal {
     return $file.Token
 }
 
-function Complete-SceneExecutionJournalAcknowledgement {
-    param([string]$Path,$Context)
-    if($Context.Status -cne 'Loaded' -or -not $Context.RecoveryRequired){throw 'SceneJournalUnavailable'}
-    $live=Get-SceneExecutionJournalContext $Path
-    if($live.Status -cne 'Loaded' -or $live.Token -cne $Context.Token -or -not $live.RecoveryRequired){throw 'SceneJournalChanged'}
-    $live.Record.acknowledged=$true
-    $json=ConvertTo-Json -Compress -InputObject $live.Record
-    [void](ConvertFrom-SceneExecutionJournalCore $json)
-    Write-PreferencesFileAtomic -Path $Path -Text $json -ExpectedToken $live.Token
-    $saved=Get-SceneExecutionJournalContext $Path
-    if($saved.Status -cne 'Loaded' -or $saved.RecoveryRequired -or -not $saved.Record.acknowledged){throw 'SceneJournalCommitUncertain'}
-    return $saved
-}
