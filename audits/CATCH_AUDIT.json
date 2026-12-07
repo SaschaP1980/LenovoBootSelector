@@ -1,5 +1,5 @@
 {
-  "version": "2.0.0.12",
+  "version": "2.0.0.13",
   "scope": "Inline empty/best-effort catch blocks in modular runtime source; generated runtime excluded.",
   "policy": "Every silent catch must be classified. Product-affecting failures must use explicit handling/diagnostics rather than this allowlist.",
   "allowed_categories": [
@@ -14,7 +14,7 @@
     "self_repair_best_effort",
     "telemetry_best_effort"
   ],
-  "count": 146,
+  "count": 147,
   "entries": [
     {
       "source": "src/App/LenovoBootSelector.template.ps1",
@@ -550,28 +550,35 @@
     },
     {
       "source": "src/Infrastructure/RuntimeDiagnostics.ps1",
-      "line": 65,
+      "line": 66,
       "category": "telemetry_best_effort",
       "reason": "Diagnostics are observational and must never break product behavior.",
       "code": "} catch { }"
     },
     {
       "source": "src/Infrastructure/RuntimeDiagnostics.ps1",
-      "line": 134,
+      "line": 131,
       "category": "telemetry_best_effort",
       "reason": "Diagnostics are observational and must never break product behavior.",
       "code": "catch { }"
     },
     {
       "source": "src/Infrastructure/RuntimeDiagnostics.ps1",
-      "line": 136,
+      "line": 133,
       "category": "telemetry_best_effort",
       "reason": "Diagnostics are observational and must never break product behavior.",
       "code": "catch { }"
     },
     {
       "source": "src/Infrastructure/RuntimeDiagnostics.ps1",
-      "line": 263,
+      "line": 284,
+      "category": "telemetry_best_effort",
+      "reason": "Diagnostics are observational and must never break product behavior.",
+      "code": "}catch{}"
+    },
+    {
+      "source": "src/Infrastructure/RuntimeDiagnostics.ps1",
+      "line": 388,
       "category": "cleanup_best_effort",
       "reason": "Cleanup/dispose failure must not replace the primary operation result.",
       "code": "try { if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue } } catch { }"

@@ -172,6 +172,7 @@ jobs:
               sceneLibrary = Get-TestTotal $logText '^LBS286 SCENE LIBRARY TOTAL\s+(\d+)/(\d+)\s*$'
               sceneUi = Get-TestTotal $logText '^LBS286 SCENE UI TOTAL\s+(\d+)/(\d+)\s*$'
               sceneBinding = Get-TestTotal $logText '^LBS286 SCENE BINDING TOTAL\s+(\d+)/(\d+)\s*$'
+              runtimeDiagnostics = Get-TestTotal $logText '^LBS316 RUNTIME DIAGNOSTICS TOTAL\s+(\d+)/(\d+)\s*$'
               storageInfrastructure = Get-TestTotal $logText '^STORAGE INFRA TOTAL\s+(\d+)/(\d+)\s*$'
               uiPresentation = Get-TestTotal $logText '^UI PRESENTATION TOTAL\s+(\d+)/(\d+)\s*$'
               popupDpiLayout = Get-TestTotal $logText '^POPUP DPI TOTAL\s+(\d+)/(\d+)\s*$'
@@ -231,6 +232,7 @@ jobs:
               'sceneLibrary',
               'sceneUi',
               'sceneBinding',
+              'runtimeDiagnostics',
               'storageInfrastructure',
               'uiPresentation',
               'popupDpiLayout',
@@ -296,6 +298,7 @@ jobs:
               $totals.sceneLibrary.passed +
               $totals.sceneUi.passed +
               $totals.sceneBinding.passed +
+              $totals.runtimeDiagnostics.passed +
               $totals.storageInfrastructure.passed +
               $totals.uiPresentation.passed +
               $totals.popupDpiLayout.passed +
@@ -352,6 +355,7 @@ jobs:
               $totals.sceneLibrary.expected +
               $totals.sceneUi.expected +
               $totals.sceneBinding.expected +
+              $totals.runtimeDiagnostics.expected +
               $totals.storageInfrastructure.expected +
               $totals.uiPresentation.expected +
               $totals.popupDpiLayout.expected +

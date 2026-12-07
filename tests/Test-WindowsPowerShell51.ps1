@@ -169,6 +169,8 @@ if ($LASTEXITCODE -ne 0) { throw 'LBS-270 native UI presentation regression fail
 & (Join-Path $root 'tests\Test-RefreshRuntime.ps1')
 & (Join-Path $root 'tests\Test-DiagnosticsIdentity.ps1')
 & (Join-Path $root 'tests\Test-DiagnosticsUploadTransport.ps1')
+& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'tests\Test-LBS316-RuntimeDiagnostics.ps1')
+if ($LASTEXITCODE -ne 0) {throw 'LBS-316 native runtime diagnostics regression failed'}
 & (Join-Path $root 'tests\Test-RefreshController.ps1')
 & (Join-Path $root 'tests\Test-SingleInstanceMutex.ps1')
 & (Join-Path $root 'tests\Test-InstanceActivation.ps1')

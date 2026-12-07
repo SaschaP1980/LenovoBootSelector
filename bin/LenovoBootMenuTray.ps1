@@ -5950,7 +5950,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.0.12'
+$script:AppVersion = '2.0.0.13'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -7491,7 +7491,8 @@ function Initialize-RuntimeDiagnostics {
         $script:RuntimeSessionId = $candidate
         $script:RuntimeSessionStartedUtc = [datetime]::UtcNow
         $script:RuntimeSessionDir = Join-Path $script:RuntimeDiagnosticsRoot $candidate
-        $script:RuntimeEventsPath = Join-Path $script:RuntimeSessionDir 'runtime.jsonl'
+        # Each process owns a unique append file; inherited workers retain the parent session ID.
+        $script:RuntimeEventsPath = Join-Path $script:RuntimeSessionDir ('runtime-'+[guid]::NewGuid().ToString('N')+'.jsonl')
         if (-not (Test-Path -LiteralPath $script:RuntimeSessionDir)) {
             [void](New-Item -ItemType Directory -Path $script:RuntimeSessionDir -Force)
         }
@@ -7564,17 +7565,13 @@ function Write-RuntimeDiagnosticEvent {
         if ($Data) { $record.data = $Data }
         $json = $record | ConvertTo-Json -Depth 10 -Compress
 
-        # FileShare.ReadWrite allows the tray and its hidden refresh child to append
-        # to the same session log. Logging is single-attempt/best-effort: diagnostics
-        # must never introduce retry delays into a boot or task action.
+        # A process-local shard prevents independent append offsets from overwriting
+        # another process's record. Readers may snapshot it; no mutex, wait or retry.
         try {
-            $stream = [System.IO.FileStream]::new($script:RuntimeEventsPath, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
-            try {
-                $writer = [System.IO.StreamWriter]::new($stream, (New-Object System.Text.UTF8Encoding($false)))
-                try { $writer.WriteLine($json); $writer.Flush() }
-                finally { $writer.Dispose() }
-            }
-            finally { if ($stream) { $stream.Dispose() } }
+            $bytes=[Text.UTF8Encoding]::new($false).GetBytes($json+[Environment]::NewLine)
+            $stream=[IO.File]::Open($script:RuntimeEventsPath,[IO.FileMode]::Append,[IO.FileAccess]::Write,[IO.FileShare]::Read)
+            try {$stream.Write($bytes,0,$bytes.Length)}
+            finally {$stream.Dispose()}
         }
         catch { }
     }
@@ -7630,6 +7627,138 @@ function Get-RuntimeDiagnosticBrokerSummary {
         targets = @($targets)
     }
 }
+# Read a bounded tail of each canonical process shard (including the legacy
+# shared runtime.jsonl). Export only complete, parsed events with the expected
+# session identity. Never repair, copy raw malformed data or mutate old logs.
+function Read-RuntimeDiagnosticSessionSnapshot {
+    param([string]$Path,[string]$SessionId,[int]$MaxBytes=2097152)
+    $records=[Collections.Generic.List[object]]::new()
+    $malformed=0;$skipped=0;$readBytes=0;$truncated=$false
+    $lastScene=[datetime]::MinValue;$lastAttempt=''
+    try {
+        $directory=Get-Item -LiteralPath $Path -ErrorAction Stop
+        if(-not $directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Invalid diagnostic session directory'}
+        $files=@(Get-ChildItem -LiteralPath $Path -File -ErrorAction Stop |
+            Where-Object {$_.Name -cmatch '^runtime(?:-[0-9a-f]{32})?\.jsonl$'} |
+            Sort-Object -Property @{Expression='LastWriteTimeUtc';Descending=$true},Name)
+        if($files.Count -gt 512){$skipped+=$files.Count-512;$truncated=$true;$files=@($files|Select-Object -First 512)}
+        foreach($file in $files){
+            if($readBytes -ge $MaxBytes -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)){$skipped++;$truncated=$true;continue}
+            try{
+                $stream=[IO.File]::Open($file.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+                try{
+                    $length=$stream.Length
+                    $count=[int][Math]::Min([long]($MaxBytes-$readBytes),$length)
+                    $offset=$length-$count
+                    if($offset -gt 0){$truncated=$true;[void]$stream.Seek($offset,[IO.SeekOrigin]::Begin)}
+                    $bytes=[byte[]]::new($count);$read=0
+                    while($read -lt $count){
+                        $n=$stream.Read($bytes,$read,$count-$read)
+                        if($n -le 0){$truncated=$true;break}
+                        $read+=$n
+                    }
+                    $readBytes+=$read
+                }finally{$stream.Dispose()}
+                if(-not $read){continue}
+                $decoded=[Text.UTF8Encoding]::new($false).GetString($bytes,0,$read)
+                $parts=$decoded.Split([char]10)
+                $first=if($offset -gt 0){1}else{0}
+                # An active writer may not yet have completed the final line.
+                if($parts[$parts.Length-1]){$malformed++;$truncated=$true}
+                for($i=$first;$i -lt ($parts.Length-1);$i++){
+                    $line=$parts[$i].TrimEnd([char]13)
+                    if(-not $line){continue}
+                    try{
+                        if($line.IndexOf([char]0xfffd) -ge 0){throw 'Invalid log encoding'}
+                        $event=$line|ConvertFrom-Json -ErrorAction Stop
+                        $utc=[datetime]::MinValue
+                        if(-not $event -or $event.sessionId -cne $SessionId -or $event.event -isnot [string] -or
+                            -not $event.event -or $event.level -cnotin @('info','warning','error') -or
+                            -not [datetime]::TryParseExact([string]$event.utc,'o',[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind,[ref]$utc)){
+                            throw 'Invalid diagnostic event'
+                        }
+                        $utc=$utc.ToUniversalTime()
+                        $isScene=($event.event -cin @('SCENE_EXECUTION','SCENE_EXECUTION_OBSERVATION') -and [string]$event.data.requestId -cmatch '^[0-9a-f]{32}$')
+                        if($isScene -and $utc -ge $lastScene){$lastScene=$utc;$lastAttempt=[string]$event.data.requestId}
+                        $priority=if($isScene){2}elseif($event.event -match '^(RESTART_|SHUTDOWN_|BOOTNEXT_|DEFAULT_TARGET_)'){1}else{0}
+                        # Normalize parsed records so permissive legacy JSON syntax
+                        # cannot reappear as invalid JSONL in the exported archive.
+                        $line=ConvertTo-Json -InputObject $event -Depth 20 -Compress
+                        $records.Add([pscustomobject]@{
+                            Line=$line;Utc=$utc;SessionId=$SessionId;Source=$file.Name;Ordinal=$i;Priority=$priority
+                            Level=$event.level;Bytes=([Text.Encoding]::UTF8.GetByteCount($line)+2)
+                        })
+                    }catch{$malformed++}
+                }
+            }catch{$skipped++;$truncated=$true}
+        }
+    }catch{$skipped++;$truncated=$true}
+    return [pscustomobject]@{
+        SessionId=$SessionId;Records=@($records.ToArray());Malformed=$malformed;SkippedFiles=$skipped
+        ReadBytes=$readBytes;Truncated=$truncated;LastSceneUtc=$lastScene;LastAttemptId=$lastAttempt
+    }
+}
+
+# Keep the public four-entry ZIP schema. Read only retained canonical session
+# folders, include at most one previous scene-bearing session and disclose
+# incomplete scans/exports rather than claim that missing evidence was recovered.
+function New-RuntimeDiagnosticExportSnapshot {
+    $current=Read-RuntimeDiagnosticSessionSnapshot -Path $script:RuntimeSessionDir -SessionId $script:RuntimeSessionId
+    $prior=$null;$scanned=0;$historyBytes=0;$historyLimited=$false
+    try{
+        $cutoff=[datetime]::UtcNow.AddDays(-30)
+        $dirs=@(Get-ChildItem -LiteralPath $script:RuntimeDiagnosticsRoot -Directory -ErrorAction Stop |
+            Where-Object {$_.Name -cne $script:RuntimeSessionId -and $_.LastWriteTimeUtc -ge $cutoff -and
+                $_.Name -match '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' -and
+                -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)} |
+            Sort-Object -Property @{Expression='LastWriteTimeUtc';Descending=$true},Name)
+        foreach($dir in $dirs){
+            if($scanned -ge 128 -or $historyBytes -ge 33554432){$historyLimited=$true;break}
+            $snapshot=Read-RuntimeDiagnosticSessionSnapshot -Path $dir.FullName -SessionId $dir.Name -MaxBytes ([int][Math]::Min(2097152,33554432-$historyBytes))
+            $scanned++;$historyBytes+=$snapshot.ReadBytes
+            if($snapshot.Truncated){$historyLimited=$true}
+            if($snapshot.LastAttemptId -and (-not $prior -or $snapshot.LastSceneUtc -gt $prior.LastSceneUtc)){$prior=$snapshot}
+        }
+    }catch{$historyLimited=$true}
+    $journal=[ordered]@{status='Unreadable';recoveryRequired=$true;record=$null}
+    try{
+        $context=Get-SceneExecutionJournalContext -Path (Join-Path $script:SettingsDir 'scene-execution.json')
+        $journal.status=[string]$context.Status
+        $journal.recoveryRequired=[bool]$context.RecoveryRequired
+        if($context.Status -ceq 'Loaded'){$journal.record=$context.Record}
+    }catch{}
+    $all=@($current.Records)
+    if($prior){$all+=@($prior.Records)}
+    $chosen=[Collections.Generic.List[object]]::new();$bytes=0;$omitted=0
+    # Prefer scene and associated writer/power events when the bounded ZIP
+    # would otherwise exclude them. Sort the chosen events chronologically.
+    foreach($r in @($all|Sort-Object -Property @{Expression='Priority';Descending=$true},@{Expression='Utc';Descending=$true},SessionId,Source,Ordinal)){
+        if($bytes+$r.Bytes -gt 1572864){$omitted++;continue}
+        $chosen.Add($r);$bytes+=$r.Bytes
+    }
+    $ordered=@($chosen.ToArray()|Sort-Object -Property Utc,SessionId,Source,Ordinal)
+    $currentCount=@($ordered|Where-Object {$_.SessionId -ceq $current.SessionId}).Count
+    $priorCount=if($prior){@($ordered|Where-Object {$_.SessionId -ceq $prior.SessionId}).Count}else{0}
+    $malformed=$current.Malformed
+    $skipped=$current.SkippedFiles
+    if($prior){$malformed+=$prior.Malformed;$skipped+=$prior.SkippedFiles}
+    $meta=[ordered]@{
+        schemaVersion=1;currentSessionId=$current.SessionId
+        priorSessionId=$(if($prior){$prior.SessionId}else{$null})
+        priorAttemptId=$(if($prior){$prior.LastAttemptId}else{$null})
+        currentAttemptId=$(if($current.LastAttemptId){$current.LastAttemptId}else{$null})
+        journal=$journal;historyScannedSessions=$scanned;historyScannedBytes=$historyBytes
+        historyScanLimited=$historyLimited;malformedRecords=$malformed;skippedFiles=$skipped
+        omittedRecords=$omitted;exportedRecords=$ordered.Count;currentRecords=$currentCount;priorRecords=$priorCount
+        truncated=[bool]($current.Truncated -or ($prior -and $prior.Truncated) -or $historyLimited -or $omitted)
+    }
+    return [pscustomobject]@{
+        Lines=[string[]]@($ordered|ForEach-Object {$_.Line})
+        ErrorCount=@($ordered|Where-Object {$_.Level -ceq 'error'}).Count
+        Meta=$meta
+    }
+}
+
 function Export-RuntimeDiagnosticPackage {
     param([string]$Reason = 'manual')
 
@@ -7648,12 +7777,8 @@ function Export-RuntimeDiagnosticPackage {
 
     try {
         [void](New-Item -ItemType Directory -Path $stage -Force)
-        if (Test-Path -LiteralPath $script:RuntimeEventsPath) {
-            Copy-Item -LiteralPath $script:RuntimeEventsPath -Destination (Join-Path $stage 'runtime.jsonl') -Force
-        }
-        else {
-            [System.IO.File]::WriteAllText((Join-Path $stage 'runtime.jsonl'), '', (New-Object System.Text.UTF8Encoding($false)))
-        }
+        $snapshot=New-RuntimeDiagnosticExportSnapshot
+        [IO.File]::WriteAllLines((Join-Path $stage 'runtime.jsonl'),$snapshot.Lines,[Text.UTF8Encoding]::new($false))
 
         $environment = [ordered]@{
             exportedUtc = [datetime]::UtcNow.ToString('o')
@@ -7668,21 +7793,15 @@ function Export-RuntimeDiagnosticPackage {
             clrVersion = [Environment]::Version.ToString()
             role = (Get-RuntimeDiagnosticRole)
             lastBackgroundRefreshTiming = $(if ($script:BackgroundRefreshState) { $script:BackgroundRefreshState.LastTiming } else { $null })
+            sceneDiagnostics = $snapshot.Meta
         }
         [System.IO.File]::WriteAllText((Join-Path $stage 'environment.json'), ($environment | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding($false)))
 
         $broker = Get-RuntimeDiagnosticBrokerSummary
         [System.IO.File]::WriteAllText((Join-Path $stage 'task-broker-summary.json'), ($broker | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding($false)))
 
-        $eventCount = 0
-        $errorCount = 0
-        if (Test-Path -LiteralPath $script:RuntimeEventsPath) {
-            foreach ($line in @([System.IO.File]::ReadAllLines($script:RuntimeEventsPath, [System.Text.Encoding]::UTF8))) {
-                if (-not $line) { continue }
-                $eventCount++
-                if ($line -match '"level":"error"') { $errorCount++ }
-            }
-        }
+        $eventCount=$snapshot.Meta.exportedRecords
+        $errorCount=$snapshot.ErrorCount
         $summary = @(
             'Lenovo Boot Selector – Runtime-Diagnose',
             "App-Version: $($script:AppVersion)",
@@ -7692,8 +7811,14 @@ function Export-RuntimeDiagnosticPackage {
             "Grund: $Reason",
             "Events: $eventCount",
             "Fehler-Events: $errorCount",
+            "Aktuelle Sitzung: $($snapshot.Meta.currentRecords) Events",
+            "Vorherige Szenensitzung: $($snapshot.Meta.priorRecords) Events",
+            "Ungültige Einträge: $($snapshot.Meta.malformedRecords)",
+            "Übersprungene Dateien: $($snapshot.Meta.skippedFiles)",
+            "Ausgelassene gültige Einträge: $($snapshot.Meta.omittedRecords)",
+            "Begrenzte oder unvollständige Erfassung: $($snapshot.Meta.truncated)",
             '',
-            'Enthalten sind ausschließlich die aktuelle Runtime-Sitzung sowie technische Environment-/TaskBroker-Metadaten.',
+            'Enthalten sind die aktuelle Runtime-Sitzung, maximal eine vorherige Szenensitzung sowie validierte Journal- und technische Metadaten. Fehlende Nachweise werden nicht rekonstruiert.',
             'Benutzername, Rechnername und TaskBroker-userSid werden nicht exportiert.'
         ) -join "`r`n"
         [System.IO.File]::WriteAllText((Join-Path $stage 'summary.txt'), $summary, (New-Object System.Text.UTF8Encoding($false)))
@@ -14685,7 +14810,14 @@ function Set-SceneExecutionEvent {
     foreach($key in $Values.Keys){$event[$key]=$Values[$key]}
     $Context.SceneState=Resolve-SceneExecutionTransitionCore $state ([pscustomobject]$event) ([guid]::NewGuid().ToString('N')) ([datetime]::UtcNow)
     try {Update-SceneExecutionJournal -Context $Context}
-    catch {$Context.SceneJournalError=$true;throw}
+    catch {
+        $Context.SceneJournalError=$true
+        Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION' -Stage $Context.SceneState.Stage -Success $false -Level warning -Data (New-RuntimeDiagnosticData @{
+            requestId=$Context.Id;phaseId=$Context.SceneState.PhaseId;action=$Context.Action;outcome='JournalWriteFailed'
+            defaultEffect=$Context.SceneState.DefaultEffect;nextEffect=$Context.SceneState.NextEffect;powerEffect=$Context.SceneState.PowerEffect
+        })
+        throw
+    }
     Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION' -Stage $Context.SceneState.Stage -Success ($Context.SceneState.Stage -cne 'Terminal' -or $Context.SceneState.Outcome -ceq 'PowerRequested') -Data (New-RuntimeDiagnosticData @{
         requestId=$Context.Id;phaseId=$Context.SceneState.PhaseId;action=$Context.Action;outcome=$Context.SceneState.Outcome
         defaultEffect=$Context.SceneState.DefaultEffect;nextEffect=$Context.SceneState.NextEffect;powerEffect=$Context.SceneState.PowerEffect
@@ -14707,6 +14839,9 @@ function Finish-SceneExecution {
         return
     }
     try {
+        if (-not $Context.SceneState -and $Context.SceneReadPhaseStage -cne 'Recovery') {
+            Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION' -Stage 'Terminal' -Success $false -Data (New-RuntimeDiagnosticData @{requestId=$Context.Id;action=$Context.Action;outcome=$Event;defaultEffect='NotStarted';nextEffect='NotStarted';powerEffect='NotStarted'})
+        }
         if ($Context.SceneState -and $Context.SceneState.Stage -cne 'Terminal') {
             Set-SceneExecutionEvent $Context $Event
         }
@@ -14756,6 +14891,10 @@ function Start-SceneExecution {
             SceneRecordId=$Id;SceneLibraryToken=$LibraryToken;ScenePreparedObservedUtc=$null;SceneRecovery=$null
         }
         if (-not (Try-ReservePowerActionContext -Context $context)) {return $false}
+        Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION' -Stage 'Prepare' -Success $true -Data (New-RuntimeDiagnosticData @{
+            requestId=$context.Id;action=$context.Action;defaultIntent=$record.defaultIntent
+            intendedDefaultGuid=$record.defaultTarget;intendedNextGuid=$record.nextTarget
+        })
         Update-PopupRows -Reason 'restart-verification'
         Update-RestartTargetUi
         Update-TaskBrokerUiState -Fast | Out-Null
@@ -14882,12 +15021,21 @@ function Complete-SceneExecution {
         $result=Get-BackgroundRefreshResult -ResultPath $Context.ResultPath
         $evidence=Get-RestartReadbackEvidence -Context $Context -Result $result
         $observation=Get-SceneExecutionProtectedObservation -Record $record -LibraryToken $library.Token -Evidence $evidence -Result $result -StartedUtc $Context.StartedUtc
+        Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION_OBSERVATION' -Stage $Context.SceneReadPhaseStage -Success $true -Data (New-RuntimeDiagnosticData @{
+            requestId=$Context.Id;phaseId=$Context.SceneReadPhaseId;action=$Context.Action
+            observedUtc=$observation.ObservedUtc.ToString('o');defaultKind=$observation.DefaultKind;defaultGuid=$observation.DefaultGuid
+            nextKind=$observation.NextKind;nextGuid=$observation.NextGuid;intendedNextGuid=$record.nextTarget
+        })
         Clear-RestartVerificationWorker -Context $Context
         if ($initial) {
             $json=New-SceneExecutionPlanCore $record $observation ([datetime]::UtcNow)
             $Context.ScenePlanJson=$json
             $Context.ScenePreparedObservedUtc=$observation.ObservedUtc
             $Context.SceneState=New-SceneExecutionAttemptCore $json $Context.Id ([guid]::NewGuid().ToString('N')) ([datetime]::UtcNow)
+            Write-RuntimeDiagnosticEvent -Event 'SCENE_EXECUTION' -Stage 'Confirm' -Success $true -Data (New-RuntimeDiagnosticData @{
+                requestId=$Context.Id;phaseId=$Context.SceneState.PhaseId;action=$Context.Action
+                defaultIntent=$record.defaultIntent;intendedDefaultGuid=$record.defaultTarget;intendedNextGuid=$record.nextTarget
+            })
             Close-SceneExecutionProgress -Context $Context
             $accepted=Confirm-SceneExecutionPlan -Context $Context -State $Context.SceneState
             if (-not (Test-SceneExecutionLiveContext $Context)) {return}

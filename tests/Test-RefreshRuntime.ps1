@@ -75,10 +75,11 @@ try {
     $script:RuntimeSessionId = $null
     $script:RuntimeDiagnosticsAvailable = $false
     Initialize-RuntimeDiagnostics
-    $parentLogPath = $script:RuntimeEventsPath
-    $backgroundRecord = ([System.IO.File]::ReadAllLines($parentLogPath, [System.Text.Encoding]::UTF8) | Select-Object -Last 1) | ConvertFrom-Json
+    $backgroundLogPath = $script:RuntimeEventsPath
+    $parentLogDir = $script:RuntimeSessionDir
+    $backgroundRecord = ([System.IO.File]::ReadAllLines($backgroundLogPath, [System.Text.Encoding]::UTF8) | Select-Object -Last 1) | ConvertFrom-Json
     Assert-RefreshTest 'Background worker reuses inherited diagnostics session' ($script:RuntimeSessionId -eq $parentSession)
-    Assert-RefreshTest 'Background worker start is correlated to parent log' ($backgroundRecord.event -eq 'BACKGROUND_WORKER_STARTED' -and [bool]$backgroundRecord.data.parentSession -and $backgroundRecord.sessionId -eq $parentSession)
+    Assert-RefreshTest 'Background worker start is correlated to parent session' ($backgroundRecord.event -eq 'BACKGROUND_WORKER_STARTED' -and [bool]$backgroundRecord.data.parentSession -and $backgroundRecord.sessionId -eq $parentSession)
 
     $script:BackgroundRefresh = $false
     $script:UpdateCheck = $true
@@ -86,9 +87,10 @@ try {
     $script:RuntimeSessionId = $null
     $script:RuntimeDiagnosticsAvailable = $false
     Initialize-RuntimeDiagnostics
-    $updateCheckRecord = ([System.IO.File]::ReadAllLines($parentLogPath, [System.Text.Encoding]::UTF8) | Select-Object -Last 1) | ConvertFrom-Json
+    $checkLogPath = $script:RuntimeEventsPath
+    $updateCheckRecord = ([System.IO.File]::ReadAllLines($checkLogPath, [System.Text.Encoding]::UTF8) | Select-Object -Last 1) | ConvertFrom-Json
     Assert-RefreshTest 'Update-check worker reuses inherited diagnostics session' ($script:RuntimeSessionId -eq $parentSession)
-    Assert-RefreshTest 'Update-check worker start is correlated to parent log' ($updateCheckRecord.event -eq 'UPDATE_CHECK_WORKER_STARTED' -and [bool]$updateCheckRecord.data.parentSession -and $updateCheckRecord.sessionId -eq $parentSession)
+    Assert-RefreshTest 'Update-check worker start is correlated to parent session' ($updateCheckRecord.event -eq 'UPDATE_CHECK_WORKER_STARTED' -and [bool]$updateCheckRecord.data.parentSession -and $updateCheckRecord.sessionId -eq $parentSession)
 
     $script:BackgroundRefresh = $false
     $script:UpdateCheck = $false
@@ -96,12 +98,20 @@ try {
     $script:RuntimeSessionId = $null
     $script:RuntimeDiagnosticsAvailable = $false
     Initialize-RuntimeDiagnostics
-    $updatePrepareRecord = ([System.IO.File]::ReadAllLines($parentLogPath, [System.Text.Encoding]::UTF8) | Select-Object -Last 1) | ConvertFrom-Json
+    $prepareLogPath = $script:RuntimeEventsPath
+    $updatePrepareRecord = ([System.IO.File]::ReadAllLines($prepareLogPath, [System.Text.Encoding]::UTF8) | Select-Object -Last 1) | ConvertFrom-Json
     Assert-RefreshTest 'Update-prepare worker reuses inherited diagnostics session' ($script:RuntimeSessionId -eq $parentSession)
-    Assert-RefreshTest 'Update-prepare worker start is correlated to parent log' ($updatePrepareRecord.event -eq 'UPDATE_PREPARE_WORKER_STARTED' -and [bool]$updatePrepareRecord.data.parentSession -and $updatePrepareRecord.sessionId -eq $parentSession)
+    Assert-RefreshTest 'Update-prepare worker start is correlated to parent session' ($updatePrepareRecord.event -eq 'UPDATE_PREPARE_WORKER_STARTED' -and [bool]$updatePrepareRecord.data.parentSession -and $updatePrepareRecord.sessionId -eq $parentSession)
 
-    $parentRecords = @([System.IO.File]::ReadAllLines($parentLogPath, [System.Text.Encoding]::UTF8) | ForEach-Object { $_ | ConvertFrom-Json })
-    Assert-RefreshTest 'All three child roles share one parent diagnostics log' ($parentRecords.Count -eq 3 -and @($parentRecords | Where-Object { $_.sessionId -eq $parentSession }).Count -eq 3)
+    $snapshot=Read-RuntimeDiagnosticSessionSnapshot -Path $parentLogDir -SessionId $parentSession
+    $parentRecords=@($snapshot.Records|ForEach-Object {$_.Line|ConvertFrom-Json})
+    $paths=@($backgroundLogPath,$checkLogPath,$prepareLogPath)
+    Assert-RefreshTest 'All three child roles retain the parent session with independent append ownership and merged evidence' (
+        @($paths|Sort-Object -Unique).Count -eq 3 -and
+        @($paths|Where-Object {[IO.Path]::GetDirectoryName($_) -ceq $parentLogDir}).Count -eq 3 -and
+        $snapshot.Malformed -eq 0 -and $snapshot.SkippedFiles -eq 0 -and -not $snapshot.Truncated -and
+        $parentRecords.Count -eq 3 -and @($parentRecords|Where-Object {$_.sessionId -ceq $parentSession}).Count -eq 3 -and
+        (@($parentRecords|ForEach-Object {$_.event}|Sort-Object)-join '|') -ceq 'BACKGROUND_WORKER_STARTED|UPDATE_CHECK_WORKER_STARTED|UPDATE_PREPARE_WORKER_STARTED')
 
     $script:InheritedRuntimeSessionId = ''
     $script:BackgroundRefresh = $true

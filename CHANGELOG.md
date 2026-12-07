@@ -1,5 +1,12 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.13 - Cross-session scene diagnostics and isolated runtime log writers (LBS-316)
+
+- Include the current runtime session, the most recent prior scene-bearing session and the validated local scene journal in the existing diagnostics ZIP, so a post-reboot export can describe the preceding scene.
+- Give every process an independent append file while retaining inherited session identity; merge complete parsed records into chronological JSONL, count malformed records and disclose incomplete or bounded exports.
+- Record scene preparation, intended targets, independently observed before/after targets and correlated outcomes without exporting scene names, executable plans or reusable evidence tokens.
+- Preserve the canonical four-entry archive, upload compatibility and local retention; exclude unrelated historical sessions, invalid journal content and raw malformed fragments. No change to firmware, privileged task or power admission.
+
 ## v2.0.0.12 - Verified scene execution (LBS-286)
 
 - Execute an available scene through fresh protected preparation, explicit confirmation and independent revalidation, with exclusive coordination of the existing standard-target, one-shot BootNext and verified power-action owners.
