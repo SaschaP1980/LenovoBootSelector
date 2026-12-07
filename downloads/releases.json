@@ -3,6 +3,27 @@
   "releases": [
     {
       "schemaVersion": 1,
+      "version": "2.0.0.12",
+      "tag": "v2.0.0.12",
+      "file": "LenovoBootMenuTray-v2.0.0.12.zip",
+      "sha256": "f2d6ad41112f9e8a9b3f94f247ce1d6dfe7a992b9cc7bc59cd01dc1746f6e734",
+      "size": 322138,
+      "publishedUtc": "2026-12-07T06:29:21Z",
+      "packageFiles": [
+        "BUILD_INTEGRITY.txt",
+        "icon-preview.png",
+        "Install-LenovoBootMenuTasks.ps1",
+        "LenovoBootMenuTray.ico",
+        "LenovoBootMenuTray.ps1",
+        "README.md",
+        "Start-LenovoBootMenuTray.cmd",
+        "Start-LenovoBootMenuTray.vbs",
+        "Uninstall-LenovoBootMenuTasks.cmd",
+        "Uninstall-LenovoBootMenuTasks.ps1"
+      ]
+    },
+    {
+      "schemaVersion": 1,
       "version": "2.0.0.11",
       "tag": "v2.0.0.11",
       "file": "LenovoBootMenuTray-v2.0.0.11.zip",
