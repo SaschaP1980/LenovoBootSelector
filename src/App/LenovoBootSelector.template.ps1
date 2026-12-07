@@ -50,6 +50,7 @@ function Start-LenovoBootSelectorHidden {
 # @include src/Core/PortablePreferences.ps1
 # @include src/Core/SceneLibrary.ps1
 # @include src/Core/SceneReadiness.ps1
+# @include src/Core/SceneExecution.ps1
 # @include src/Core/BootNextOwnership.ps1
 # @include src/Core/BootNextSelectionState.ps1
 # @include src/UI/StartupRecoveryDialog.ps1
@@ -3466,8 +3467,10 @@ function Shutdown-Windows {
 
 # @include src/Infrastructure/TaskBroker.ps1
 # @include src/Infrastructure/SceneReadback.ps1
+# @include src/Infrastructure/SceneExecutionJournal.ps1
 # @include src/Application/SystemCapabilities.ps1
 # @include src/Application/SceneReadinessService.ps1
+# @include src/Application/SceneExecutionController.ps1
 
 function Test-BootTargetDriftDetected {
     return (Test-BootTargetDriftRuntimeDetected -State $script:BootTargetDriftState)
@@ -4054,6 +4057,7 @@ function Load-BootStateFromExistingCache {
 
 # @include src/UI/PopupComposition.ps1
 # @include src/UI/ScenePresentation.ps1
+# @include src/UI/SceneExecutionPresentation.ps1
 # @include src/Core/SystemStatus.ps1
 # @include src/UI/SystemStatusPresentation.ps1
 # @include src/UI/PopupPosition.ps1
@@ -4302,6 +4306,7 @@ try {
     $exitItem.Text = Get-LocalizedString -Key 'Tray.Exit'
     $script:TrayExitMenuItem = $exitItem
     $exitItem.Add_Click({
+        if ($script:RestartVerification -and $script:RestartVerification.Kind -ceq 'Scene') {return}
         $script:ExitRequested = $true
         try { $context.Close() } catch { }
         try { if ($script:Popup -and -not $script:Popup.IsDisposed) { $script:Popup.Hide() } } catch { }
@@ -4349,6 +4354,7 @@ try {
         }
         elseif ($eventArgs.Button -eq [System.Windows.Forms.MouseButtons]::Right) {
             if (Test-ActivateTrayModalSurface) { return }
+            if ($script:RestartVerification -and $script:RestartVerification.Kind -ceq 'Scene') {return}
             if ($script:Popup -and $script:Popup.Visible) { $script:Popup.Hide() }
             $point = $script:TrayPopupClickPoint
             $screen = [System.Windows.Forms.Screen]::FromPoint($point)
@@ -4431,6 +4437,7 @@ finally {
         try { Stop-UpdateCheckWorkflow -State $script:UpdateState } catch { }
         try { Stop-UpdatePrepareWorkflow -State $script:UpdateState } catch { }
     }
+    if ($script:RestartVerification -and $script:RestartVerification.Kind -ceq 'Scene') {Close-SceneExecutionProgress -Context $script:RestartVerification}
     Stop-RestartVerification -Shutdown
     Stop-BootNextSelectionWorker -Reason 'shutdown'
     Stop-DefaultTargetChangeWorker -Reason 'shutdown'

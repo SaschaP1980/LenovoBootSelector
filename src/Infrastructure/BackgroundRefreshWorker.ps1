@@ -56,7 +56,7 @@ function Invoke-BackgroundRefreshWorker {
 
     $total = [System.Diagnostics.Stopwatch]::StartNew()
     $timings = [ordered]@{ ReadyMs = 0; ManagerMs = 0; FirmwareMs = 0; StorageMs = 0; TotalMs = 0 }
-    $result = [ordered]@{ Success = $false; Error = $null; Stage = 'ready'; StorageContext = $null; Timings = $timings; ManagerObservedUtc = $null; ManagerObservedHash = $null; EntriesObservedUtc = $null; EntriesObservedHash = $null; ReadinessObservedUtc = $null; RestartVerified = $false; RestartOriginStamp = $null }
+    $result = [ordered]@{ Success = $false; Error = $null; Stage = 'ready'; StorageContext = $null; Timings = $timings; ManagerObservedUtc = $null; ManagerObservedHash = $null; EntriesObservedUtc = $null; EntriesObservedHash = $null; ReadinessObservedUtc = $null; RestartVerified = $false; RestartOriginStamp = $null; RestartWriterFingerprint = $null; StorageObservedUtc = $null }
 
     try {
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -68,6 +68,13 @@ function Invoke-BackgroundRefreshWorker {
             # operation. Reject observable installed-writer activity.
             $result.Stage = 'restart-writers'
             $before=Get-RestartWriterFingerprint
+            if ($RefreshStorage) {
+                # Explicit scene verification only. Storage precedes the final
+                # firmware observations, so their five-second age stays binding.
+                $result.Stage='storage'
+                $sw.Restart();$result.StorageContext=Get-StorageContext;$sw.Stop();$timings.StorageMs=$sw.ElapsedMilliseconds
+                $result.StorageObservedUtc=[datetime]::UtcNow.ToString('o',[Globalization.CultureInfo]::InvariantCulture)
+            }
             $result.Stage = 'firmware'
             $sw.Restart(); [void](Get-TaskBrokerFirmwareEntriesText -Force); $sw.Stop(); $timings.FirmwareMs = $sw.ElapsedMilliseconds
             $result.Stage = 'manager'
@@ -76,6 +83,7 @@ function Invoke-BackgroundRefreshWorker {
             $after=Get-RestartWriterFingerprint
             if ($before.Fingerprint -cne $after.Fingerprint -or $before.Origin -cne $after.Origin) { throw 'Installed boot writer changed during restart readback.' }
             $result.RestartOriginStamp=$after.Origin
+            $result.RestartWriterFingerprint=$after.Fingerprint
             $result.RestartVerified=$true
         } else {
             $result.Stage = 'manager'

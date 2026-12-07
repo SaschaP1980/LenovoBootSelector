@@ -492,6 +492,34 @@ function Invoke-Lbs297ShutdownProbe {
     if ($script:checks -ne 61) { throw "Unexpected LBS297 shutdown total: $script:checks" }
 }
 
+# Exercise the extracted production dispatch boundary without a power action.
+# Each negative uses the real reserved post-confirmation controller context.
+function Invoke-Lbs286PowerDispatchBoundaryProbe {
+    foreach ($case in @('foreign-context','wrong-stage','no-consent','target-mismatch','stale-evidence','origin-drift','active-worker','no-reservation')) {
+        Reset-Lbs287
+        $script:Choice=[Windows.Forms.DialogResult]::Yes
+        Restart-Windows;Complete-Lbs287Readback
+        $ctx=$script:RestartVerification
+        if (-not $ctx -or $ctx.Stage -cne 'post-confirmation') {throw 'Expected reserved second read.'}
+        $evidence=[pscustomobject]@{Guid=$script:A;ObservedUtc=[datetime]::UtcNow;OriginStamp=(Get-RestartOriginStamp)}
+        if ($case -ne 'active-worker') {Clear-RestartVerificationWorker -Context $ctx}
+        $argument=$ctx
+        switch ($case) {
+            'foreign-context' {$argument=[pscustomobject]@{Stage='post-confirmation';Confirmed=$true;ExpectedGuid=$script:A;Action='Restart'}}
+            'wrong-stage' {$ctx.Stage='pre-confirmation'}
+            'no-consent' {$ctx.Confirmed=$false}
+            'target-mismatch' {$evidence.Guid=$script:B}
+            'stale-evidence' {$evidence.ObservedUtc=[datetime]::UtcNow.AddSeconds(-6)}
+            'origin-drift' {$evidence.OriginStamp='unbound-origin'}
+            'no-reservation' {$script:RestartVerification=$null}
+        }
+        $rejected=$false
+        try {Start-VerifiedPowerDispatch -Context $argument -Evidence $evidence} catch {$rejected=$true}
+        Assert-Lbs287 "shared dispatch rejects $case" ($rejected -and $script:DispatchCalls -eq 0 -and $script:ShutdownCalls -eq 0)
+    }
+    Reset-Lbs287
+}
+
 try {
     $script:Locale='en-US'
     if ($ShutdownProbeOnly) { Invoke-Lbs297ShutdownProbe; return }
@@ -615,8 +643,9 @@ try {
         Complete-RestartVerification
         Assert-Lbs287 "$locale nonzero shutdown exit is a failure, not boot success" ($script:DispatchCalls -eq 1 -and $script:NoticeCalls -eq 1 -and -not $script:RestartVerification -and @($script:Events | Where-Object {$_.Event -eq 'RESTART_REQUEST' -and $_.Success -eq $false}).Count -eq 1)
     }
-    Write-Host "LBS287 RESTART TOTAL $script:checks/136"
-    if ($script:checks -ne 136) { throw "Unexpected LBS287 total: $script:checks" }
+    Invoke-Lbs286PowerDispatchBoundaryProbe
+    Write-Host "LBS287 RESTART TOTAL $script:checks/144"
+    if ($script:checks -ne 144) { throw "Unexpected LBS287 total: $script:checks" }
     Invoke-Lbs297ShutdownProbe
 }
 finally {

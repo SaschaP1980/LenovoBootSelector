@@ -97,7 +97,7 @@ function Complete-PopupUpdateCheck {
 }
 
 function Start-ManualUpdateCheck {
-    if (Test-MaintenanceBusy -or (Test-UpdateRuntimeBusy -State $script:UpdateState)) { return }
+    if (($script:RestartVerification -and $script:RestartVerification.Kind -ceq 'Scene') -or (Test-MaintenanceBusy) -or (Test-UpdateRuntimeBusy -State $script:UpdateState)) { return }
 
     $timerFactory = {
         param([scriptblock]$TickAction)
@@ -114,7 +114,7 @@ function Start-ManualUpdateCheck {
 }
 
 function Start-PopupUpdateCheck {
-    if (-not $script:UpdateState -or (Test-UpdateRuntimeBusy -State $script:UpdateState)) { return $false }
+    if (($script:RestartVerification -and $script:RestartVerification.Kind -ceq 'Scene') -or -not $script:UpdateState -or (Test-UpdateRuntimeBusy -State $script:UpdateState)) { return $false }
 
     $timerFactory = {
         param([scriptblock]$TickAction)
@@ -152,7 +152,7 @@ function Complete-ManualAppUpdatePrepare {
 }
 
 function Start-ManualAppUpdate {
-    if (Test-MaintenanceBusy -or (Test-UpdateRuntimeBusy -State $script:UpdateState)) { return }
+    if (($script:RestartVerification -and $script:RestartVerification.Kind -ceq 'Scene') -or (Test-MaintenanceBusy) -or (Test-UpdateRuntimeBusy -State $script:UpdateState)) { return }
     $manifest = $script:UpdateState.AvailableManifest
     if (-not $manifest) { return }
 

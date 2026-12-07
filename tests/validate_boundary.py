@@ -211,6 +211,29 @@ def main():
                           'Set-ItemProperty', 'Remove-ItemProperty', 'Invoke-Expression',
                           'Start-Process', 'Load-AppSettings'):
             s.absent(f'LBS-180 {rel} excludes {forbidden}', module, forbidden)
+    # LBS-286 scene coordination must use the existing independent owners.
+    scene_controller=txt(root/'src/Application/SceneExecutionController.ps1')
+    scene_ui=txt(root/'src/UI/SceneExecutionPresentation.ps1')
+    scene_review=txt(root/'src/UI/ScenePresentation.ps1')
+    scene_journal=txt(root/'src/Infrastructure/SceneExecutionJournal.ps1')
+    for rel in ('src/Application/SceneExecutionController.ps1',
+                'src/UI/SceneExecutionPresentation.ps1',
+                'src/Infrastructure/SceneExecutionJournal.ps1'):
+        s.eq(f'LBS-286 runtime includes {rel} exactly once',template.count('# @include '+rel),1)
+    for forbidden in ('Invoke-AuthorizedTask','Set-TaskBrokerBootNextTarget',
+                      'Set-TaskBrokerDefaultTarget','Clear-TaskBrokerDefaultTarget',
+                      'Start-ScheduledTask','Register-ScheduledTask','bcdedit.exe',
+                      'shutdown.exe','Invoke-Expression','Start-Process'):
+        s.absent('LBS-286 coordinator excludes direct privileged operation '+forbidden,scene_controller,forbidden)
+        s.absent('LBS-286 UI excludes direct privileged operation '+forbidden,scene_ui+'\n'+scene_review,forbidden)
+        s.absent('LBS-286 local journal excludes privileged operation '+forbidden,scene_journal,forbidden)
+    for forbidden in ('Start-DefaultTargetChange','Start-BootNextSelection','Start-VerifiedPowerDispatch'):
+        s.absent('LBS-286 UI cannot bypass scene coordinator '+forbidden,scene_ui+'\n'+scene_review,forbidden)
+    s.contains('LBS-286 default owner phase binding',scene_controller,'Start-DefaultTargetChange -Guid $phase.Guid -ScenePhase $phase')
+    s.contains('LBS-286 BootNext owner phase binding',scene_controller,'Start-BootNextSelection -Guid $phase.Guid -ScenePhase $phase')
+    s.contains('LBS-286 shared verified power dispatch',scene_controller,'Start-VerifiedPowerDispatch -Context $Context -Evidence $evidence')
+    s.contains('LBS-286 durable journal transition',scene_controller,'Update-SceneExecutionJournal -Context $Context')
+    s.contains('LBS-286 independent final admission',scene_controller,'function Test-SceneFinalDispatchCurrent')
     # Deterministic build check.
     cp=subprocess.run([sys.executable,str(root/'tools/build_runtime.py'),'--root',str(root),'--check'],capture_output=True,text=True)
     s.eq('Runtime builder check succeeds',cp.returncode,0)
