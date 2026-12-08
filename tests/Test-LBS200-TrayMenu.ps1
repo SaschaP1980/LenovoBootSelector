@@ -127,19 +127,19 @@ function Test-Lbs200SharingRegression([string]$dir) {
     $locked=Join-Path $dir 'sharing-probe'
     Write-Lbs200Atomic $locked '1|True'
     $locker=Join-Path $dir 'lock.ps1'
-    @'
-    param([string]$Path,[string]$Ready,[string]$Release)
-    $ErrorActionPreference='Stop'
-    $handle=[IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
-    try {
-        [IO.File]::WriteAllText($Ready,'locked')
-        $clock=[Diagnostics.Stopwatch]::StartNew()
-        while (-not [IO.File]::Exists($Release) -and $clock.ElapsedMilliseconds -lt 12000) {
-            Start-Sleep -Milliseconds 10
-        }
+@'
+param([string]$Path,[string]$Ready,[string]$Release)
+$ErrorActionPreference='Stop'
+$handle=[IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+try {
+    [IO.File]::WriteAllText($Ready,'locked')
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    while (-not [IO.File]::Exists($Release) -and $clock.ElapsedMilliseconds -lt 12000) {
+        Start-Sleep -Milliseconds 10
     }
-    finally { $handle.Dispose() }
-    '@ | Set-Content -LiteralPath $locker -Encoding UTF8
+}
+finally { $handle.Dispose() }
+'@ | Set-Content -LiteralPath $locker -Encoding UTF8
     $ready=Join-Path $dir 'locked'
     $release=Join-Path $dir 'release'
     $lockProcess=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" "{1}" "{2}" "{3}"' -f $locker,$locked,$ready,$release) -PassThru -WindowStyle Hidden
