@@ -1,38 +1,36 @@
-name: LBS-322 isolated gate diagnostics (no release)
+name: LBS-322 isolated native prefix diagnostics (no release)
 on:
   push:
     branches:
       - ops/lbs322-gate-diagnostics
 permissions: {}
 jobs:
-  native-probe:
+  native-prefix:
     if: github.actor_id == '75809108'
     runs-on: windows-2025
     timeout-minutes: 8
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [baseline, traced]
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 9a0312c492a616bd747954933472684715914a63
+          ref: ff891bff7a426eff1d34b81ebe08aab50dfb629a
           persist-credentials: false
-      - name: Repeat original native test in separate processes, no gate retry
-        shell: powershell
+      - name: Verify exact frozen source and generate runtime
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Continue'
-          $failed=0
-          foreach ($n in 1..5) {
-            Write-Host "LBS200_BASELINE_START=$n"
-            & powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File tests/Test-LBS200-TrayMenu.ps1
-            $code=$LASTEXITCODE
-            Write-Host "LBS200_BASELINE_END=$n exit=$code"
-            if ($code -ne 0) { $failed++ }
-          }
-          Write-Host "LBS200_BASELINE_FAILURES=$failed/5"
-          if ($failed) { exit 1 }
-          exit 0
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/ops/lbs322-gate-diagnostics
+          test "$(git rev-parse HEAD)" = "ff891bff7a426eff1d34b81ebe08aab50dfb629a"
+          python -B tools/build_runtime.py --root .
+          python -B tools/build_runtime.py --root . --check
+          git diff --exit-code
       - name: Instrument only the disposable checkout for child protocol diagnostics
-        if: always()
+        if: matrix.mode == 'traced'
         shell: bash
         run: |
           python -B - <<'PY'
@@ -72,62 +70,31 @@ jobs:
           p.write_text(s,encoding='utf-8')
           print('LBS200_DISPOSABLE_TRACE=READY')
           PY
-      - name: Exercise traced test with unchanged assertions
-        if: always()
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Continue'
-          $failed=0
-          foreach ($n in 1..5) {
-            Write-Host "LBS200_TRACE_START=$n"
-            & powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File tests/Test-LBS200-TrayMenu.ps1
-            $code=$LASTEXITCODE
-            Write-Host "LBS200_TRACE_END=$n exit=$code"
-            if ($code -ne 0) { $failed++ }
-          }
-          Write-Host "LBS200_TRACE_FAILURES=$failed/5"
-          if ($failed) { exit 1 }
-          exit 0
-  status-transport:
-    if: github.actor_id == '75809108'
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    permissions:
-      statuses: write
-      contents: read
-    steps:
-      - name: Probe exact CLI transport on diagnostic commit only
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Retain the canonical native test prefix through LBS-200
         shell: bash
         run: |
-          set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/ops/lbs322-gate-diagnostics
-          test "$GITHUB_SHA" != "9a0312c492a616bd747954933472684715914a63"
-          test "$GITHUB_SHA" != "ff891bff7a426eff1d34b81ebe08aab50dfb629a"
-          gh --version
-          failures=0
-          for n in 1 2 3 4 5; do
-            context="diagnostic/lbs322-status-$n"
-            rc=0
-            gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success -f context="$context" -f description='Isolated diagnostic only; not a gate' -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >"$RUNNER_TEMP/response-$n.json" 2>"$RUNNER_TEMP/error-$n.txt" || rc=$?
-            echo "LBS322_STATUS_POST=$n exit=$rc bytes=$(wc -c < "$RUNNER_TEMP/response-$n.json")"
-            if [ "$rc" -ne 0 ]; then
-              cat "$RUNNER_TEMP/error-$n.txt"
-              failures=$((failures+1))
-            elif ! jq -e --arg c "$context" '.context==$c and .state=="success"' "$RUNNER_TEMP/response-$n.json" >/dev/null; then
-              echo "LBS322_STATUS_RESPONSE_INVALID=$n"
-              failures=$((failures+1))
-            fi
-            seen=0
-            for wait in 0 1 2 4; do
-              sleep "$wait"
-              if gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/status" | jq -e --arg c "$context" --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" 'any(.statuses[]; .context==$c and .state=="success" and .target_url==$url)' >/dev/null; then
-                seen=1; break
-              fi
-            done
-            echo "LBS322_STATUS_READBACK=$n observed=$seen"
-            if [ "$seen" -ne 1 ]; then failures=$((failures+1)); fi
-          done
-          echo "LBS322_STATUS_DIAGNOSTIC_FAILURES=$failures"
-          test "$failures" -eq 0
+          python -B - <<'PY'
+          from pathlib import Path
+          p=Path('tests/Test-WindowsPowerShell51.ps1')
+          raw=p.read_bytes()
+          marker=b'# LBS-202: isolated native update notice focus'
+          assert raw.count(marker)==1
+          prefix=raw.split(marker,1)[0]
+          assert b'Test-LBS200-TrayMenu.ps1' in prefix
+          p.write_bytes(prefix+b'\nWrite-Host "LBS322_NATIVE_PREFIX=PASS"\n')
+          print('LBS322_PREFIX_READY')
+          PY
+      - name: Run exact preceding native test sequence and LBS-200 once
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\tests\Test-WindowsPowerShell51.ps1 *>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\native-prefix.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve diagnostic log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-prefix-${{ matrix.mode }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/native-prefix.log
+          if-no-files-found: warn
+          retention-days: 7
