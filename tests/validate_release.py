@@ -748,5 +748,30 @@ def main():
     s.no('v0.6.4.1 diagnostics do not derive presence from trusted metadata',broker_summary,'$meta = Get-TaskBrokerMetadata')
     s.no('LBS-6 keeps permanent displayorder mutation absent',tray,"'/set', '{fwbootmgr}', 'displayorder'")
     s.no('LBS-6 keeps custom SYSTEM EXE absent',installer,'LenovoBootMenuBroker.exe')
+    # LBS-322: permanent workflow/authority ownership and executable focused suites.
+    entry_workflow=root/'.github/workflows/candidate-entry.yml'
+    observer_workflow=root/'.github/workflows/release-handoff-observer.yml'
+    s.c('LBS-322 trusted handoff workflow exists',entry_workflow.is_file())
+    s.c('LBS-322 trusted observation workflow exists',observer_workflow.is_file())
+    entry_text=txt(entry_workflow) if entry_workflow.is_file() else ''
+    observer_text=txt(observer_workflow) if observer_workflow.is_file() else ''
+    s.c('LBS-322 handoff checks out only trusted main revision',
+        'workflow_run:' in entry_text and "github.ref == 'refs/heads/main'" in entry_text
+        and 'ref: ${{ github.sha }}' in entry_text and 'persist-credentials: false' in entry_text)
+    s.c('LBS-322 observer has no contents or actions write permission',
+        'workflow_run:' in observer_text and 'contents: read' in observer_text
+        and 'actions: read' in observer_text and 'contents: write' not in observer_text
+        and 'actions: write' not in observer_text)
+    s.has('LBS-322 Development Completion publishes exact summary artifact',development_completion,
+          'development-completion-summary-${{ github.run_id }}-${{ github.run_attempt }}')
+    s.has('LBS-322 Candidate explicit dispatch binds exact SHA',candidate_workflow_text,'inputs.candidate_sha == github.sha')
+    for test_name in ('test_candidate_entry.py','test_candidate_entry_adapter.py','test_release_handoff_observer.py'):
+        test_path=root/'tests'/test_name
+        if not test_path.is_file():
+            s.c('LBS-322 focused suite '+test_name,False,'missing test')
+            continue
+        test_run=subprocess.run([sys.executable,'-B',str(test_path)],cwd=root,text=True,capture_output=True)
+        s.c('LBS-322 focused suite '+test_name,test_run.returncode==0,
+            (test_run.stdout+test_run.stderr)[-2000:] if test_run.returncode else '')
     return s.done()
 if __name__=='__main__': raise SystemExit(main())

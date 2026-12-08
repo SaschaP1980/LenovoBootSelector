@@ -209,6 +209,8 @@ For any `work/LBS-*` release, the detailed Candidate-entry contract in `docs/DEV
 
 Before implementation of changed executable/tooling paths, establish the focused validation owner. For changed Python validators/release tools/workflow helpers, select the runtime path early; prefer the real non-destructive CLI, then an existing focused consumer/test, and create a new self-test only when neither exists. A new self-test belongs with the implementation it validates and should be executed immediately when runnable.
 
+For normal authorized Work-Path releases after LBS-322 is installed, use the [trusted automatic Candidate Entry contract](DEVELOPMENT_GUIDELINES.md#trusted-automatic-candidate-entry-lbs-322). Record explicit focused, language, runtime-smoke and ownership decisions before pushing the final tree-identical request. The trusted default-branch workflow performs the post-qualification checks, updates the canonical ledger, creates the exact Candidate and explicitly dispatches Candidate Preflight. Do not manually create a competing Candidate. The existing manual steps below remain the fail-closed bootstrap/authority-change path and are also the required evidence checklist for automation.
+
 Operationally:
 
 1. freeze the intended final Work-Branch SHA;
@@ -244,7 +246,7 @@ After the intended Work tree is complete and all release metadata/generated arti
 9. require the summary/status Main SHA to remain current and the Work-Branch head to remain the tested SHA;
 10. record the run ID, summaries, totals, timings and Candidate Entry block in the rolling Issue ledger.
 
-No direct `workflow_dispatch` action is required. Ordinary checkpoint pushes intentionally produce only a skipped Development Completion run because they lack the request trailer.
+For the automatic route, create the unreferenced request with the additional exact `Release-Intent-Comment: <id>` trailer, update and independently read back the owner-authored structured release intent in the existing rolling comment, then advance the Work ref. The hosted handoff, not an interactive agent, owns steps 7–10 and Candidate creation. No direct `workflow_dispatch` action is required on the normal successful path. Ordinary checkpoint pushes intentionally produce only a skipped Development Completion run because they lack the request trailer. Requests without the release-intent trailer remain legacy/manual and never cause automatic publication.
 
 If any correction changes the Work tree or moves the Work head after a gate attempt, previous evidence is stale. Persist the correction, create a fresh tree-identical request commit, and rerun.
 
