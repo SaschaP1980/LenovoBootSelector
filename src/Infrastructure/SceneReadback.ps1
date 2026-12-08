@@ -48,6 +48,29 @@ function Read-SceneProtectedPlanningObservation {
     }
 }
 
+# Preserve the existing exception message and fail-closed route. Attach only
+# presentation data for roles demonstrably blocked by the original check.
+function New-SceneTargetFailureException {
+    param([string]$Message,$Scene,[string[]]$Targets,[string]$Reason,$Descriptions,$StorageContext)
+    $failure=[InvalidOperationException]::new($Message)
+    try {
+        $items=@(foreach($target in @($Targets|Select-Object -Unique)){
+            $raw=if($Descriptions.ContainsKey($target)){[string]$Descriptions[$target]}else{''}
+            $drive=Get-SceneTargetDrivePresentationCore -RawDescription $raw -StorageContext $StorageContext
+            if($Scene.nextTarget -ceq $target){
+                [pscustomobject]@{Role='Next';Guid=$target;Reason=$Reason;RawDescription=$raw;Drive=$drive}
+            }
+            if($Scene.defaultIntent -ceq 'SetTarget' -and $Scene.defaultTarget -ceq $target){
+                [pscustomobject]@{Role='Default';Guid=$target;Reason=$Reason;RawDescription=$raw;Drive=$drive}
+            }
+        })
+        $failure.Data['SceneTargetFailure']=[pscustomobject]@{SceneName=[string]$Scene.name;Blockers=$items}
+    } catch {
+        # Failure to enrich a notice must never replace or bypass the original block.
+    }
+    return $failure
+}
+
 # Only consume the existing attempt-specific protected restart verifier's
 # evidence. The coordinator never substitutes its own manager verifier.
 function Get-SceneExecutionProtectedObservation {
@@ -75,12 +98,20 @@ function Get-SceneExecutionProtectedObservation {
     $targets=@($scene.nextTarget)
     if($scene.defaultIntent -ceq 'SetTarget'){$targets+=@($scene.defaultTarget)}
     $requiresStorage=$false
+    $storageTargets=@()
     foreach($target in $targets){
-        if((Resolve-SceneReadinessTargetCore -Guid $target -Facts $facts -NowUtc $now) -cne 'Ready' -or
-            -not (Get-EntryByGuid $target) -or -not (Get-TaskBrokerTarget -Guid $target)){throw 'SceneTargetUnavailable'}
-        if([string]$descriptions[$target] -ceq 'USB HDD'){$requiresStorage=$true}
+        $readiness=Resolve-SceneReadinessTargetCore -Guid $target -Facts $facts -NowUtc $now
+        if($readiness -cne 'Ready' -or
+            -not (Get-EntryByGuid $target) -or -not (Get-TaskBrokerTarget -Guid $target)){
+            $reason=if($readiness -ceq 'Ready'){'TargetUnconfirmed'}else{$readiness}
+            $displayStorage=if($storageUtc -and $storageUtc -ge $StartedUtc -and $storageUtc -le $Evidence.ObservedUtc){$storage}else{$null}
+            throw (New-SceneTargetFailureException 'SceneTargetUnavailable' $scene @($target) $reason $descriptions $displayStorage)
+        }
+        if([string]$descriptions[$target] -ceq 'USB HDD'){$requiresStorage=$true;$storageTargets+=@($target)}
     }
-    if($requiresStorage -and (-not $storageUtc -or $storageUtc -lt $StartedUtc -or $storageUtc -gt $Evidence.ObservedUtc)){throw 'SceneStorageObservationUnbound'}
+    if($requiresStorage -and (-not $storageUtc -or $storageUtc -lt $StartedUtc -or $storageUtc -gt $Evidence.ObservedUtc)){
+        throw (New-SceneTargetFailureException 'SceneStorageObservationUnbound' $scene $storageTargets 'StorageUnbound' $descriptions $null)
+    }
     $defaultKind=switch -CaseSensitive ($proof.DefaultKind){'configured'{'Value'} 'none'{'None'} default{throw 'SceneDefaultUnknown'}}
     foreach($guid in @($proof.DefaultGuid,$Evidence.Guid)){
         if($guid -and (@($proof.AllowedGuids | Where-Object {$_ -ceq $guid}).Count -ne 1 -or -not $descriptions.ContainsKey($guid))){throw 'SceneCurrentIdentityUnknown'}

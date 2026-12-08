@@ -1,5 +1,6 @@
 ﻿#requires -version 5.1
 # LBS-286: native production WinForms scene paths, isolated files and no hardware.
+param([switch]$Lbs327Only)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -157,6 +158,143 @@ function Test-SceneEmptyGlyphRaster($Form,[int]$Size) {
         return ($runs -eq 2)
     } finally {$bitmap.Dispose()}
 }
+
+# LBS-327 owns a separately counted focused group inside the retained native UI
+# suite. The existing 238-assertion aggregate contract remains unchanged.
+function Invoke-Lbs327ResultTests {
+    $oldLocale=$script:UiLocale;$oldEntries=$script:CurrentEntries;$oldAliases=$script:EntryAliases
+    $oldCache=$script:SceneTargetPresentationCache
+    $script:Lbs327Checks=0
+    function Assert-327([bool]$Value,[string]$Name) {
+        if(-not $Value){throw "FAIL LBS327 $Name"}
+        $script:Lbs327Checks++;Write-Host "PASS LBS327 $Name"
+    }
+    # Exercise the actual production notice constructor and layout; intercept
+    # only the final blocking ShowDialog call and unrelated popup refresh.
+    $definition=@($ast.EndBlock.Statements|Where-Object {$_ -is [Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -ceq 'Show-LenovoNoticeDialog'})[0]
+    . ([scriptblock]::Create($definition.Extent.Text))
+    function Update-SceneExecutionPresentation {}
+    function Get-LenovoDialogOwner {return $null}
+    function Prepare-LenovoDialogDpiLayout {
+        param($Form,$Owner,$Role)
+        Set-LenovoRegularDialogDpiLayout -Form $Form -Root $Form.Controls[0] -Scale $script:Lbs327Scale -WorkingArea ([Drawing.Rectangle]::new(0,0,800,600))
+    }
+    function Show-LenovoOwnedDialog {
+        param($Form,$Owner)
+        $shell=$Form.Controls[0].Tag
+        $heading=Get-UiControl $Form 'DialogHeading';$message=Get-UiControl $Form 'DialogMessage'
+        $script:Lbs327Notice=[pscustomobject]@{
+            Heading=$heading.Text;Message=$message.Text;Accessible=$shell.Glyph.AccessibleDescription
+            Fits=($Form.Width -le 800 -and $Form.Height -le 600 -and $message.Right -le $shell.Body.Width -and $message.Bottom -le $shell.Body.Height)
+            SafeClose=([object]::ReferenceEquals($Form.AcceptButton,$Form.CancelButton) -and $shell.Close -and $shell.Close.Enabled)
+            Scroll=($shell.Body.Height -gt $shell.Viewport.Height)
+        }
+        return [Windows.Forms.DialogResult]::OK
+    }
+    $a='{aaaaaaaa-1111-1111-1111-111111111111}';$b='{bbbbbbbb-2222-2222-2222-222222222222}'
+    # PS 5.1 string repetition, not a physical-device identity.
+    $model=('Trusted SSD '+('Long model name '*8)).Trim()
+    $known=[pscustomobject]@{Kind='Associated';Name=$model;Status='Known'}
+    $unknown=[pscustomobject]@{Kind='None';Name='';Status='Absent'}
+    $block=[pscustomobject]@{Role='Next';Guid=$a;Reason='TargetMissing';RawDescription='NVMe0';Drive=$unknown}
+    $details=[pscustomobject]@{SceneName='Gaming Session';Blockers=@($block)}
+    $context=[pscustomobject]@{SceneFailureKey='Scenes.Execution.TargetUnavailable';SceneFailureDetails=$details
+        SceneState=$null;SceneJournalError=$false;SceneJournalStarted=$false;SceneReadPhaseStage='Prepare';SceneRepairUsed=$false}
+    try {
+        $script:CurrentEntries=@()
+        $script:EntryAliases=@{};$script:EntryAliases[$a]='Windows: Gaming '+('X'*15)
+        $script:SceneTargetPresentationCache=@{};$script:SceneTargetPresentationCache[$a]=[pscustomobject]@{RawDescription='NVMe0';Title='NVMe0';Drive=$known}
+        $script:UiLocale='de-DE';$script:Lbs327Scale=1
+        Show-SceneExecutionOutcome $context Failure
+        $n=$script:Lbs327Notice
+        Assert-327 ($n.Heading -ceq 'Startziel momentan nicht verfügbar' -and $n.Message.Contains('Gaming Session') -and $n.Message.Contains($script:EntryAliases[$a])) 'actual localized blocker heading, scene and saved alias'
+        Assert-327 ($n.Message.Contains($model) -and $n.Message.Contains('Zuletzt bekannt') -and -not $n.Message.Contains($a)) 'last-known identity-bound model and no raw GUID'
+        Assert-327 ($n.Message.Contains('Es wurde keine Startzieländerung und keine Windows-Aktion angefordert.')) 'pre-write outcome is explicit'
+        foreach($locale in @('de-DE','en-US')) {
+            $script:UiLocale=$locale
+            foreach($scale in @(1.0,2.5)){
+                $script:Lbs327Scale=$scale
+                Show-SceneExecutionOutcome $context Failure
+                $n=$script:Lbs327Notice
+                Assert-327 ($n.Fits -and $n.SafeClose -and $n.Accessible -ceq $n.Message -and $n.Message.Contains($model)) "native dialog bounds, complete accessible text and safe close $locale $scale"
+            }
+        }
+        $script:UiLocale='de-DE';$script:Lbs327Scale=1
+        $script:SceneTargetPresentationCache=@{}
+        Show-SceneExecutionOutcome $context Failure
+        Assert-327 ($script:Lbs327Notice.Message.Contains('Laufwerk unbekannt') -and -not $script:Lbs327Notice.Message.Contains($model)) 'missing model never guessed'
+        $block.Reason='TargetAmbiguous'
+        $script:SceneTargetPresentationCache[$a]=[pscustomobject]@{RawDescription='NVMe0';Title='NVMe0';Drive=$known}
+        Show-SceneExecutionOutcome $context Failure
+        Assert-327 ($script:Lbs327Notice.Heading -ceq 'Startziel konnte nicht bestätigt werden' -and $script:Lbs327Notice.Message.Contains('Laufwerk unbekannt') -and -not $script:Lbs327Notice.Message.Contains($model)) 'ambiguous target does not reuse cached drive'
+        $block.Reason='UsbUnavailable';$block.RawDescription='USB HDD'
+        $usb=[pscustomobject]@{Kind='UsbContext';Name='Observed USB SSD';Status='Known'}
+        $script:SceneTargetPresentationCache[$a]=[pscustomobject]@{RawDescription='USB HDD';Title='USB HDD';Drive=$usb}
+        Show-SceneExecutionOutcome $context Failure
+        Assert-327 ($script:Lbs327Notice.Message.Contains('Observed USB SSD') -and $script:Lbs327Notice.Message.Contains('Zuordnung nicht bestätigt') -and $script:Lbs327Notice.Message.Contains('Laufwerk unbekannt')) 'generic USB is context, never a proven physical assignment'
+        $block.Role='Default';$block.Reason='TargetMissing';$block.RawDescription='NVMe0'
+        $block.Drive=$known
+        $details.Blockers=@($block,[pscustomobject]@{Role='Next';Guid=$b;Reason='TargetUnconfirmed';RawDescription='';Drive=$unknown})
+        $script:EntryAliases[$b]='Second saved target'
+        $context.SceneState=[pscustomobject]@{DefaultEffect='Verified';NextEffect='Unknown';PowerEffect='NotStarted';Outcome='Failed'}
+        Show-SceneExecutionOutcome $context Failure
+        $n=$script:Lbs327Notice
+        Assert-327 ($n.Message.Contains((Get-LocalizedString -Key 'Scenes.Default')) -and $n.Message.Contains((Get-LocalizedString -Key 'Scenes.Next')) -and $n.Message.Contains('Second saved target') -and $n.Message.Contains($model)) 'both proven roles, exact names and current known drive'
+        Assert-327 ($n.Message.Contains((Get-LocalizedString -Key 'Scenes.Execution.Effect.Verified')) -and $n.Message.Contains((Get-LocalizedString -Key 'Scenes.Execution.Effect.Unknown')) -and -not $n.Message.Contains('Es wurde keine Startzieländerung und keine Windows-Aktion angefordert.')) 'partial effects are truthful'
+        $context.SceneRepairUsed=$true
+        $context.SceneState=[pscustomobject]@{DefaultEffect='NotStarted';NextEffect='NotStarted';PowerEffect='NotStarted';Outcome='Failed'}
+        Show-SceneExecutionOutcome $context Failure
+        Assert-327 ($script:Lbs327Notice.Message.Contains((Get-LocalizedString -Key 'Scenes.Execution.PriorAttemptEffects')) -and -not $script:Lbs327Notice.Message.Contains((Get-LocalizedString -Key 'Scenes.Execution.NoEffectsRequested'))) 'renewed attempt does not erase possible prior effects'
+        $context.SceneRepairUsed=$false
+        # Real protected observation, with external hardware owners replaced.
+        function Read-SceneProtectedPlanningObservation {param($ManagerHash,$EntriesHash) return [pscustomobject]@{WriterFingerprint='writer';OriginStamp='origin';MetadataToken='meta';AllowedGuids=@($a,$b)}}
+        function Test-SceneInventoryIdentityCore {param($Text) return $true}
+        function ConvertFrom-FirmwareEntriesText {param($Text) return @{$a='USB HDD';$b='NVMe0'}}
+        function Get-TaskBrokerMetadata {return [pscustomobject]@{targets=@()}}
+        function Compare-BootTargetDriftCore {param($InstalledTargets,$Descriptions,$DisplayOrder) return [pscustomobject]@{HasDrift=$false}}
+        function Get-EntryByGuid {param($Guid) $script:Lbs327EntryReads++;return [pscustomobject]@{Guid=$Guid}}
+        function Get-TaskBrokerTarget {param($Guid) $script:Lbs327TaskReads++;return [pscustomobject]@{Guid=$Guid}}
+        function Get-327Failure($Record,$Storage) {
+            $now=[datetime]::UtcNow
+            $e=[pscustomobject]@{ManagerHash='m';EntriesHash='e';OriginStamp='origin';EntriesText='inventory';DisplayOrder=@($a,$b);ObservedUtc=$now}
+            $r=[pscustomobject]@{RestartWriterFingerprint='writer';StorageContext=$Storage;StorageObservedUtc=$now.ToString('o')}
+            try { [void](Get-SceneExecutionProtectedObservation -Record $Record -LibraryToken 'lib' -Evidence $e -Result $r -StartedUtc $now.AddSeconds(-1)) }
+            catch {if($_.Exception.Message -cne 'SceneTargetUnavailable'){throw};return $_.Exception.Data['SceneTargetFailure']}
+            throw 'Expected existing unavailable-target failure'
+        }
+        $storage=[pscustomobject]@{UsbResolution='None';UsbBootCandidates=@();UsbDisks=@();Disks=@()}
+        $script:Lbs327EntryReads=0;$script:Lbs327TaskReads=0
+        $record=New-LocalSceneRecord -Name 'Gaming Session' -Icon none -DefaultIntent SetTarget -DefaultTarget $b -NextTarget $a
+        $failure=Get-327Failure $record $storage
+        Assert-327 ($failure.SceneName -ceq 'Gaming Session' -and $failure.Blockers.Count -eq 1 -and $failure.Blockers[0].Role -ceq 'Next' -and $failure.Blockers[0].Guid -ceq $a -and $failure.Blockers[0].Reason -ceq 'UsbUnavailable' -and $script:Lbs327EntryReads -eq 0 -and $script:Lbs327TaskReads -eq 0) 'actual fail-closed first target and no evaluation of untested second target'
+        $record=New-LocalSceneRecord -Name 'Both roles' -Icon none -DefaultIntent SetTarget -DefaultTarget $a -NextTarget $a
+        $failure=Get-327Failure $record $storage
+        Assert-327 ($failure.Blockers.Count -eq 2 -and @($failure.Blockers|Where-Object {$_.Guid -ceq $a}).Count -eq 2 -and @($failure.Blockers.Role|Sort-Object -Unique).Count -eq 2) 'same proven blocking GUID identifies both actual roles'
+        $script:Lbs327EntryReads=0;$script:Lbs327TaskReads=0
+        $record=New-LocalSceneRecord -Name 'Default role' -Icon none -DefaultIntent SetTarget -DefaultTarget $a -NextTarget $b
+        $failure=Get-327Failure $record $storage
+        Assert-327 ($failure.Blockers.Count -eq 1 -and $failure.Blockers[0].Role -ceq 'Default' -and $failure.Blockers[0].Guid -ceq $a -and $script:Lbs327EntryReads -eq 1 -and $script:Lbs327TaskReads -eq 1) 'actual default blocker after ready next target, same guard call counts'
+        $nvme=[pscustomobject]@{Model='Exact observed NVMe';BusType='NVMe'}
+        $snapshot=[pscustomobject]@{UsbResolution='None';Disks=@($nvme)}
+        $entry=Get-FriendlyBootEntry -Guid $a -RawDescription 'NVMe0' -StorageContext $snapshot
+        $script:SceneTargetPresentationCache=@{}
+        Update-SceneTargetPresentationCache -Entries @($entry)
+        $missing=Get-FriendlyBootEntry -Guid $a -RawDescription 'NVMe0' -StorageContext $storage
+        Update-SceneTargetPresentationCache -Entries @($missing)
+        Assert-327 ($script:SceneTargetPresentationCache[$a].Drive.Name -ceq 'Exact observed NVMe') 'verified inventory cache retains known model when drive absent'
+        $ambiguous=[pscustomobject]@{UsbResolution='None';Disks=@($nvme,$nvme)}
+        Update-SceneTargetPresentationCache -Entries @((Get-FriendlyBootEntry -Guid $a -RawDescription 'NVMe0' -StorageContext $ambiguous))
+        Assert-327 ($script:SceneTargetPresentationCache[$a].Drive.Status -cne 'Known') 'ambiguous inventory invalidates last-known model'
+        Write-Host "LBS327 RESULT TOTAL $script:Lbs327Checks/18"
+        if($script:Lbs327Checks -ne 18){throw 'Unexpected LBS327 result total'}
+    } finally {
+        $script:UiLocale=$oldLocale;$script:CurrentEntries=$oldEntries;$script:EntryAliases=$oldAliases
+        $script:SceneTargetPresentationCache=$oldCache
+    }
+}
+
+if($Lbs327Only){Invoke-Lbs327ResultTests;return}
+
 $dir=Join-Path ([IO.Path]::GetTempPath()) ('lbs286-ui-'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($dir)
 try {
@@ -883,6 +1021,7 @@ try {
         }
     }
     [void](Set-ActiveLocale -Locale de-DE -Persist)
+    Invoke-Lbs327ResultTests
     Write-Host "LBS286 SCENE UI TOTAL $script:checks/238"
     if($script:checks -ne 238){exit 1}
 } finally {

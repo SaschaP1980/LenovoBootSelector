@@ -78,7 +78,7 @@ function New-SceneExecutionReservation {
             SceneJournalPath=$JournalPath;SceneJournalToken=$journal.Token;SceneWriterPhase=$null
             SceneJournalStarted=$false;SceneJournalError=$false;SceneAbort=$false
             SceneReadPhaseId='';SceneReadPhaseStage='';SceneFinalObservation=$null;SceneProgress=$null
-            SceneFailureKey='';SceneReadRetryUsed=$false;SceneRepairUsed=$false
+            SceneFailureKey='';SceneFailureDetails=$null;SceneReadRetryUsed=$false;SceneRepairUsed=$false
             ScenePriorJournalStatus=$journal.Status;ScenePriorRecoveryRequired=$journal.RecoveryRequired
         }
         if ((Get-SceneExecutionAdmissionBlocker) -or $script:BackgroundRefreshState.PendingRequest -or
@@ -294,7 +294,7 @@ function Start-SceneExecution {
             SceneJournalStarted=$false;SceneJournalError=$false;SceneAbort=$false;SceneReadPhaseId='';SceneReadPhaseStage=''
             SceneFinalObservation=$null;SceneProgress=$null;SceneRecordToken=(Get-SceneExecutionRecordTokenCore $record)
             SceneRecordId=$Id;SceneLibraryToken=$LibraryToken
-            ScenePresentedUtc=$null;SceneConsentUtc=$null;SceneConsentToken='';SceneFailureKey=''
+            ScenePresentedUtc=$null;SceneConsentUtc=$null;SceneConsentToken='';SceneFailureKey='';SceneFailureDetails=$null
             SceneReadRetryUsed=$false;SceneRepairUsed=$false
             ScenePriorJournalStatus=$journal.Status;ScenePriorRecoveryRequired=$journal.RecoveryRequired
         }
@@ -754,6 +754,9 @@ function Complete-SceneExecution {
                 }
             }
             Write-SceneExecutionCheckpoint $Context.Id PhaseFailure $Context.Blocker $false
+            if ($Context.PSObject.Properties['SceneFailureDetails'] -and $_.Exception.Message -cin @('SceneTargetUnavailable','SceneStorageObservationUnbound')) {
+                $Context.SceneFailureDetails=$_.Exception.Data['SceneTargetFailure']
+            }
             if ($Context.PSObject.Properties['SceneFailureKey']) {
                 $Context.SceneFailureKey=switch -CaseSensitive ($_.Exception.Message) {
                     'SceneTargetUnavailable' {'Scenes.Execution.TargetUnavailable'}

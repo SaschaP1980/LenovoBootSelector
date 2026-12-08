@@ -3005,6 +3005,7 @@ $script:LastStatusText = ''
 $script:ExitRequested = $false
 $script:StorageContext = $null
 $script:SceneStorageObservation = $null
+$script:SceneTargetPresentationCache = @{}
 $script:AutostartCheckbox = $null
 $script:AutostartTextLabel = $null
 $script:AutostartMenuItem = $null
@@ -4018,6 +4019,11 @@ function Apply-FirmwareBootState {
     }
 
     $script:CurrentEntries = @($State.Entries)
+    if($VerifiedFresh){
+        # Optional scene-result display history must never affect boot state.
+        try {Update-SceneTargetPresentationCache -Entries $script:CurrentEntries}
+        catch {$script:SceneTargetPresentationCache=@{}}
+    }
     $script:SelectedGuid = if ($State.SelectedGuid) { $State.SelectedGuid.ToLowerInvariant() } else { $null }
     $script:NextBootFirmwareReadVerified = [bool]$VerifiedFresh
     $script:SystemStatusNextObservedUtc = if ($VerifiedFresh) { $script:SystemStatusManagerObservedUtc } else { $null }

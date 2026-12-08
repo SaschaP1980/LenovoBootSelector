@@ -145,7 +145,19 @@ function Get-LocalizationCatalogCore {
             'Scenes.Execution.ConfirmTitle' = 'Execute scene'
             'Scenes.Execution.Power.Restart' = 'Windows will restart. Save open documents first.'
             'Scenes.Execution.Power.Shutdown' = 'Windows will shut down. The next target applies on power-on. Save open documents first.'
-            'Scenes.Execution.TargetUnavailable' = 'A saved boot target is not currently available or cannot be verified. No power action was requested.'
+            'Scenes.Execution.TargetUnavailable' = 'A saved boot target is not currently available or cannot be verified.'
+            'Scenes.Execution.TargetUnavailableHeading' = 'Boot target currently unavailable'
+            'Scenes.Execution.TargetUnconfirmedHeading' = 'Boot target could not be verified'
+            'Scenes.Execution.TargetUnavailableStatus' = 'Unavailable'
+            'Scenes.Execution.TargetUnconfirmedStatus' = 'Unconfirmed'
+            'Scenes.Execution.BlockedScene' = 'Scene'
+            'Scenes.Execution.DriveKnown' = 'Drive'
+            'Scenes.Execution.DriveLastKnown' = 'Last known drive'
+            'Scenes.Execution.DriveUnknown' = 'Drive unknown'
+            'Scenes.Execution.UsbObserved' = 'Observed USB boot medium (mapping unconfirmed)'
+            'Scenes.Execution.UsbLastKnown' = 'Last known USB boot medium (mapping unconfirmed)'
+            'Scenes.Execution.NoEffectsRequested' = 'No boot target change or Windows action was requested.'
+            'Scenes.Execution.PriorAttemptEffects' = 'An earlier attempt may already have changed boot targets. The following statuses refer to the current attempt.'
             'Scenes.Execution.IntentChanged' = 'The saved scene changed during preparation. Select the scene again. No power action was requested.'
             'Scenes.Execution.ConfirmDetail' = 'These are the freshly observed current values and the exact planned changes. The plan will be checked again after confirmation.'
             'Scenes.Execution.ConfirmNotice' = 'The default and next target may change. After a write starts, stopping cannot undo it. Windows is requested to restart or shut down only after verification.'
@@ -840,7 +852,19 @@ function Get-LocalizationCatalogCore {
             'Scenes.Execution.ConfirmTitle' = 'Szene ausführen'
             'Scenes.Execution.Power.Restart' = 'Windows wird neu gestartet. Speichere zuvor offene Dokumente.'
             'Scenes.Execution.Power.Shutdown' = 'Windows wird heruntergefahren. Das nächste Startziel gilt beim Einschalten. Speichere zuvor offene Dokumente.'
-            'Scenes.Execution.TargetUnavailable' = 'Ein gespeichertes Startziel ist momentan nicht verfügbar oder konnte nicht bestätigt werden. Es wurde keine Windows-Aktion angefordert.'
+            'Scenes.Execution.TargetUnavailable' = 'Ein gespeichertes Startziel ist momentan nicht verfügbar oder konnte nicht bestätigt werden.'
+            'Scenes.Execution.TargetUnavailableHeading' = 'Startziel momentan nicht verfügbar'
+            'Scenes.Execution.TargetUnconfirmedHeading' = 'Startziel konnte nicht bestätigt werden'
+            'Scenes.Execution.TargetUnavailableStatus' = 'Nicht verfügbar'
+            'Scenes.Execution.TargetUnconfirmedStatus' = 'Nicht bestätigt'
+            'Scenes.Execution.BlockedScene' = 'Szene'
+            'Scenes.Execution.DriveKnown' = 'Laufwerk'
+            'Scenes.Execution.DriveLastKnown' = 'Zuletzt bekanntes Laufwerk'
+            'Scenes.Execution.DriveUnknown' = 'Laufwerk unbekannt'
+            'Scenes.Execution.UsbObserved' = 'Beobachtetes USB-Startmedium (Zuordnung nicht bestätigt)'
+            'Scenes.Execution.UsbLastKnown' = 'Zuletzt bekanntes USB-Startmedium (Zuordnung nicht bestätigt)'
+            'Scenes.Execution.NoEffectsRequested' = 'Es wurde keine Startzieländerung und keine Windows-Aktion angefordert.'
+            'Scenes.Execution.PriorAttemptEffects' = 'Ein vorheriger Versuch kann Startziele bereits verändert haben. Die folgenden Statusangaben beziehen sich auf den aktuellen Versuch.'
             'Scenes.Execution.IntentChanged' = 'Die gespeicherte Szene wurde während der Vorbereitung geändert. Wähle die Szene erneut aus. Es wurde keine Windows-Aktion angefordert.'
             'Scenes.Execution.ConfirmDetail' = 'Dies sind die aktuell gelesenen Werte und die exakt geplanten Änderungen. Nach der Bestätigung wird der Plan erneut geprüft.'
             'Scenes.Execution.ConfirmNotice' = 'Standard- und nächstes Startziel können sich ändern. Ein Stopp macht begonnene Schreibvorgänge nicht rückgängig. Die Windows-Aktion wird erst nach der Prüfung angefordert.'
@@ -2288,6 +2312,38 @@ function New-SceneReadinessPlanCore {
     })
     $plan.Readiness='Available';$plan.Reason='Ready'
     return $plan
+}
+
+
+# Presentation only: expose existing storage classification without new IO,
+# serials, paths, or an invented per-physical-USB firmware identity.
+function Get-SceneTargetDrivePresentationCore {
+    param([string]$RawDescription,$StorageContext)
+    $value=[pscustomobject]@{Kind='None';Name='';Status='Unknown'}
+    if(-not $StorageContext -or $StorageContext.UsbResolution -ceq 'Unavailable'){return $value}
+    $disk=$null
+    if($RawDescription -ceq 'NVMe0' -and $StorageContext.PSObject.Properties['Disks']){
+        # The existing friendly target model knows NVMe0 on this platform
+        # only when exactly one NVMe disk is observed.
+        $matches=@($StorageContext.Disks|Where-Object {[string]$_.BusType -ceq 'NVMe'})
+        if($matches.Count -eq 1){$disk=$matches[0];$value.Kind='Associated'}
+        elseif($matches.Count -eq 0){$value.Status='Absent'}
+        else{$value.Status='Ambiguous'}
+    }elseif($RawDescription -ceq 'USB HDD'){
+        # A sole boot candidate is useful context, never a proven physical
+        # mapping of the generic firmware entry.
+        if($StorageContext.UsbResolution -ceq 'Candidate' -and @($StorageContext.UsbBootCandidates).Count -eq 1){
+            $disk=$StorageContext.UsbBootCandidates[0];$value.Kind='UsbContext'
+        }elseif($StorageContext.UsbResolution -ceq 'None'){$value.Status='Absent'}
+        elseif($StorageContext.UsbResolution -cin @('Ambiguous','Medium','Candidate')){$value.Status='Ambiguous'}
+    }
+    if($disk){
+        $name=([string]$disk.Model).Trim()
+        if($name -and $name -notmatch '^(Datentr\u00e4ger|Disk) \d+$' -and $name -notmatch '[\x00-\x1f\x7f]' -and $name.Length -le 512){
+            $value.Name=$name;$value.Status='Known'
+        }else{$value.Kind='None'}
+    }
+    return $value
 }
 
 # LBS-286 Part 4: deterministic orchestration policy only.
@@ -6024,7 +6080,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.0.19'
+$script:AppVersion = '2.0.0.20'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -6045,6 +6101,7 @@ $script:LastStatusText = ''
 $script:ExitRequested = $false
 $script:StorageContext = $null
 $script:SceneStorageObservation = $null
+$script:SceneTargetPresentationCache = @{}
 $script:AutostartCheckbox = $null
 $script:AutostartTextLabel = $null
 $script:AutostartMenuItem = $null
@@ -14373,6 +14430,29 @@ function Read-SceneProtectedPlanningObservation {
     }
 }
 
+# Preserve the existing exception message and fail-closed route. Attach only
+# presentation data for roles demonstrably blocked by the original check.
+function New-SceneTargetFailureException {
+    param([string]$Message,$Scene,[string[]]$Targets,[string]$Reason,$Descriptions,$StorageContext)
+    $failure=[InvalidOperationException]::new($Message)
+    try {
+        $items=@(foreach($target in @($Targets|Select-Object -Unique)){
+            $raw=if($Descriptions.ContainsKey($target)){[string]$Descriptions[$target]}else{''}
+            $drive=Get-SceneTargetDrivePresentationCore -RawDescription $raw -StorageContext $StorageContext
+            if($Scene.nextTarget -ceq $target){
+                [pscustomobject]@{Role='Next';Guid=$target;Reason=$Reason;RawDescription=$raw;Drive=$drive}
+            }
+            if($Scene.defaultIntent -ceq 'SetTarget' -and $Scene.defaultTarget -ceq $target){
+                [pscustomobject]@{Role='Default';Guid=$target;Reason=$Reason;RawDescription=$raw;Drive=$drive}
+            }
+        })
+        $failure.Data['SceneTargetFailure']=[pscustomobject]@{SceneName=[string]$Scene.name;Blockers=$items}
+    } catch {
+        # Failure to enrich a notice must never replace or bypass the original block.
+    }
+    return $failure
+}
+
 # Only consume the existing attempt-specific protected restart verifier's
 # evidence. The coordinator never substitutes its own manager verifier.
 function Get-SceneExecutionProtectedObservation {
@@ -14400,12 +14480,20 @@ function Get-SceneExecutionProtectedObservation {
     $targets=@($scene.nextTarget)
     if($scene.defaultIntent -ceq 'SetTarget'){$targets+=@($scene.defaultTarget)}
     $requiresStorage=$false
+    $storageTargets=@()
     foreach($target in $targets){
-        if((Resolve-SceneReadinessTargetCore -Guid $target -Facts $facts -NowUtc $now) -cne 'Ready' -or
-            -not (Get-EntryByGuid $target) -or -not (Get-TaskBrokerTarget -Guid $target)){throw 'SceneTargetUnavailable'}
-        if([string]$descriptions[$target] -ceq 'USB HDD'){$requiresStorage=$true}
+        $readiness=Resolve-SceneReadinessTargetCore -Guid $target -Facts $facts -NowUtc $now
+        if($readiness -cne 'Ready' -or
+            -not (Get-EntryByGuid $target) -or -not (Get-TaskBrokerTarget -Guid $target)){
+            $reason=if($readiness -ceq 'Ready'){'TargetUnconfirmed'}else{$readiness}
+            $displayStorage=if($storageUtc -and $storageUtc -ge $StartedUtc -and $storageUtc -le $Evidence.ObservedUtc){$storage}else{$null}
+            throw (New-SceneTargetFailureException 'SceneTargetUnavailable' $scene @($target) $reason $descriptions $displayStorage)
+        }
+        if([string]$descriptions[$target] -ceq 'USB HDD'){$requiresStorage=$true;$storageTargets+=@($target)}
     }
-    if($requiresStorage -and (-not $storageUtc -or $storageUtc -lt $StartedUtc -or $storageUtc -gt $Evidence.ObservedUtc)){throw 'SceneStorageObservationUnbound'}
+    if($requiresStorage -and (-not $storageUtc -or $storageUtc -lt $StartedUtc -or $storageUtc -gt $Evidence.ObservedUtc)){
+        throw (New-SceneTargetFailureException 'SceneStorageObservationUnbound' $scene $storageTargets 'StorageUnbound' $descriptions $null)
+    }
     $defaultKind=switch -CaseSensitive ($proof.DefaultKind){'configured'{'Value'} 'none'{'None'} default{throw 'SceneDefaultUnknown'}}
     foreach($guid in @($proof.DefaultGuid,$Evidence.Guid)){
         if($guid -and (@($proof.AllowedGuids | Where-Object {$_ -ceq $guid}).Count -ne 1 -or -not $descriptions.ContainsKey($guid))){throw 'SceneCurrentIdentityUnknown'}
@@ -14785,7 +14873,7 @@ function New-SceneExecutionReservation {
             SceneJournalPath=$JournalPath;SceneJournalToken=$journal.Token;SceneWriterPhase=$null
             SceneJournalStarted=$false;SceneJournalError=$false;SceneAbort=$false
             SceneReadPhaseId='';SceneReadPhaseStage='';SceneFinalObservation=$null;SceneProgress=$null
-            SceneFailureKey='';SceneReadRetryUsed=$false;SceneRepairUsed=$false
+            SceneFailureKey='';SceneFailureDetails=$null;SceneReadRetryUsed=$false;SceneRepairUsed=$false
             ScenePriorJournalStatus=$journal.Status;ScenePriorRecoveryRequired=$journal.RecoveryRequired
         }
         if ((Get-SceneExecutionAdmissionBlocker) -or $script:BackgroundRefreshState.PendingRequest -or
@@ -15001,7 +15089,7 @@ function Start-SceneExecution {
             SceneJournalStarted=$false;SceneJournalError=$false;SceneAbort=$false;SceneReadPhaseId='';SceneReadPhaseStage=''
             SceneFinalObservation=$null;SceneProgress=$null;SceneRecordToken=(Get-SceneExecutionRecordTokenCore $record)
             SceneRecordId=$Id;SceneLibraryToken=$LibraryToken
-            ScenePresentedUtc=$null;SceneConsentUtc=$null;SceneConsentToken='';SceneFailureKey=''
+            ScenePresentedUtc=$null;SceneConsentUtc=$null;SceneConsentToken='';SceneFailureKey='';SceneFailureDetails=$null
             SceneReadRetryUsed=$false;SceneRepairUsed=$false
             ScenePriorJournalStatus=$journal.Status;ScenePriorRecoveryRequired=$journal.RecoveryRequired
         }
@@ -15461,6 +15549,9 @@ function Complete-SceneExecution {
                 }
             }
             Write-SceneExecutionCheckpoint $Context.Id PhaseFailure $Context.Blocker $false
+            if ($Context.PSObject.Properties['SceneFailureDetails'] -and $_.Exception.Message -cin @('SceneTargetUnavailable','SceneStorageObservationUnbound')) {
+                $Context.SceneFailureDetails=$_.Exception.Data['SceneTargetFailure']
+            }
             if ($Context.PSObject.Properties['SceneFailureKey']) {
                 $Context.SceneFailureKey=switch -CaseSensitive ($_.Exception.Message) {
                     'SceneTargetUnavailable' {'Scenes.Execution.TargetUnavailable'}
@@ -21082,6 +21173,11 @@ function Apply-FirmwareBootState {
     }
 
     $script:CurrentEntries = @($State.Entries)
+    if($VerifiedFresh){
+        # Optional scene-result display history must never affect boot state.
+        try {Update-SceneTargetPresentationCache -Entries $script:CurrentEntries}
+        catch {$script:SceneTargetPresentationCache=@{}}
+    }
     $script:SelectedGuid = if ($State.SelectedGuid) { $State.SelectedGuid.ToLowerInvariant() } else { $null }
     $script:NextBootFirmwareReadVerified = [bool]$VerifiedFresh
     $script:SystemStatusNextObservedUtc = if ($VerifiedFresh) { $script:SystemStatusManagerObservedUtc } else { $null }
@@ -23984,6 +24080,103 @@ function Get-SceneExecutionEffectText {
     ) -join [Environment]::NewLine)
 }
 
+# Local RAM-only display history. The caller supplies already projected
+# verified inventory; no read, refresh, persistence, remapping or telemetry.
+function Update-SceneTargetPresentationCache {
+    param([object[]]$Entries)
+    $previous=$script:SceneTargetPresentationCache
+    $cache=@{}
+    if($previous){foreach($key in $previous.Keys){$cache[$key]=$previous[$key]}}
+    if(@($Entries).Count -gt 256){$script:SceneTargetPresentationCache=@{};return}
+    $seen=@{}
+    foreach($entry in $Entries){
+        $guid=ConvertTo-PortableGuidCore ([string]$entry.Guid)
+        if($seen.ContainsKey($guid)){[void]$cache.Remove($guid);continue}
+        $seen[$guid]=$true
+        $raw=[string]$entry.RawDescription
+        $drive=Get-SceneTargetDrivePresentationCore -RawDescription $raw -StorageContext $entry.LocalizationStorageContext
+        $prior=$cache[$guid]
+        if($drive.Status -cin @('Absent','Unknown') -and $prior -and $prior.RawDescription -ceq $raw -and $prior.Drive.Status -ceq 'Known'){
+            $drive=$prior.Drive
+        }
+        $cache[$guid]=[pscustomobject]@{RawDescription=$raw;Title=[string]$entry.Title;Drive=$drive}
+    }
+    $script:SceneTargetPresentationCache=if($cache.Count -le 256){$cache}else{@{}}
+}
+
+function ConvertTo-SceneResultDisplayText {
+    param([AllowNull()][string]$Value)
+    if(-not $Value){return ''}
+    $text=($Value -replace '[\x00-\x1f\x7f]',' ').Trim()
+    # Do not expose a raw firmware identity as a fallback display label.
+    if($text -match '(?i)\{?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}?'){return ''}
+    if($text.Length -gt 512){return ($text.Substring(0,512)+[char]0x2026)}
+    return $text
+}
+
+function Get-SceneExecutionBlockerNotice {
+    param($Context)
+    $details=$Context.SceneFailureDetails
+    $blocks=@(if($details){$details.Blockers})
+    $heading=Get-LocalizedString -Key 'Scenes.Execution.TargetUnconfirmedHeading'
+    if($blocks.Count -and @($blocks|Where-Object {$_.Reason -cnotin @('TargetMissing','UsbUnavailable')}).Count -eq 0){
+        $heading=Get-LocalizedString -Key 'Scenes.Execution.TargetUnavailableHeading'
+    }
+    $lines=@()
+    if($details){
+        $sceneName=ConvertTo-SceneResultDisplayText $details.SceneName
+        if($sceneName){$lines+=((Get-LocalizedString -Key 'Scenes.Execution.BlockedScene')+': '+$sceneName)}
+    }
+    foreach($block in $blocks){
+        if($block.Role -cnotin @('Default','Next')){continue}
+        $guid=[string]$block.Guid
+        $prior=if($script:SceneTargetPresentationCache){$script:SceneTargetPresentationCache[$guid]}else{$null}
+        $resolved=Resolve-SceneTargetCore -Entries @($script:CurrentEntries) -Guid $guid
+        $name=ConvertTo-SceneResultDisplayText (Get-EntryAlias -Guid $guid)
+        if(-not $name){
+            if($resolved.Status -ceq 'Present'){$name=ConvertTo-SceneResultDisplayText ([string]$resolved.Entry.Title)}
+            elseif($resolved.Status -ceq 'Missing' -and $prior){$name=ConvertTo-SceneResultDisplayText $prior.Title}
+        }
+        if(-not $name){$name=Get-LocalizedString -Key 'Scenes.TargetNotListed'}
+        $role=Get-LocalizedString -Key ('Scenes.'+$block.Role)
+        $reason=Get-LocalizedString -Key $(if($block.Reason -cin @('TargetMissing','UsbUnavailable')){'Scenes.Execution.TargetUnavailableStatus'}else{'Scenes.Execution.TargetUnconfirmedStatus'})
+        $lines+=('');$lines+=($role+': '+$name+' ('+$reason+')')
+        $drive=$block.Drive;$lastKnown=$false
+        $compatiblePrior=$prior -and (-not $block.RawDescription -or $prior.RawDescription -ceq $block.RawDescription)
+        if($block.Reason -ceq 'TargetAmbiguous' -or $resolved.Status -ceq 'Ambiguous' -or ($drive -and $drive.Status -ceq 'Ambiguous')){
+            $drive=$null
+        }elseif((-not $drive -or $drive.Status -cne 'Known') -and $compatiblePrior -and $prior.Drive.Status -ceq 'Known'){
+            $drive=$prior.Drive;$lastKnown=$true
+        }
+        $model=if($drive -and $drive.Status -ceq 'Known'){ConvertTo-SceneResultDisplayText $drive.Name}else{''}
+        if($model -and $drive.Kind -ceq 'Associated'){
+            $lines+=((Get-LocalizedString -Key $(if($lastKnown){'Scenes.Execution.DriveLastKnown'}else{'Scenes.Execution.DriveKnown'}))+': '+$model)
+        }else{
+            $lines+=(Get-LocalizedString -Key 'Scenes.Execution.DriveUnknown')
+            if($model -and $drive.Kind -ceq 'UsbContext'){
+                $lines+=((Get-LocalizedString -Key $(if($lastKnown){'Scenes.Execution.UsbLastKnown'}else{'Scenes.Execution.UsbObserved'}))+': '+$model)
+            }
+        }
+    }
+    if(-not $blocks.Count){$lines+=(Get-LocalizedString -Key 'Scenes.Execution.TargetUnavailable')}
+    $lines+=('')
+    $state=$Context.SceneState
+    if($state){
+        # A retry may have had effects before a new attempt. Explicitly
+        # distinguish earlier effects from the current attempt's status.
+        if($Context.SceneRepairUsed){$lines+=(Get-LocalizedString -Key 'Scenes.Execution.PriorAttemptEffects')}
+        elseif(-not $Context.SceneJournalError -and $state.DefaultEffect -ceq 'NotStarted' -and $state.NextEffect -ceq 'NotStarted' -and $state.PowerEffect -ceq 'NotStarted'){
+            $lines+=(Get-LocalizedString -Key 'Scenes.Execution.NoEffectsRequested')
+        }
+        $lines+=(Get-SceneExecutionEffectText $state.DefaultEffect $state.NextEffect $state.PowerEffect)
+    }elseif($Context.SceneReadPhaseStage -ceq 'Prepare' -and -not $Context.SceneJournalStarted -and -not $Context.SceneRepairUsed -and -not $Context.SceneJournalError){
+        $lines+=(Get-LocalizedString -Key 'Scenes.Execution.NoEffectsRequested')
+    }else{
+        $lines+=(Get-LocalizedString -Key 'Scenes.Execution.ResultBlocked')
+    }
+    return [pscustomobject]@{Heading=$heading;Message=(($lines -join [Environment]::NewLine).Trim())}
+}
+
 function Show-SceneExecutionOutcome {
     param($Context,[string]$Event)
     Update-SceneExecutionPresentation
@@ -23992,10 +24185,23 @@ function Show-SceneExecutionOutcome {
     $key=if($state -and $state.Outcome -ceq 'PowerRequested'){'Scenes.Execution.ResultRequested'}elseif($state -and $state.Outcome -ceq 'Cancelled'){'Scenes.Execution.ResultCancelled'}else{'Scenes.Execution.ResultUnknown'}
     $effects=$state -and ($state.DefaultEffect -cnotin @('NotStarted','Unchanged') -or $state.NextEffect -cne 'NotStarted' -or $state.PowerEffect -cne 'NotStarted')
     $message=if(-not $effects -and $Event -cne 'Cancel'){Get-LocalizedString -Key 'Scenes.Execution.Unavailable'}else{Get-LocalizedString -Key $key}
-    if($Context.PSObject.Properties['SceneFailureKey'] -and $Context.SceneFailureKey){$message=Get-LocalizedString -Key $Context.SceneFailureKey}
-    if($effects){$message+=[Environment]::NewLine+[Environment]::NewLine+(Get-SceneExecutionEffectText $state.DefaultEffect $state.NextEffect $state.PowerEffect)}
+    $heading=Get-LocalizedString -Key 'Scenes.Execution.ResultBlocked'
+    $targetFailure=$Context.PSObject.Properties['SceneFailureKey'] -and $Context.SceneFailureKey -ceq 'Scenes.Execution.TargetUnavailable'
+    if($targetFailure){
+        try {
+            $notice=Get-SceneExecutionBlockerNotice -Context $Context
+            $heading=$notice.Heading;$message=$notice.Message
+        } catch {
+            # Presentation must remain safe even if optional cached details
+            # cannot be rendered. Preserve known/uncertain effect reporting.
+            $heading=Get-LocalizedString -Key 'Scenes.Execution.TargetUnconfirmedHeading'
+            $message=Get-LocalizedString -Key 'Scenes.Execution.TargetUnavailable'
+            if($state){$message+=[Environment]::NewLine+[Environment]::NewLine+(Get-SceneExecutionEffectText $state.DefaultEffect $state.NextEffect $state.PowerEffect)}
+        }
+    }elseif($Context.PSObject.Properties['SceneFailureKey'] -and $Context.SceneFailureKey){$message=Get-LocalizedString -Key $Context.SceneFailureKey}
+    if($effects -and -not $targetFailure){$message+=[Environment]::NewLine+[Environment]::NewLine+(Get-SceneExecutionEffectText $state.DefaultEffect $state.NextEffect $state.PowerEffect)}
     if($Context.SceneJournalError){$message+=[Environment]::NewLine+(Get-LocalizedString -Key 'Scenes.Execution.JournalError')}
-    Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Scenes.Execution.ResultTitle') -Heading (Get-LocalizedString -Key 'Scenes.Execution.ResultBlocked') -Message $message -Kind Warning
+    Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Scenes.Execution.ResultTitle') -Heading $heading -Message $message -Kind Warning
 }
 
 # LBS-182: read-only status classification; no I/O, privileges or UI state.
