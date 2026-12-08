@@ -459,8 +459,18 @@ def render_entry(intent: dict, state: dict, result: str, reason: str) -> str:
     for key in ("candidate", "release", "worker"):
         record = state["observations"].get(key)
         if record:
-            lines.append(f"- {key.title()} run: {record.get('runId')}, exact SHA {record.get('sha')}, "
-                         f"{record.get('status')}/{record.get('conclusion')}, verification {record.get('verification')}")
+            if record.get("runId") is None:
+                lines.append(f"- {key.title()}: no exact run observed; verification {record.get('verification')}")
+            else:
+                lines.append(f"- {key.title()} run: {record.get('runId')}, exact SHA {record.get('sha')}, "
+                             f"{record.get('status')}/{record.get('conclusion')}, verification {record.get('verification')}")
+            if record.get("verification") == "BLOCKED":
+                lines.append("- Observation blocker: "+str(record.get("reason", "Missing evidence")))
+            if key == "release" and record.get("verification") == "PASS":
+                summary = record["summary"]
+                lines.append(f"- Published main: `{summary['mainSha']}`; PR #{summary['prNumber']}; source tag {summary['sourceTag']}; Final Release Verification PASS")
+            if key == "worker" and record.get("verification") == "PASS":
+                lines.append("- Independent Worker result: "+record["summary"]["result"])
     lines += ["", STATE_PREFIX+compact(state), ENTRY_END]
     return "\n".join(lines)
 
@@ -493,6 +503,29 @@ def save_state(ctx: Context, state: dict, result: str, reason: str) -> None:
     start, end = entry_bounds(current["body"])
     body = current["body"][:start] + render_entry(i, state, result, reason) + current["body"][end:]
     body = update_header(body, state, result)
+    # The automated block owns exact evidence; also reconcile the conventional
+    # status fields when present rather than leave contradictory "not run" text.
+    release = state["observations"].get("release", {})
+    worker = state["observations"].get("worker", {})
+    released = release.get("verification") == "PASS"
+    work_head = "`"+i["workSha"]+"`"
+    if released:
+        work_head += " (published; Work branch deleted)"
+    body = re.sub(r"^\*\*Current work head:\*\* [^\r\n]*$", lambda _: "**Current work head:** "+work_head, body, count=1, flags=re.M)
+    if released:
+        summary = release["summary"]
+        release_line = f"PASS — v{i['version']} published in PR #{summary['prNumber']}; main `{summary['mainSha']}`."
+        verification_line = "PASS — exact Candidate and release evidence in the canonical Candidate Entry block."
+        if worker.get("verification") == "PASS":
+            verification_line += " Separate Worker: "+worker["summary"]["result"]+"."
+        else:
+            verification_line += " Separate Worker: "+str(worker.get("verification", "PENDING"))+"."
+        # Replace only the original placeholders, never historical prose.
+        body = body.replace("### Release\nNot started.", "### Release\n"+release_line, 1)
+        body = body.replace("### Final Release Verification\nNot run.", "### Final Release Verification\n"+verification_line, 1)
+        if worker.get("verification") == "PASS":
+            body = re.sub(r"(?m)^PASS — exact Candidate and release evidence in the canonical Candidate Entry block\. Separate Worker: (?:PENDING|BLOCKED|FAILED)\.$",
+                          lambda _: verification_line, body, count=1)
     require(len(body) <= 65536, "canonical ledger would exceed GitHub comment capacity")
     api.patch(f"issues/comments/{i['comment']}", {"body": body})
     saved = api.get(f"issues/comments/{i['comment']}")
@@ -559,6 +592,14 @@ def publish(ctx: Context, gate: dict) -> dict:
     return {"result": "DISPATCHED", "candidateSha": candidate_sha}
 
 
+def observer_output(result: dict, output_path: str | None) -> None:
+    """Expose only the validated exact Candidate identity to the dependent job."""
+    if output_path and result.get("result") in ("DISPATCHED", "OBSERVING"):
+        revision = sha(result.get("candidateSha"))
+        with open(output_path, "a", encoding="utf-8") as handle:
+            handle.write("candidate_sha="+revision+"\n")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-id", type=int, required=True)
@@ -574,6 +615,8 @@ def main() -> int:
             validate_context(ctx)
             gate = gate_facts(ctx)
             result = {"result": "PASS", "workSha": ctx.intent["workSha"]} if args.check_only else publish(ctx, gate)
+        if not args.check_only:
+            observer_output(result, os.environ.get("GITHUB_OUTPUT"))
         print("LBS_HANDOFF_RESULT="+compact(result))
         return 0
     except (Blocked, KeyError, TypeError, ValueError, UnicodeError) as exc:

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Observer correlation and fail-closed evidence tests (no GitHub mutation)."""
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from test_candidate_entry import A, B, C, D, intent, gate
@@ -53,6 +55,97 @@ class ObserverTests(unittest.TestCase):
         run["conclusion"] = "failure"
         self.assertEqual(observer.inspect_run(run, lambda: self.fail("must not verify failed run"))["verification"],
                          "FAILED")
+
+    def test_direct_dependent_observer_wiring(self):
+        root = Path(__file__).resolve().parents[1]
+        entry = (root / ".github/workflows/candidate-entry.yml").read_text()
+        recovery = (root / ".github/workflows/release-handoff-observer.yml").read_text()
+        self.assertIn("needs: handoff", entry)
+        self.assertIn("needs.handoff.outputs.candidate_sha", entry)
+        observe = entry.split("\n  observe:", 1)[1]
+        self.assertIn("contents: read", observe)
+        self.assertIn("actions: read", observe)
+        self.assertIn("issues: write", observe)
+        self.assertNotIn("contents: write", observe)
+        self.assertNotIn("actions: write", observe)
+        self.assertNotIn("workflow_run:", recovery)
+        self.assertIn("workflow_dispatch:", recovery)
+
+    def test_observer_output_only_for_bound_success(self):
+        from candidate_entry import observer_output
+        with TemporaryDirectory() as folder:
+            out = Path(folder) / "output"
+            for result in ("IGNORED", "PASS", "BLOCKED"):
+                observer_output({"result": result, "candidateSha": D}, str(out))
+            self.assertFalse(out.exists())
+            observer_output({"result": "DISPATCHED", "candidateSha": D}, str(out))
+            observer_output({"result": "OBSERVING", "candidateSha": D}, str(out))
+            self.assertEqual(out.read_text().splitlines(), ["candidate_sha="+D]*2)
+            with self.assertRaises(Blocked):
+                observer_output({"result":"DISPATCHED","candidateSha":"bad\noutput=x"}, str(out))
+
+    def test_watch_waits_for_exact_terminal_evidence_and_writes_only_changes(self):
+        state = dict(initial_state(), candidateSha=D, runId=10, runAttempt=1, summary=gate()["summary"], dispatch="ACCEPTED")
+        ctx = Context(None, intent(), {}, state, {}, A)
+        pending = {"candidate":{"runId":99,"verification":"PENDING","status":"in_progress"}}
+        complete = {key:{"runId":n,"verification":"PASS","status":"completed"}
+                    for key,n in (("candidate",99),("release",100),("worker",101))}
+        writes = []
+        def save(c, new, result, reason):
+            self.assertEqual(result,"PASS")
+            writes.append(new)
+            c.state = new
+        with patch.object(observer,"load_candidate",return_value=ctx), \
+             patch.object(observer,"reconcile",side_effect=[pending,pending,complete]), \
+             patch.object(observer,"save_state",side_effect=save), \
+             patch.object(observer.time,"monotonic",side_effect=[0,0,20]), \
+             patch.object(observer.time,"sleep") as sleep:
+            result = observer.watch(None,D,60)
+        self.assertEqual(result["result"],"COMPLETED")
+        self.assertEqual(result["runs"],{"candidate":99,"release":100,"worker":101})
+        self.assertEqual(len(writes),2)
+        self.assertEqual(sleep.call_count,2)
+
+    def test_watch_timeout_records_unobserved_stage_without_inventing_run(self):
+        ctx = Context(None,intent(),{},dict(initial_state(),candidateSha=D,runId=10,runAttempt=1,
+                      summary=gate()["summary"],dispatch="ACCEPTED"),{},A)
+        with patch.object(observer,"load_candidate",return_value=ctx), \
+             patch.object(observer,"reconcile",return_value={}), \
+             patch.object(observer,"save_state") as save, \
+             patch.object(observer.time,"monotonic",side_effect=[0,60]), \
+             patch.object(observer.time,"sleep") as sleep:
+            result = observer.watch(None,D,60)
+        self.assertEqual(result["result"],"BLOCKED")
+        record = save.call_args.args[1]["observations"]["candidate"]
+        self.assertEqual(record["verification"],"BLOCKED")
+        self.assertEqual(record["status"],"not_observed")
+        self.assertNotIn("runId",record)
+        sleep.assert_not_called()
+
+    def test_watch_no_write_or_retry_on_terminal_failure(self):
+        ctx=Context(None,intent(),{},dict(initial_state(),candidateSha=D,runId=10,runAttempt=1,
+                    summary=gate()["summary"],dispatch="ACCEPTED"),{},A)
+        failed={"candidate":{"runId":99,"verification":"FAILED","status":"completed"}}
+        with patch.object(observer,"load_candidate",return_value=ctx), \
+             patch.object(observer,"reconcile",return_value=failed), \
+             patch.object(observer,"save_state") as save, \
+             patch.object(observer.time,"sleep") as sleep:
+            self.assertEqual(observer.watch(None,D,60,check_only=True)["result"],"BLOCKED")
+        save.assert_not_called()
+        sleep.assert_not_called()
+
+    def test_bound_observer_refuses_invalid_budget(self):
+        for value in (0, 2401, True):
+            with self.assertRaises(Blocked):
+                observer.watch(None,D,value)
+
+    def test_terminal_success_not_inferred_from_owner_dispatch(self):
+        ctx = Context(None,intent(),{},dict(initial_state(),candidateSha=D),{},A)
+        run={"event":"workflow_dispatch","actor":{"id":observer.OWNER_ID}}
+        with self.assertRaises(Blocked):
+            observer.verify_candidate(ctx,run)
+        with self.assertRaises(Blocked):
+            observer.verify_release(ctx,run)
 
     def test_worker_must_bind_exact_main_and_bot_dispatch(self):
         ctx = Context(None, intent(), {}, initial_state(), {}, A)
