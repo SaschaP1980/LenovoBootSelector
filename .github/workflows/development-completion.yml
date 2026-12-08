@@ -35,7 +35,8 @@ jobs:
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
             -f state=pending \
             -f context='development-completion/gate' \
-            -f description='Exact-SHA Development Completion is running' >/dev/null
+            -f description='Exact-SHA Development Completion is running' \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
 
       - name: Checkout exact Work-Branch revision
         uses: actions/checkout@v5
@@ -134,7 +135,8 @@ jobs:
             gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
               -f state="$1" \
               -f context='development-completion/gate' \
-              -f description="$2" >/dev/null
+              -f description="$2" \
+              -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
           }
 
           REMOTE_WORK_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$GITHUB_REF_NAME" \
@@ -191,6 +193,7 @@ jobs:
           PY
           )
           echo "DEVELOPMENT_COMPLETION_SUMMARY=$SUMMARY"
+          printf '%s\n' "$SUMMARY" > "$RUNNER_TEMP/development-completion-summary.json"
           {
             echo '## Development Completion'
             echo
@@ -205,3 +208,12 @@ jobs:
             status_gate failure "Development Completion $RESULT"
             exit 1
           fi
+
+      - name: Upload exact Development Completion summary
+        if: ${{ success() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: development-completion-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/development-completion-summary.json
+          if-no-files-found: error
+          retention-days: 14

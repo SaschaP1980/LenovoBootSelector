@@ -1,0 +1,48 @@
+name: Trusted Candidate Entry
+
+on:
+  workflow_run:
+    workflows: ["Development Completion"]
+    types: [completed]
+    branches: ['work/LBS-*']
+  workflow_dispatch:
+    inputs:
+      development_run_id:
+        description: 'Reconcile an exact previously authorized Development Completion run'
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: lbs-trusted-candidate-entry
+  cancel-in-progress: false
+
+jobs:
+  handoff:
+    if: >-
+      github.repository == 'SaschaP1980/LenovoBootSelector' &&
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_run' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.actor.id == 75809108 &&
+        github.event.workflow_run.event == 'push') ||
+       (github.event_name == 'workflow_dispatch' && github.actor_id == '75809108'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+      issues: write
+      statuses: read
+    steps:
+      - name: Checkout trusted default-branch implementation only
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify intent and exact qualification, then hand off once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.development_run_id }}
+          TRUSTED_MAIN: ${{ github.sha }}
+        run: python3 -B tools/candidate_entry.py --run-id "$RUN_ID" --trusted-main "$TRUSTED_MAIN"

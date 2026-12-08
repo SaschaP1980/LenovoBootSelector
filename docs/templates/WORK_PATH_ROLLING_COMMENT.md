@@ -248,3 +248,34 @@ At successful completion update this same comment to:
 
 Before Issue closure, perform the explicit Evidence audit and structural consistency pass: Chat origin is a single preserved section (a real chat-posted marker or an honest `not issued`), singleton headings occur once, numbered attempts are unique, every failure/error assertion has an observed source, validator totals remain available or are clearly marked unavailable, benchmark model/effort sources are correctly qualified, timing anchors are not conflated, no terminal section still says pending/in progress/not started, and the header/measurement/final-verification facts agree. Correct or clearly mark unsupported historical claims before completion. The terminal update of this same rolling comment is the final Work-Path implementation/release record. Do not add a second redundant completion comment unless it contains materially new information.
 ~~~
+
+
+## Automated Candidate Entry contract (LBS-322)
+
+For the normal installed Work-Path route, add exactly one single-line `LBS_RELEASE_INTENT=<JSON object>` to this owner-authored canonical comment before exposing the tree-identical final request SHA. The request commit has both the existing Development Completion trailer and exactly one `Release-Intent-Comment: <id>` trailer. Explicit owner publication authorization and evidence references are prerequisites.
+
+| Strict JSON fields | Required value |
+| --- | --- |
+| schemaVersion, authorization | 1, publish |
+| issue, comment | Actual positive numeric Issue and canonical comment IDs |
+| workBranch, workSha, treeSha, mainSha | Exact branch and immutable request/tree/current-main SHA |
+| version, profile, workBranchReason | Exact version, canonical profile, required Patch/Hotfix Work-Path exception (empty for Major/Minor) |
+| scopePaths | Sorted exact final main-to-Work changed path set |
+| protectedFragmentIntent, repositoryDeleteIntent | Sorted exact declarations |
+| evidence | Object with focused, pythonRuntimeSmoke, ownership, language and unresolvedFindings |
+
+The first four evidence entries are objects with exactly result (PASS or genuinely justified N/A) and reference (concrete evidence or reason). Focused and language must PASS; changed Python paths must have runtime smoke PASS. UnresolvedFindings is the integer 0. Record applicable source-type/native checks in the focused reference and corresponding ledger evidence.
+
+Replace the singleton Candidate Entry section with the following actual unindented markers and initial state, not an additional section.
+
+~~~text
+<!-- LBS-CANDIDATE-ENTRY-BEGIN -->
+### Candidate Entry — BLOCKED
+Candidate-Entry: BLOCKED
+
+Awaiting exact authorized Development Completion.
+LBS_HANDOFF_STATE={"schemaVersion":1,"candidateSha":null,"runId":null,"runAttempt":null,"dispatch":"NOT_REQUESTED","summary":null,"observations":{}}
+<!-- LBS-CANDIDATE-ENTRY-END -->
+~~~
+
+The trusted adapter independently reads back its PASS block before Candidate ref creation. Do not manually mutate the machine-owned state during hosted reconciliation. Missing permission, ambiguous dispatch, stale tree, oversized ledger, missing summary or conflicting ref blocks; no second Candidate or blind dispatch retry is authorized. The observer records separate Candidate, source release and Worker evidence. Completed hosted release state does not close an Issue that still requires owner acceptance.

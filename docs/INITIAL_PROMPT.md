@@ -31,9 +31,15 @@ Before planning or implementing a product change **or creating, recording, or tr
    - `tests/README.md`
    - `bin/version.json`
 4. Read the executable release contracts:
+   - `.github/workflows/candidate-entry.yml`
+   - `.github/workflows/release-handoff-observer.yml`
+   - `.github/workflows/development-completion.yml`
    - `.github/workflows/candidate-preflight.yml`
    - `.github/workflows/windows-powershell51.yml`
    - `.github/workflows/release.yml`
+   - `tools/candidate_entry_policy.py`
+   - `tools/candidate_entry.py`
+   - `tools/release_handoff_observer.py`
    - `tools/candidate_preflight.py`
    - `tools/release_verification.py`
    - `tests/validate_release.py`
@@ -223,6 +229,8 @@ Before exposing a visible branch ref:
 Do not publish partially assembled intermediate states. The exact Candidate must already be release-ready: all intended implementation, regression coverage, focused RED→GREEN evidence, release metadata and applicable prechecks are complete before the Candidate ref is exposed.
 
 For a Work-Path Candidate, first complete the final **Development Completion and Candidate Entry** contract in `docs/DEVELOPMENT_GUIDELINES.md` on the exact final Work-Branch SHA. Mandatory evidence includes deterministic runtime/audit/baseline checks, exact protected/delete intent, all four permanent validators, relevant focused/native and source-type checks, a direct runtime-binding smoke for changed Python validators/release tools/workflow helpers before the first hosted Development Completion request when applicable, applicable Contract Propagation and Ownership/Change-Impact sweeps, and hosted Windows PowerShell 5.1 evidence on that exact SHA. Use the repository's `.github/workflows/development-completion.yml`: after the final substantive checkpoint, create one tree-identical Work-Branch commit with exactly one `Development-Completion: requested` trailer; that exact request SHA is the frozen/tested Work-SHA. Missing or stale mandatory evidence means `Candidate-Entry: BLOCKED`; it is never `N/A` and Candidate Preflight must not be used as the first runner. Only `Candidate-Entry: PASS` permits Candidate creation. Then remove any legacy `.chatgpt-work/LBS-<github-issue-number>.md` and create a clean current-`main`-parent Candidate commit whose tree exactly equals the cleaned frozen Work tree. If `main` or the Work-Branch changes after evidence was produced, invalidate/recompute affected evidence first. The rolling Issue comment remains the cumulative recovery/timing record; checkpoint history must not become Candidate ancestry. After the Candidate is exposed, Candidate/Actions/Release state is authoritative while the same rolling comment continues as the supervision/retrospective ledger.
+
+For normal authorized Work-Path releases, the installed LBS-322 trusted Candidate Entry workflow owns Candidate exposure after exact-SHA Development Completion. Before pushing the tree-identical request, create it unreferenced with `Release-Intent-Comment: <id>` and bind the complete owner-authorized release intent and focused evidence in the existing rolling Issue comment. Follow the [automated contract](DEVELOPMENT_GUIDELINES.md#trusted-automatic-candidate-entry-lbs-322); do not manually expose a competing Candidate or wait for another owner click. A release changing the trusted release authority itself uses the existing manual Work-Path Candidate entry without that trailer. Initial automation publication and real subsequent autonomous proof are distinct evidence.
 
 For normal releases, **never create `release/v<version>` manually**. Only a successful Candidate Preflight may create it.
 

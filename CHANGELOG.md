@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.18 - Trusted automatic Candidate Entry and release handoff (LBS-322)
+
+- Add explicit exact-tree owner release intent, trusted default-branch Candidate Entry, canonical Issue ledger read-back and one exact Candidate dispatch after successful Development Completion.
+- Preserve all Linux and Windows Candidate, release, reproducibility, activation and independent Worker gates. Record separate source and Worker outcomes, fail closed on stale evidence, conflicting refs and ambiguous dispatch.
+- Add focused policy, API adapter and observer qualification and update canonical process documentation. Authority-changing releases use the existing manual bootstrap path; a subsequent authorized autonomous release is required for end-to-end integration acceptance.
+
 ## v2.0.0.17 - Scene execution lock, modal dimming and startup choices (LBS-286)
 
 - Remove user cancellation immediately after affirmative scene consent, including early consent during read-only preparation. Hide Stop and Close; reject native close and Escape routes. Technical failures retain existing fail-closed handling and truthful effects. Full rollback is deferred to LBS-324.

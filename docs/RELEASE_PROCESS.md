@@ -155,6 +155,8 @@ The Issue rolling recovery comment must contain exactly one canonical `Candidate
 
 The reusable hosted/full-worktree Development Completion automation is `.github/workflows/development-completion.yml`.
 
+For normal authorized Work-Path releases, LBS-322 uses the trusted default-branch Candidate Entry and release observer described in [Development Guidelines](DEVELOPMENT_GUIDELINES.md#trusted-automatic-candidate-entry-lbs-322). Explicit owner-authored exact-tree release intent and the final request trailer are mandatory for automation. A green Development Completion run alone never authorizes publication. Candidate creation happens only after the trusted handoff records and reads back the single PASS block; existing Candidate and release gates are unchanged. Changes to trusted release authority use the existing manual exact-gate bootstrap path without an automatic release-intent trailer.
+
 For the repository-supported Work-Path flow, freeze the final tree by creating one tree-identical Work-Branch request commit containing exactly one `Development-Completion: requested` trailer. Require its workflow to finish PASS and publish `development-completion/gate=success` for that exact Work SHA and current Main SHA. Any subsequent Work-Branch or relevant Main change makes the evidence stale and requires another request run.
 
 Candidate Preflight remains the authoritative release-entry gate and reruns the mandatory Linux/Windows checks. It also fails closed when a declared Work-Branch lacks the exact successful Development Completion evidence. Development Completion is defense-in-depth development qualification, not publication authorization.
