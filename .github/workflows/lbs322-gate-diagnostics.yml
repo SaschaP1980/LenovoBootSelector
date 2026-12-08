@@ -1,4 +1,4 @@
-name: LBS-322 corrected sharing protocol qualification (no release)
+name: LBS-322 full corrected tree qualification (no release)
 on:
   push:
     branches:
@@ -6,52 +6,43 @@ on:
 permissions:
   contents: read
 jobs:
-  focused:
+  linux:
     if: github.actor_id == '75809108'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: 0accaf8a3cba2c35f0afae483edb54f0c1bcab63
-          persist-credentials: false
-      - run: |
-          set -euo pipefail
-          python3 -B tests/test_development_completion_status.py
-          python3 -B tests/test_candidate_entry.py
-          python3 -B tests/test_candidate_entry_adapter.py
-          python3 -B tests/test_release_handoff_observer.py
-  native:
-    if: github.actor_id == '75809108'
-    runs-on: windows-2025
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.sha }}
-          path: probe
+          ref: 0accaf8a3cba2c35f0afae483edb54f0c1bcab63
+          fetch-depth: 0
           persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "0accaf8a3cba2c35f0afae483edb54f0c1bcab63"
+          test "$(git rev-parse origin/main)" = "f27c9e2df6cbd9609ff0cc977e8e3bfa55558f4d"
+          git worktree add --detach /tmp/lbs322-basis 'v2.0.0.22^{commit}'
+          python3 -B tools/build_runtime.py --root . --check
+          python3 -B tools/build_catch_audit.py --root . --check
+          python3 -B tools/build_architecture_baseline.py --root . --check
+          python3 -B tools/candidate_preflight.py --root . --basis-root /tmp/lbs322-basis --main-ref "f27c9e2df6cbd9609ff0cc977e8e3bfa55558f4d" --mode development-completion
+          echo LBS322_CORRECTED_LINUX=PASS
+  native:
+    if: github.actor_id == '75809108'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
       - uses: actions/checkout@v5
         with:
           ref: 0accaf8a3cba2c35f0afae483edb54f0c1bcab63
-          path: fixed
           persist-credentials: false
-      - name: Parse corrected script; run identical RED regression and permanent protocol and native suite
+      - name: Execute full canonical native Windows suite without release mutation
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
           if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) { throw 'Expected native PS5.1' }
-          $tokens=$null; $errors=$null
-          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'fixed/tests/Test-LBS200-TrayMenu.ps1'),[ref]$tokens,[ref]$errors)
-          if ($errors.Count -ne 0) { throw ($errors | Out-String) }
-          & powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File probe/tests/Test-LBS322-SharingRegression.ps1 -Root (Join-Path $PWD 'fixed')
+          if ((git rev-parse HEAD) -ne '0accaf8a3cba2c35f0afae483edb54f0c1bcab63') { throw 'Wrong corrected tree' }
+          python -B tools/build_runtime.py --root . --check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Set-Location fixed
-          & powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File tests/Test-LBS200-TrayMenu.ps1 -Lbs322ProtocolOnly
+          & powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File tests/Test-WindowsPowerShell51.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          for ($i=1; $i -le 3; $i++) {
-            Write-Host "LBS322_FOCUSED_NATIVE_RUN=$i"
-            & powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File tests/Test-LBS200-TrayMenu.ps1
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          Write-Host 'LBS322_SHARING_GREEN=PASS'
+          Write-Host LBS322_CORRECTED_NATIVE=PASS
