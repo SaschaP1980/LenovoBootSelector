@@ -1,4 +1,4 @@
-name: LBS-322 isolated sharing violation regression (no release)
+name: LBS-322 corrected sharing protocol qualification (no release)
 on:
   push:
     branches:
@@ -6,10 +6,25 @@ on:
 permissions:
   contents: read
 jobs:
-  sharing-red:
+  focused:
+    if: github.actor_id == '75809108'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 0accaf8a3cba2c35f0afae483edb54f0c1bcab63
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          python3 -B tests/test_development_completion_status.py
+          python3 -B tests/test_candidate_entry.py
+          python3 -B tests/test_candidate_entry_adapter.py
+          python3 -B tests/test_release_handoff_observer.py
+  native:
     if: github.actor_id == '75809108'
     runs-on: windows-2025
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v5
         with:
@@ -18,13 +33,25 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v5
         with:
-          ref: a56bae97ab0fadf3b5eb61669a80c478aa2011cb
-          path: candidate
+          ref: 0accaf8a3cba2c35f0afae483edb54f0c1bcab63
+          path: fixed
           persist-credentials: false
-      - name: Execute exact unmodified candidate wait against a real exclusive file lock
+      - name: Parse corrected script; run identical RED regression and permanent protocol and native suite
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
           if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) { throw 'Expected native PS5.1' }
-          & powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File probe/tests/Test-LBS322-SharingRegression.ps1 -Root (Join-Path $PWD 'candidate')
+          $tokens=$null; $errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'fixed/tests/Test-LBS200-TrayMenu.ps1'),[ref]$tokens,[ref]$errors)
+          if ($errors.Count -ne 0) { throw ($errors | Out-String) }
+          & powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File probe/tests/Test-LBS322-SharingRegression.ps1 -Root (Join-Path $PWD 'fixed')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Location fixed
+          & powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File tests/Test-LBS200-TrayMenu.ps1 -Lbs322ProtocolOnly
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          for ($i=1; $i -le 3; $i++) {
+            Write-Host "LBS322_FOCUSED_NATIVE_RUN=$i"
+            & powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File tests/Test-LBS200-TrayMenu.ps1
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Write-Host 'LBS322_SHARING_GREEN=PASS'
