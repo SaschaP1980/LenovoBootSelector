@@ -1,160 +1,30 @@
-name: LBS-322 isolated status fault diagnostics (no release)
+name: LBS-322 isolated sharing violation regression (no release)
 on:
   push:
     branches:
       - ops/lbs322-gate-diagnostics
-permissions: {}
+permissions:
+  contents: read
 jobs:
-  status-faults:
+  sharing-red:
     if: github.actor_id == '75809108'
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    permissions:
-      contents: read
+    runs-on: windows-2025
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 9a0312c492a616bd747954933472684715914a63
+          ref: ${{ github.sha }}
+          path: probe
           persist-credentials: false
-      - name: Execute checked-in summary step against a fake API and test proposed readback policy
-        shell: bash
+      - uses: actions/checkout@v5
+        with:
+          ref: a56bae97ab0fadf3b5eb61669a80c478aa2011cb
+          path: candidate
+          persist-credentials: false
+      - name: Execute exact unmodified candidate wait against a real exclusive file lock
+        shell: powershell
         run: |
-          set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/ops/lbs322-gate-diagnostics
-          test "$(git rev-parse HEAD)" = "9a0312c492a616bd747954933472684715914a63"
-          python3 -B - <<'PY'
-          import json, os, pathlib, subprocess, tempfile
-          from unittest.mock import patch
-          import sys
-          sys.path.insert(0, str(pathlib.Path("tools").resolve()))
-          import candidate_entry as entry
-          
-          # Execute the actual checked-in shell step, not a reconstruction.
-          workflow = pathlib.Path(".github/workflows/development-completion.yml").read_text()
-          section = workflow.split("      - name: Verify frozen Work SHA and publish result\n", 1)[1]
-          shell = section.split("        run: |\n", 1)[1].split("\n      - name: Upload exact Development Completion summary", 1)[0]
-          shell = "\n".join(line[10:] if line.startswith("          ") else line for line in shell.splitlines()) + "\n"
-          assert "status_gate()" in shell and "DEVELOPMENT_COMPLETION_SUMMARY=" in shell
-          assert ("if: " + chr(36) + "{{ success() }}") in workflow
-          assert "if-no-files-found: error" in workflow
-          print("LBS322_BASELINE_SUCCESS_ONLY_UPLOAD=CONFIRMED")
-          
-          # Disposable API simulator. Never invokes the real gh or touches GitHub statuses.
-          fake = r'''#!/usr/bin/env python3
-          import json, os, pathlib, sys
-          p=pathlib.Path(os.environ["MOCK_STATE"])
-          s=json.loads(p.read_text())
-          a=sys.argv[1:]
-          if "git/matching-refs/heads/" in " ".join(a):
-              print(os.environ["GITHUB_SHA"]); sys.exit(0)
-          if "branches/main" in " ".join(a):
-              print(os.environ["MOCK_MAIN"]); sys.exit(0)
-          if "--method" in a:
-              f=dict(x.split("=",1) for x in a if "=" in x and not x.startswith("repos/"))
-              s["posts"]+=1
-              if s["scenario"]!="lost_no_write":
-                  s["status"]={"id":2,"context":f["context"],"state":f["state"],"description":f["description"],"target_url":f["target_url"]}
-              p.write_text(json.dumps(s))
-              if s["scenario"].startswith("lost_"):
-                  print("unexpected end of JSON input", file=sys.stderr); sys.exit(1)
-              print(json.dumps(s["status"])); sys.exit(0)
-          raise SystemExit("unexpected fake gh invocation: "+repr(a))
-          '''
-          work="a"*40
-          main="b"*40
-          target="https://github.com/diagnostic/fixture/actions/runs/123"
-          def run_original(scenario, windows="success", actual_main=main):
-              with tempfile.TemporaryDirectory() as d:
-                  root=pathlib.Path(d)
-                  gh=root/"gh"; gh.write_text(fake); gh.chmod(0o755)
-                  state=root/"state.json"
-                  state.write_text(json.dumps({"scenario":scenario,"posts":0,"status":{"id":1,"context":"development-completion/gate","state":"pending","description":"Exact-SHA Development Completion is running","target_url":target}}))
-                  env=dict(os.environ, PATH=d+os.pathsep+os.environ["PATH"], MOCK_STATE=str(state), MOCK_MAIN=actual_main,
-                      GITHUB_SHA=work,GITHUB_REF_NAME="work/LBS-999",GITHUB_REPOSITORY="diagnostic/fixture",
-                      GITHUB_SERVER_URL="https://github.com",GITHUB_RUN_ID="123",GITHUB_RUN_ATTEMPT="1",
-                      RUNNER_TEMP=d,GITHUB_STEP_SUMMARY=str(root/"step-summary"),
-                      LINUX_RESULT="success",WINDOWS_RESULT=windows,LINUX_SUMMARY=json.dumps({"mainSha":main,"result":"PASS"}),
-                      WINDOWS_SUMMARY=json.dumps({"result":"PASS" if windows=="success" else "FAIL"}),
-                      LINUX_STARTED_UTC="",LINUX_COMPLETED_UTC="",WINDOWS_STARTED_UTC="",WINDOWS_COMPLETED_UTC="")
-                  r=subprocess.run(["bash","-c",shell],env=env,text=True,capture_output=True,timeout=20)
-                  result=json.loads((root/"development-completion-summary.json").read_text())
-                  st=json.loads(state.read_text())
-                  return r,result,st
-          
-          for case,w,m,rc,summary,status in [
-              ("normal","success",main,0,"PASS","success"),
-              ("lost_after_write","success",main,1,"PASS","success"),
-              ("lost_no_write","success",main,1,"PASS","pending"),
-              ("normal","failure",main,1,"FAIL","failure"),
-              ("normal","success","c"*40,1,"BLOCKED","failure"),
-          ]:
-              r,s,t=run_original(case,w,m)
-              assert (r.returncode,s["result"],t["status"]["state"],t["posts"])==(rc,summary,status,1),(case,r.stdout,r.stderr,s,t)
-              if case.startswith("lost_"): assert "unexpected end of JSON input" in r.stderr
-              print(f"LBS322_ACTUAL_STEP case={case} windows={w} summary={summary} exit={rc} status={status} PASS")
-          print("LBS322_ACTUAL_STEP_TOTAL=5/5")
-          
-          # Exact currently installed adapter: failed run is masked by missing artifact.
-          from types import SimpleNamespace
-          class FakeApi:
-              def pages(self, path, key):
-                  return [{"name":"Linux Full-Worktree Development Completion","id":9,"status":"completed","conclusion":"success"}]
-          ctx=SimpleNamespace(api=FakeApi(),run={"id":123,"run_attempt":1,"status":"completed","conclusion":"failure"})
-          with patch.object(entry,"refs_and_gate_status",return_value=(None,{"state":"failure"})), patch.object(entry,"summary_artifact",side_effect=entry.Blocked("exact summary artifact missing or ambiguous")) as artifact:
-              try:
-                  entry.gate_facts(ctx)
-              except entry.Blocked as exc:
-                  assert str(exc)=="exact summary artifact missing or ambiguous" and artifact.call_count==1
-              else:
-                  raise AssertionError("failed gate accepted")
-          print("LBS322_ACTUAL_ADAPTER_MASKING=REPRODUCED")
-          
-          # Isolated proposed policy: one write, then bounded exact readback.
-          # Fixtures are deliberately independent of release authority. No real API.
-          def reconcile(post, read, expected, prior_id, delays=(0,1,2,4)):
-              rc=post()
-              for _ in delays:
-                  try:
-                      rows=read()
-                      if not isinstance(rows,list): continue
-                      matching=[r for r in rows if isinstance(r,dict) and r.get("context")==expected["context"]]
-                      if len(matching)!=1: continue
-                      row=matching[0]
-                      if type(row.get("id")) is int and row["id"]>prior_id and all(row.get(k)==v for k,v in expected.items()):
-                          return True,rc
-                  except (ValueError,OSError,TypeError):
-                      continue
-              return False,rc
-          expected={"context":"development-completion/gate","state":"success","description":"PASS main="+main,"target_url":target}
-          correct=dict(expected,id=2)
-          pending=dict(expected,id=1,state="pending")
-          cases=[
-              ("normal",0,[[correct]],True),
-              ("response_lost_committed",1,[[correct]],True),
-              ("response_lost_not_committed",1,[[pending]]*4,False),
-              ("delayed_visibility",0,[[pending],[pending],[correct]],True),
-              ("malformed_then_visible",1,[ValueError("malformed"),[correct]],True),
-              ("no_readback",0,[OSError("unavailable")]*4,False),
-              ("wrong_target",0,[[dict(correct,target_url=target+"0")]]*4,False),
-              ("wrong_main",0,[[dict(correct,description="PASS main="+"c"*40)]]*4,False),
-              ("wrong_state",0,[[dict(correct,state="failure")]]*4,False),
-              ("old_status_id",0,[[dict(correct,id=1)]]*4,False),
-              ("ambiguous_context",0,[[correct,dict(correct,id=3)]]*4,False),
-              ("wrong_context",0,[[dict(correct,context="another")]]*4,False),
-          ]
-          for name,rc,reads,want in cases:
-              counter={"post":0,"read":0}
-              def post():
-                  counter["post"]+=1
-                  return rc
-              def read():
-                  i=counter["read"]; counter["read"]+=1
-                  value=reads[min(i,len(reads)-1)]
-                  if isinstance(value,Exception): raise value
-                  return value
-              result,observed_rc=reconcile(post,read,expected,1)
-              assert result==want and observed_rc==rc and counter["post"]==1 and counter["read"]<=4,name
-              print(f"LBS322_POLICY case={name} accepted={result} reads={counter['read']} posts=1 PASS")
-          print(f"LBS322_POLICY_TOTAL={len(cases)}/{len(cases)}")
-          print("LBS322_STATUS_FAULT_DIAGNOSTICS=PASS")
-          PY
+          $ErrorActionPreference='Stop'
+          if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) { throw 'Expected native PS5.1' }
+          & powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File probe/tests/Test-LBS322-SharingRegression.ps1 -Root (Join-Path $PWD 'candidate')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
