@@ -37,6 +37,7 @@ function Update-TrayLocalizedText {
     if ($script:RestartMenuItem) { $script:RestartMenuItem.Text = Get-LocalizedString -Key 'Action.RestartWindows' }
     if ($script:TrayExitMenuItem) { $script:TrayExitMenuItem.Text = Get-LocalizedString -Key 'Tray.Exit' }
     Update-LanguageMenuState
+    if ($script:StartupViewMenuRoot) { Update-StartupViewMenuState }
 }
 
 # Retain the native window, DPI, scroll position and modal ownership.

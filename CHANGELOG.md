@@ -1,5 +1,12 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.17 - Scene execution lock, modal dimming and startup choices (LBS-286)
+
+- Remove user cancellation immediately after affirmative scene consent, including early consent during read-only preparation. Hide Stop and Close; reject native close and Escape routes. Technical failures retain existing fail-closed handling and truthful effects. Full rollback is deferred to LBS-324.
+- Use the existing owner scrim and exact selected scene-card cutout with a native modeless input interlock, without disabling managed rendering. Retain the selected card during progress and dispose the scrim/interlock on cleanup.
+- Replace the startup dropdown with two dark settings choices using the main tab glyphs, and add equivalent checked tray choices. Preserve the active session; existing LastUsed data remains readable and resolves to Boot Scenes until LBS-318.
+- Qualify the updated consent, native presentation, local preference and existing safety contracts. Physical acceptance remains separate.
+
 ## v2.0.0.16 - Automatic scene reconciliation and recovery (LBS-286)
 
 - Remove the previous-scene recovery dialog and historical journal locks from normal Execute and scene management. A coherent accepted power request is completed historical evidence, not proof of a successful boot.

@@ -304,6 +304,8 @@ try {
     $record=New-LocalSceneRecord -Name 'Keep' -Icon none -DefaultIntent KeepUnchanged -NextTarget $a
     Assert-Binding (Reset-Coordinator $record $a $b) 'Saved record admits read-only preparation'
     Assert-Binding ($script:Reads -eq 1 -and $script:Presentations -eq 1 -and $script:RestartVerification.SceneConsentUtc -and -not $script:RestartVerification.SceneState -and $script:NextStarts -eq 0 -and $script:DefaultStarts -eq 0) 'UX53 early consent latches intent only; initial protected read precedes mutation'
+    Request-SceneExecutionCancellation
+    Assert-Binding ($script:RestartVerification -and $script:RestartVerification.SceneConsentUtc -and $script:PowerStarts -eq 0) 'Post-consent cancellation is rejected immediately even during preparation'
     $consent=$script:RestartVerification.SceneConsentUtc
     Request-SceneExecutionConsent -Context $script:RestartVerification -RecordToken $script:RestartVerification.SceneRecordToken
     Assert-Binding ($script:RestartVerification.SceneConsentUtc -eq $consent) 'UX53 duplicate consent cannot renew the deadline'
@@ -340,6 +342,8 @@ try {
     Request-SceneExecutionConsent -Context $script:RestartVerification -RecordToken 'wrong-token'
     Assert-Binding (-not $script:RestartVerification.SceneConsentUtc) 'UX53 mismatched displayed record cannot latch consent'
     Request-SceneExecutionConsent -Context $script:RestartVerification -RecordToken $script:RestartVerification.SceneRecordToken
+    Request-SceneExecutionCancellation
+    Assert-Binding ($script:RestartVerification -and $script:RestartVerification.SceneConsentUtc) 'Late accepted consent cannot be cancelled during evidence renewal'
     Drive-Coordinator
     Assert-Binding ($script:Presentations -eq 1 -and $script:PowerStarts -eq 1 -and $script:PowerAction -ceq 'Shutdown' -and ($script:Order -join ',') -ceq 'read,read,read,default,read,next,read,read,power') 'UX61 late consent renews protected preparation then independently revalidates using one surface'
     Assert-Binding (@($script:SceneDiagnostics|Where-Object {$_.Stage -ceq 'PreparationRenewed' -and $_.Data.reason -ceq 'prepared-evidence-expired'}).Count -eq 1 -and @($script:SceneDiagnostics|Where-Object {$_.Stage -ceq 'Consent' -and $_.Data.reason -ceq 'display-intent-mismatch'}).Count -eq 1) 'UX61 diagnostic records distinguish renewal and rejected intent'
@@ -394,7 +398,7 @@ try {
     Complete-CoordinatorTick;Complete-CoordinatorTick;Complete-CoordinatorTick
     Request-SceneExecutionCancellation
     Drive-Coordinator
-    Assert-Binding ($script:DefaultStarts -eq 1 -and $script:NextStarts -eq 0 -and $script:PowerStarts -eq 0 -and $script:LastOutcome.Outcome -ceq 'Cancelled' -and $script:LastOutcome.DefaultEffect -ceq 'Verified') 'Cancel during started default preserves partial effect and prevents next/power'
+    Assert-Binding ($script:DefaultStarts -eq 1 -and $script:NextStarts -eq 1 -and $script:PowerStarts -eq 1 -and $script:LastOutcome.Outcome -ceq 'PowerRequested' -and $script:LastOutcome.DefaultEffect -ceq 'Verified') 'User cancellation during started default is ignored after consent; normal verified path completes'
     Assert-Binding (Reset-Coordinator $record $a $a) 'Final read failure scenario admitted'
     $script:ReadFailure=5
     Drive-Coordinator
@@ -456,9 +460,9 @@ try {
     Complete-CoordinatorTick;Complete-CoordinatorTick;Complete-CoordinatorTick
     Request-SceneExecutionCancellation
     Drive-Coordinator
-    Assert-Binding ($script:PowerStarts -eq 0 -and $script:NextStarts -eq 1) 'UX65 cancellation while reconciling prevents retry and dispatch'
-    Write-Host "LBS286 SCENE BINDING TOTAL $script:checks/99"
-    if ($script:checks -ne 99) {throw "Unexpected binding total: $script:checks"}
+    Assert-Binding ($script:PowerStarts -eq 1 -and $script:NextStarts -eq 2) 'UX65 user cancellation after consent cannot interrupt independently verified reconciliation'
+    Write-Host "LBS286 SCENE BINDING TOTAL $script:checks/101"
+    if ($script:checks -ne 101) {throw "Unexpected binding total: $script:checks"}
 } finally {
     if ($script:BootNextPendingGuid) {Stop-BootNextSelectionWorker}
     if ($script:DefaultTargetChangePending) {Stop-DefaultTargetChangeWorker}

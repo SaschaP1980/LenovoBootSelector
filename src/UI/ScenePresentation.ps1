@@ -683,6 +683,9 @@ function Close-SceneInsertionPreview {
 
 function Update-SceneTiles {
     param([Windows.Forms.Panel]$Panel,[double]$Scale)
+    # Freeze the visible scene projection from reservation through cleanup;
+    # no replacement of the selected card or its normal ink under the scrim.
+    if($script:RestartVerification -and $script:RestartVerification.Kind -ceq 'Scene'){return}
     $viewport=$Panel.Controls['SceneTileViewport']
     $context=$Panel.Tag.Context
     $locale=Get-ActiveLocale
@@ -1358,35 +1361,89 @@ function Invoke-SceneLibraryAction {
     }
 }
 
+# Both settings and tray use the same validated local preference service.
+# The historical LastUsed value remains readable and is not rewritten on load.
+function Get-StartupViewLabelKey {
+    param([string]$Policy)
+    if($Policy -ceq 'BootScenes'){return 'Scenes.Title'}
+    return 'Scenes.TargetsTab'
+}
+
+function Test-StartupViewChoiceAvailable {
+    return (-not $script:RestartVerification -and -not $script:ActiveOwnedDialog -and -not $script:PreferencesUiActive -and
+        (-not $script:ActiveAuxiliaryPopup -or $script:ActiveAuxiliaryPopup.Name -ceq 'LenovoConfigurationPopup') -and -not (Test-MaintenanceBusy))
+}
+
+function Update-StartupViewMenuState {
+    if(-not $script:StartupViewMenuRoot -or $script:StartupViewMenuRoot.IsDisposed){return}
+    $choice=Resolve-InitialMainViewCore (Get-AppMainViewPreferences)
+    $script:StartupViewMenuRoot.Text=Get-LocalizedString -Key 'Scenes.StartupView'
+    foreach($item in @($script:StartupScenesMenuItem,$script:StartupTargetsMenuItem)){
+        if(-not $item -or $item.IsDisposed){continue}
+        $item.Text=Get-LocalizedString -Key (Get-StartupViewLabelKey $item.Tag)
+        $item.Checked=($choice -ceq $item.Tag)
+        $item.Enabled=Test-StartupViewChoiceAvailable
+    }
+}
+
+function Set-StartupViewFromUi {
+    param([ValidateSet('BootScenes','BootTargets')][string]$Policy)
+    if(-not (Test-StartupViewChoiceAvailable)){return}
+    try {[void](Set-AppStartupView -Policy $Policy)}
+    catch {Show-ScenePersistenceNotice}
+    finally {
+        Update-StartupViewMenuState
+        if($script:ActiveAuxiliaryPopup -and $script:ActiveAuxiliaryPopup.Name -ceq 'LenovoConfigurationPopup'){
+            Update-StartupViewConfiguration -Form $script:ActiveAuxiliaryPopup
+        }
+    }
+}
+
+function New-StartupViewTrayMenu {
+    $root=New-Object Windows.Forms.ToolStripMenuItem
+    $root.Name='StartupViewMenu'
+    $root.DropDown=New-Object LenovoDropDownMenu
+    $root.DropDown.TargetWidth=220
+    Initialize-LenovoMenuAppearance -Menu $root.DropDown
+    $root.Add_DropDownOpening({Initialize-LenovoMenuAppearance -Menu $this.DropDown;Update-StartupViewMenuState})
+    $script:StartupViewMenuRoot=$root
+    foreach($policy in @('BootScenes','BootTargets')){
+        $item=New-Object Windows.Forms.ToolStripMenuItem
+        $item.Name='StartupView.'+$policy;$item.Tag=$policy
+        $item.Padding=New-LenovoSubmenuActionPadding
+        $item.Add_Click({param($sender,$eventArgs) Set-StartupViewFromUi -Policy $sender.Tag})
+        if($policy -ceq 'BootScenes'){$script:StartupScenesMenuItem=$item}else{$script:StartupTargetsMenuItem=$item}
+        [void]$root.DropDownItems.Add($item)
+    }
+    Update-StartupViewMenuState
+    return $root
+}
+
 function Update-StartupViewConfiguration {
     param($Form)
-    $combo=$Form.Tag.Body.Controls['StartupViewChoice']
-    if (-not $combo) {return}
-    $choice=(Get-AppMainViewPreferences).startupView
-    $combo.BeginUpdate()
-    try {
-        $combo.Items.Clear()
-        foreach($key in @('BootScenes','BootTargets','LastUsed')) {
-            [void]$combo.Items.Add([pscustomobject]@{Id=$key;Label=(Get-LocalizedString -Key ('Scenes.Startup.'+$key))})
-            if($choice -ceq $key){$combo.SelectedIndex=$combo.Items.Count-1}
-        }
-        $combo.AccessibleName=Get-LocalizedString -Key 'Scenes.StartupView'
-    } finally {$combo.EndUpdate()}
+    $choice=Resolve-InitialMainViewCore (Get-AppMainViewPreferences)
+    foreach($key in @('startup-scenes','startup-targets')){
+        $button=$Form.Tag.Body.Controls['ConfigurationAction-'+$key]
+        if(-not $button){continue}
+        $selected=($choice -ceq $button.StartupViewCode)
+        $name=Get-LocalizedString -Key (Get-StartupViewLabelKey $button.StartupViewCode)
+        $changed=($button.Text -cne $name -or $button.ChoiceSelected -ne $selected)
+        $button.Text=$name;$button.AccessibleName=$name
+        $button.ChoiceSelected=$selected
+        $button.Enabled=Test-StartupViewChoiceAvailable
+        $button.BackColor=$script:ColorSurface
+        $button.ForeColor=if($button.Enabled){$script:ColorPrimary}else{[Drawing.Color]::FromArgb(146,146,146)}
+        $button.Cursor=if($button.Enabled){[Windows.Forms.Cursors]::Hand}else{[Windows.Forms.Cursors]::Default}
+        if($changed){$button.Invalidate()}
+    }
 }
 
 function Add-StartupViewConfiguration {
     param($Form)
     Add-ConfigurationHeading -Form $Form -Key 'Scenes.UiHeading' -Y 710
-    $label=New-Label -Text (Get-LocalizedString -Key 'Scenes.StartupView') -Font $Form.Tag.Regular -ForeColor $script:ColorPrimary -X 16 -Y 734 -Width 350 -Height 23
+    $label=New-Label -Text (Get-LocalizedString -Key 'Scenes.StartupView') -Font $Form.Tag.Bold -ForeColor $script:ColorPrimary -X 16 -Y 734 -Width 350 -Height 23
     $label.Name='ConfigurationLocale-Scenes.StartupView';$Form.Tag.Body.Controls.Add($label)
-    $combo=New-Object Windows.Forms.ComboBox
-    $combo.Name='StartupViewChoice';$combo.DropDownStyle=[Windows.Forms.ComboBoxStyle]::DropDownList
-    $combo.Font=$Form.Tag.Regular;$combo.DisplayMember='Label';$combo.Bounds=[Drawing.Rectangle]::new(16,760,350,28)
-    $Form.Tag.Body.Controls.Add($combo)
+    Add-ConfigurationActionButton -Form $Form -Action 'startup-scenes' -Key 'Scenes.Title' -Y 760 -Width 175
+    Add-ConfigurationActionButton -Form $Form -Action 'startup-targets' -Key 'Scenes.TargetsTab' -Y 760 -X 191 -Width 175
     Update-StartupViewConfiguration -Form $Form
-    $combo.Add_SelectionChangeCommitted({
-        param($sender,$eventArgs)
-        try {[void](Set-AppStartupView -Policy $sender.SelectedItem.Id)}
-        catch {Show-ScenePersistenceNotice;Update-StartupViewConfiguration -Form $sender.FindForm()}
-    })
 }
