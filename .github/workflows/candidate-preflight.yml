@@ -4,10 +4,16 @@ on:
   push:
     branches:
       - 'candidate/**'
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: 'Exact candidate commit from trusted Candidate Entry (or verified recovery)'
+        required: true
+        type: string
 
 concurrency:
   group: candidate-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 permissions:
   actions: write
@@ -17,6 +23,7 @@ permissions:
 jobs:
   linux-preflight:
     name: Linux Candidate Preflight
+    if: ${{ startsWith(github.ref, 'refs/heads/candidate/') && (github.event_name == 'push' || inputs.candidate_sha == github.sha) }}
     runs-on: ubuntu-latest
     outputs:
       started_utc: ${{ steps.start.outputs.started_utc }}
@@ -174,13 +181,14 @@ jobs:
 
   windows-powershell51:
     name: Windows PowerShell 5.1 Gate
+    if: ${{ startsWith(github.ref, 'refs/heads/candidate/') && (github.event_name == 'push' || inputs.candidate_sha == github.sha) }}
     uses: ./.github/workflows/windows-powershell51.yml
     with:
       mode: candidate
 
   promote:
     name: Promote exact candidate
-    if: ${{ always() }}
+    if: ${{ always() && startsWith(github.ref, 'refs/heads/candidate/') && (github.event_name == 'push' || inputs.candidate_sha == github.sha) }}
     needs:
       - linux-preflight
       - windows-powershell51
