@@ -35,7 +35,7 @@ jobs:
           shell = section.split("        run: |\n", 1)[1].split("\n      - name: Upload exact Development Completion summary", 1)[0]
           shell = "\n".join(line[10:] if line.startswith("          ") else line for line in shell.splitlines()) + "\n"
           assert "status_gate()" in shell and "DEVELOPMENT_COMPLETION_SUMMARY=" in shell
-          assert "if: ${{ success() }}" in workflow
+          assert ("if: " + chr(36) + "{{ success() }}") in workflow
           assert "if-no-files-found: error" in workflow
           print("LBS322_BASELINE_SUCCESS_ONLY_UPLOAD=CONFIRMED")
           
