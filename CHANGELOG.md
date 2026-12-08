@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.19 - Fix automatic Candidate provenance readback (LBS-322)
+
+- Correct the trusted Candidate message serializer to emit the canonical GitHub REST readback representation without a terminal line feed. Retain the strict exact message, tree and parent equality checks; no gate or release intent relaxation.
+- Add a permanent independent expected-message regression and model the real GitHub API readback in the mutation-order fixtures. The live ephemeral-token test reproduces the original failure and validates the correction with unreferenced no-change commits only.
+- The failed LBS-327 autonomous handoff remains historical BLOCKED evidence. This version installs the authority correction before a separately requalified autonomous product release.
+
 ## v2.0.0.18 - Trusted automatic Candidate Entry and release handoff (LBS-322)
 
 - Add explicit exact-tree owner release intent, trusted default-branch Candidate Entry, canonical Issue ledger read-back and one exact Candidate dispatch after successful Development Completion.
