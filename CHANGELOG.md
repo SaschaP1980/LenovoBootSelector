@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.22 - Reconcile qualification status and retain failure diagnostics (LBS-322)
+
+- Verify pending and terminal Development Completion status delivery against exact commit history with a bounded readback and no blind POST replay. Retain the current pending identity, exact run target and canonical status description; fail closed on ambiguity.
+- Upload available exact qualification summaries before publishing the terminal status, including failed gates. Require successful summary and artifact steps before a success status. Report known terminal gate failure before attempting success artifact validation.
+- Harden the isolated native tray-menu test process protocol with atomic sequence-bound acknowledgements, explicit child-exit diagnostics and monotonic bounded waits. Preserve the existing native foreground checks and all 26 assertions. No product source or release gate changes.
+
 ## v2.0.0.21 - Reliable dependent release observation (LBS-322)
 
 - Run the trusted release observer as a directly dependent job of Candidate Entry after successful exact-Candidate dispatch or verified existing dispatch. Remove reliance on downstream recursive workflow completion events; keep the owner-only one-shot observation recovery.

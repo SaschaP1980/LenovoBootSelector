@@ -366,7 +366,10 @@ def main():
     s.has('LBS-40 Development Completion reuses candidate preflight tool',development_completion,'tools/candidate_preflight.py')
     s.has('LBS-40 Development Completion reuses hosted Windows workflow',development_completion,'windows-powershell51.yml')
     s.has('LBS-40 Development Completion emits machine-readable summary',development_completion,'DEVELOPMENT_COMPLETION_SUMMARY=')
-    s.has('LBS-40 Development Completion publishes exact-SHA status',development_completion,"context='development-completion/gate'")
+    status_helper=root/'tools/development_completion_status.py'
+    s.c('LBS-40 Development Completion publishes exact-SHA status',
+        'tools/development_completion_status.py' in development_completion and status_helper.is_file()
+        and 'development-completion/gate' in txt(status_helper))
     s.has('LBS-40 propagation validator scans permanent validator literals',contract_propagation,'permanent_validator_literals')
     s.has('LBS-40 Candidate preflight runs propagation validator',candidate_preflight,'tools/validate_test_contracts.py')
     s.has('LBS-40 Windows reusable workflow exposes caller mode',windows_workflow_text,'mode:')
@@ -768,7 +771,7 @@ def main():
     s.has('LBS-322 Development Completion publishes exact summary artifact',development_completion,
           'development-completion-summary-${{ github.run_id }}-${{ github.run_attempt }}')
     s.has('LBS-322 Candidate explicit dispatch binds exact SHA',candidate_workflow_text,'inputs.candidate_sha == github.sha')
-    for test_name in ('test_candidate_entry.py','test_candidate_entry_adapter.py','test_release_handoff_observer.py'):
+    for test_name in ('test_candidate_entry.py','test_candidate_entry_adapter.py','test_release_handoff_observer.py','test_development_completion_status.py'):
         test_path=root/'tests'/test_name
         if not test_path.is_file():
             s.c('LBS-322 focused suite '+test_name,False,'missing test')
