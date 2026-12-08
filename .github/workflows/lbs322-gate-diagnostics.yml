@@ -1,0 +1,133 @@
+name: LBS-322 isolated gate diagnostics (no release)
+on:
+  push:
+    branches:
+      - ops/lbs322-gate-diagnostics
+permissions: {}
+jobs:
+  native-probe:
+    if: github.actor_id == '75809108'
+    runs-on: windows-2025
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 9a0312c492a616bd747954933472684715914a63
+          persist-credentials: false
+      - name: Repeat original native test in separate processes, no gate retry
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $failed=0
+          foreach ($n in 1..5) {
+            Write-Host "LBS200_BASELINE_START=$n"
+            & powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File tests/Test-LBS200-TrayMenu.ps1
+            $code=$LASTEXITCODE
+            Write-Host "LBS200_BASELINE_END=$n exit=$code"
+            if ($code -ne 0) { $failed++ }
+          }
+          Write-Host "LBS200_BASELINE_FAILURES=$failed/5"
+          if ($failed) { exit 1 }
+          exit 0
+      - name: Instrument only the disposable checkout for child protocol diagnostics
+        if: always()
+        shell: bash
+        run: |
+          python -B - <<'PY'
+          from pathlib import Path
+          p=Path('tests/Test-LBS200-TrayMenu.ps1')
+          s=p.read_text(encoding='utf-8-sig')
+          def replace(a,b):
+              global s
+              assert s.count(a)==1, a
+              s=s.replace(a,b)
+          replace('    throw "External WinForms test process did not acknowledge $Path"', '''    Write-Host "LBS200_ACK_TIMEOUT path=$Path"
+              if ($child) {
+                  Write-Host "LBS200_CHILD pid=$($child.Id) exited=$($child.HasExited)"
+                  if ($child.HasExited) { Write-Host "LBS200_CHILD_EXIT=$($child.ExitCode)" }
+              }
+              $trace=Join-Path $dir 'child-trace'
+              if ([IO.File]::Exists($trace)) { Write-Host ([IO.File]::ReadAllText($trace)) }
+              Get-ChildItem -LiteralPath $dir | ForEach-Object { Write-Host "LBS200_FILE=$($_.Name)" }
+              throw "External WinForms test process did not acknowledge $Path"''')
+          replace("$a = New-Object System.Windows.Forms.Form",'''function Trace-Lbs200Child([string]$Message) {
+              [IO.File]::AppendAllText((Join-Path $Dir 'child-trace'),([datetime]::UtcNow.ToString('o')+' '+$Message+[Environment]::NewLine))
+          }
+          Trace-Lbs200Child 'start'
+          $a = New-Object System.Windows.Forms.Form''')
+          replace("            [void][Lbs200External]::SetForegroundWindow($a.Handle)",'''            Trace-Lbs200Child 'grant-before-foreground'
+                      $foreground=[Lbs200External]::SetForegroundWindow($a.Handle)
+                      Trace-Lbs200Child "grant-after-foreground=$foreground"''')
+          replace("            [IO.File]::WriteAllText((Join-Path $Dir 'granted'),([string]$allowed))",'''            [IO.File]::WriteAllText((Join-Path $Dir 'granted'),([string]$allowed))
+                      Trace-Lbs200Child "grant-ack=$allowed"''')
+          replace("            [void][Lbs200External]::SetForegroundWindow($b.Handle)",'''            Trace-Lbs200Child 'switch-before-foreground'
+                      $foreground=[Lbs200External]::SetForegroundWindow($b.Handle)
+                      Trace-Lbs200Child "switch-after-foreground=$foreground"''')
+          replace("            [IO.File]::WriteAllText((Join-Path $Dir 'switched'),'True')",'''            [IO.File]::WriteAllText((Join-Path $Dir 'switched'),'True')
+                      Trace-Lbs200Child 'switch-ack' ''')
+          replace("finally { $b.Dispose(); $a.Dispose() }",'''catch { Trace-Lbs200Child ("exception: "+$_.Exception.Message); throw }
+          finally { Trace-Lbs200Child 'exit'; $b.Dispose(); $a.Dispose() }''')
+          p.write_text(s,encoding='utf-8')
+          print('LBS200_DISPOSABLE_TRACE=READY')
+          PY
+      - name: Exercise traced test with unchanged assertions
+        if: always()
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $failed=0
+          foreach ($n in 1..5) {
+            Write-Host "LBS200_TRACE_START=$n"
+            & powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File tests/Test-LBS200-TrayMenu.ps1
+            $code=$LASTEXITCODE
+            Write-Host "LBS200_TRACE_END=$n exit=$code"
+            if ($code -ne 0) { $failed++ }
+          }
+          Write-Host "LBS200_TRACE_FAILURES=$failed/5"
+          if ($failed) { exit 1 }
+          exit 0
+  status-transport:
+    if: github.actor_id == '75809108'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      statuses: write
+      contents: read
+    steps:
+      - name: Probe exact CLI transport on diagnostic commit only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/ops/lbs322-gate-diagnostics
+          test "$GITHUB_SHA" != "9a0312c492a616bd747954933472684715914a63"
+          test "$GITHUB_SHA" != "ff891bff7a426eff1d34b81ebe08aab50dfb629a"
+          gh --version
+          failures=0
+          for n in 1 2 3 4 5; do
+            context="diagnostic/lbs322-status-$n"
+            rc=0
+            gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success -f context="$context" -f description='Isolated diagnostic only; not a gate' -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >"$RUNNER_TEMP/response-$n.json" 2>"$RUNNER_TEMP/error-$n.txt" || rc=$?
+            echo "LBS322_STATUS_POST=$n exit=$rc bytes=$(wc -c < "$RUNNER_TEMP/response-$n.json")"
+            if [ "$rc" -ne 0 ]; then
+              cat "$RUNNER_TEMP/error-$n.txt"
+              failures=$((failures+1))
+            elif ! jq -e --arg c "$context" '.context==$c and .state=="success"' "$RUNNER_TEMP/response-$n.json" >/dev/null; then
+              echo "LBS322_STATUS_RESPONSE_INVALID=$n"
+              failures=$((failures+1))
+            fi
+            seen=0
+            for wait in 0 1 2 4; do
+              sleep "$wait"
+              if gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/status" | jq -e --arg c "$context" --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" 'any(.statuses[]; .context==$c and .state=="success" and .target_url==$url)' >/dev/null; then
+                seen=1; break
+              fi
+            done
+            echo "LBS322_STATUS_READBACK=$n observed=$seen"
+            if [ "$seen" -ne 1 ]; then failures=$((failures+1)); fi
+          done
+          echo "LBS322_STATUS_DIAGNOSTIC_FAILURES=$failures"
+          test "$failures" -eq 0
