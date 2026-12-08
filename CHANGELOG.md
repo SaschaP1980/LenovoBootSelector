@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.20 - Identify blocked scene targets in the result dialog (LBS-327)
+
+- Identify the actual blocked default or next boot target, scene name and saved display name in the localized result notice. Preserve the existing fail-closed check order and report only demonstrably blocked roles.
+- Show a reliable drive label when available, or a clearly marked last-known label from bounded session-local presentation history. Generic USB boot-medium context is not a proven physical assignment; unknown or ambiguous drive identity is stated explicitly.
+- Distinguish unavailable from unconfirmed targets and report only verified effects, including possible earlier effects after renewed attempts. Preserve native dialog layout, accessibility and safe dismissal without new firmware reads, writers, polling or recovery behavior.
+
 ## v2.0.0.19 - Fix automatic Candidate provenance readback (LBS-322)
 
 - Correct the trusted Candidate message serializer to emit the canonical GitHub REST readback representation without a terminal line feed. Retain the strict exact message, tree and parent equality checks; no gate or release intent relaxation.

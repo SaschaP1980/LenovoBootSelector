@@ -461,6 +461,33 @@ try {
     Request-SceneExecutionCancellation
     Drive-Coordinator
     Assert-Binding ($script:PowerStarts -eq 1 -and $script:NextStarts -eq 2) 'UX65 user cancellation after consent cannot interrupt independently verified reconciliation'
+    # LBS-327: the live coordinator must carry the actual blocker through its
+    # existing terminal path without admitting any writer or power action.
+    function Get-SceneExecutionProtectedObservation {
+        param($Record,$LibraryToken,$Evidence,$Result,$StartedUtc)
+        $failure=[InvalidOperationException]::new('SceneTargetUnavailable')
+        $failure.Data['SceneTargetFailure']=[pscustomobject]@{SceneName=[string]$Record.name;Blockers=@(
+            [pscustomobject]@{Role='Next';Guid=[string]$Record.nextTarget;Reason='UsbUnavailable';RawDescription='USB HDD';Drive=[pscustomobject]@{Kind='None';Name='';Status='Absent'}})}
+        throw $failure
+    }
+    function Show-SceneExecutionOutcome {param($Context,$Event) $script:Lbs327Outcome=$Context;$script:OutcomeEvent=$Event}
+    $record=New-LocalSceneRecord -Name 'Private fixture name' -Icon none -DefaultIntent SetTarget -DefaultTarget $b -NextTarget $a
+    $script:Lbs327Outcome=$null
+    if(-not (Reset-Coordinator $record $a $b)){throw 'FAIL LBS327 fixture admission'}
+    Drive-Coordinator
+    $failure=$script:Lbs327Outcome
+    $terminal=@($script:SceneDiagnostics|Where-Object {$_.Stage -ceq 'Terminal'})
+    if(-not ($failure -and $failure.SceneFailureKey -ceq 'Scenes.Execution.TargetUnavailable' -and
+        $failure.SceneFailureDetails.SceneName -ceq $record.name -and $failure.SceneFailureDetails.Blockers.Count -eq 1 -and
+        $failure.SceneFailureDetails.Blockers[0].Guid -ceq $a -and $failure.SceneFailureDetails.Blockers[0].Role -ceq 'Next' -and
+        $script:OutcomeEvent -ceq 'Failure' -and $script:Reads -eq 1 -and $script:DefaultStarts -eq 0 -and $script:NextStarts -eq 0 -and
+        $script:PowerStarts -eq 0 -and (Get-SceneExecutionJournalContext $script:FixtureJournal).Status -ceq 'Missing' -and
+        $terminal.Count -eq 1 -and $terminal[0].Data.defaultEffect -ceq 'NotStarted' -and $terminal[0].Data.nextEffect -ceq 'NotStarted' -and
+        $terminal[0].Data.powerEffect -ceq 'NotStarted' -and -not ((ConvertTo-Json -Depth 8 -InputObject $script:SceneDiagnostics).Contains($record.name)))){
+        throw 'FAIL LBS327 actual terminal blocker handoff, zero mutation/power and privacy'
+    }
+    Write-Host 'PASS LBS327 actual terminal blocker handoff, zero mutation/power and privacy'
+    Write-Host 'LBS327 CONTROLLER TOTAL 1/1'
     Write-Host "LBS286 SCENE BINDING TOTAL $script:checks/101"
     if ($script:checks -ne 101) {throw "Unexpected binding total: $script:checks"}
 } finally {

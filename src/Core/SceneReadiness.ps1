@@ -122,3 +122,35 @@ function New-SceneReadinessPlanCore {
     $plan.Readiness='Available';$plan.Reason='Ready'
     return $plan
 }
+
+
+# Presentation only: expose existing storage classification without new IO,
+# serials, paths, or an invented per-physical-USB firmware identity.
+function Get-SceneTargetDrivePresentationCore {
+    param([string]$RawDescription,$StorageContext)
+    $value=[pscustomobject]@{Kind='None';Name='';Status='Unknown'}
+    if(-not $StorageContext -or $StorageContext.UsbResolution -ceq 'Unavailable'){return $value}
+    $disk=$null
+    if($RawDescription -ceq 'NVMe0' -and $StorageContext.PSObject.Properties['Disks']){
+        # The existing friendly target model knows NVMe0 on this platform
+        # only when exactly one NVMe disk is observed.
+        $matches=@($StorageContext.Disks|Where-Object {[string]$_.BusType -ceq 'NVMe'})
+        if($matches.Count -eq 1){$disk=$matches[0];$value.Kind='Associated'}
+        elseif($matches.Count -eq 0){$value.Status='Absent'}
+        else{$value.Status='Ambiguous'}
+    }elseif($RawDescription -ceq 'USB HDD'){
+        # A sole boot candidate is useful context, never a proven physical
+        # mapping of the generic firmware entry.
+        if($StorageContext.UsbResolution -ceq 'Candidate' -and @($StorageContext.UsbBootCandidates).Count -eq 1){
+            $disk=$StorageContext.UsbBootCandidates[0];$value.Kind='UsbContext'
+        }elseif($StorageContext.UsbResolution -ceq 'None'){$value.Status='Absent'}
+        elseif($StorageContext.UsbResolution -cin @('Ambiguous','Medium','Candidate')){$value.Status='Ambiguous'}
+    }
+    if($disk){
+        $name=([string]$disk.Model).Trim()
+        if($name -and $name -notmatch '^(Datentr\u00e4ger|Disk) \d+$' -and $name -notmatch '[\x00-\x1f\x7f]' -and $name.Length -le 512){
+            $value.Name=$name;$value.Status='Known'
+        }else{$value.Kind='None'}
+    }
+    return $value
+}
