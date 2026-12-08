@@ -1712,7 +1712,7 @@ function Resolve-InitialMainViewCore {
     param($Preferences)
 
     $resolved = ConvertTo-MainViewPreferencesCore -Source $Preferences
-    if ($resolved.startupView -ceq 'LastUsed') { return $resolved.lastMainView }
+    if ($resolved.startupView -ceq 'LastUsed') { return 'BootScenes' }
     return $resolved.startupView
 }
 
@@ -4823,7 +4823,9 @@ public sealed class LenovoSettingsActionButton : Button
     public Color HoverSurface { get; set; }
     public Color SelectedSurface { get; set; }
     public Color AccentColor { get; set; }
-    public bool LanguageSelected { get; set; }
+    public string StartupViewCode { get; set; }
+    public bool ChoiceSelected { get; set; }
+    public bool LanguageSelected { get { return ChoiceSelected; } set { ChoiceSelected = value; } }
     public bool Destructive { get; set; }
     public bool Separator { get; set; }
     private bool hovering, pressed;
@@ -4846,7 +4848,7 @@ public sealed class LenovoSettingsActionButton : Button
 
     protected override AccessibleObject CreateAccessibilityInstance()
     {
-        if (String.IsNullOrEmpty(LocaleCode)) return base.CreateAccessibilityInstance();
+        if (String.IsNullOrEmpty(LocaleCode) && String.IsNullOrEmpty(StartupViewCode)) return base.CreateAccessibilityInstance();
         return new LanguageAccessible(this);
     }
     private sealed class LanguageAccessible : Control.ControlAccessibleObject
@@ -4864,7 +4866,7 @@ public sealed class LenovoSettingsActionButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g = e.Graphics;
-        bool language = !String.IsNullOrEmpty(LocaleCode);
+        bool language = !String.IsNullOrEmpty(LocaleCode) || !String.IsNullOrEmpty(StartupViewCode);
         bool hc = SystemInformation.HighContrast;
         Color bg = hc ? (LanguageSelected ? SystemColors.Highlight : SystemColors.Control) :
             (Enabled && (LanguageSelected || pressed) ? SelectedSurface : Enabled && hovering ? HoverSurface : BackColor);
@@ -4877,7 +4879,10 @@ public sealed class LenovoSettingsActionButton : Button
         Rectangle text = LenovoSettingsInk.TextBounds(ClientRectangle,dpi,language);
         if (language) {
             int fw = LenovoSettingsInk.Px(dpi,16), fh = LenovoSettingsInk.Px(dpi,12);
-            LenovoLocaleFlags.DrawFlag(g,LocaleCode,new Rectangle(LenovoSettingsInk.Px(dpi,12),(Height-fh)/2,fw,fh));
+            if (!String.IsNullOrEmpty(StartupViewCode)) {
+                int side = LenovoSettingsInk.Px(dpi,16);
+                LenovoMainViewGlyph.Draw(g, StartupViewCode == "BootScenes", new Rectangle(LenovoSettingsInk.Px(dpi,12),(Height-side)/2,side,side), fg);
+            } else LenovoLocaleFlags.DrawFlag(g,LocaleCode,new Rectangle(LenovoSettingsInk.Px(dpi,12),(Height-fh)/2,fw,fh));
             TextRenderer.DrawText(g,Text,Font,text,fg,TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
                 TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
             using (Pen border = new Pen(hc ? SystemColors.ControlText : LanguageSelected ? AccentColor : Color.FromArgb(68,68,68),px))
@@ -5077,6 +5082,31 @@ public static class LenovoSceneCardStyle
 }
 // Native Button keeps activation, tab focus and keyboard dispatch. The
 // visual navigation surface is independent of action-button hover framing.
+public static class LenovoMainViewGlyph
+{
+    public static void Draw(Graphics g, bool scenes, Rectangle bounds, Color ink)
+    {
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+        var saved=g.Save();
+        try {
+            g.TranslateTransform(bounds.Left,bounds.Top);
+            g.ScaleTransform(bounds.Width/16f,bounds.Height/16f);
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var pen=new Pen(ink,1.3f)) {
+                if(scenes) {
+                    for(int y=0;y<2;y++) for(int x=0;x<2;x++)
+                        g.DrawRectangle(pen,1+x*8,1+y*8,6,6);
+                } else {
+                    g.DrawRectangle(pen,1,2,14,12);
+                    g.DrawLine(pen,1,9,15,9);
+                    g.DrawLine(pen,4,11.5f,6,11.5f);
+                    g.DrawLine(pen,10,11.5f,12,11.5f);
+                }
+            }
+        } finally { g.Restore(saved); }
+    }
+}
+
 public sealed class LenovoSceneNavigationTab : Button
 {
     private bool selected, hot, pressed;
@@ -5138,23 +5168,7 @@ public sealed class LenovoSceneNavigationTab : Button
         int textWidth=Math.Min(Math.Max(1,Width-side-gap-8),TextRenderer.MeasureText(e.Graphics,Text,Font,new Size(Width,contentHeight),flags).Width);
         int left=Math.Max(0,(Width-side-gap-textWidth)/2);
         int top=Math.Max(0,(contentHeight-side)/2);
-        var saved=e.Graphics.Save();
-        try {
-            e.Graphics.TranslateTransform(left,top);
-            e.Graphics.ScaleTransform(side/16f,side/16f);
-            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-            using(var pen=new Pen(ink,1.3f)) {
-                if(IsSceneTab) {
-                    for(int y=0;y<2;y++) for(int x=0;x<2;x++)
-                        e.Graphics.DrawRectangle(pen,1+x*8,1+y*8,6,6);
-                } else {
-                    e.Graphics.DrawRectangle(pen,1,2,14,12);
-                    e.Graphics.DrawLine(pen,1,9,15,9);
-                    e.Graphics.DrawLine(pen,4,11.5f,6,11.5f);
-                    e.Graphics.DrawLine(pen,10,11.5f,12,11.5f);
-                }
-            }
-        } finally { e.Graphics.Restore(saved); }
+        LenovoMainViewGlyph.Draw(e.Graphics,IsSceneTab,new Rectangle(left,top,side,side),ink);
         TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(left+side+gap,0,textWidth,contentHeight),ink,flags);
         if(Focused && Enabled) {
             var focus=new Rectangle(3,3,Math.Max(1,Width-6),Math.Max(1,contentHeight-6));
@@ -6010,7 +6024,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.0.16'
+$script:AppVersion = '2.0.0.17'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -6090,6 +6104,9 @@ $script:TrayOpenMenuItem = $null
 $script:LanguageMenuRoot = $null
 $script:LanguageEnglishMenuItem = $null
 $script:LanguageGermanMenuItem = $null
+$script:StartupViewMenuRoot = $null
+$script:StartupScenesMenuItem = $null
+$script:StartupTargetsMenuItem = $null
 $script:MaintenanceRootMenuItem = $null
 $script:PreferencesMenuRoot = $null
 $script:PreferencesExportMenuItem = $null
@@ -9845,6 +9862,7 @@ function Set-AppStartupView {
         lastMainView = $current.lastMainView
     }
     # The policy is applied on the next application startup, not on this popup.
+    if ($next.startupView -ceq $current.startupView) {return $current.startupView}
     Save-AppSettings -MainViewPreferences $next
     $script:MainViewPreferences = $next
     return $next.startupView
@@ -10162,6 +10180,7 @@ function Update-TrayLocalizedText {
     if ($script:RestartMenuItem) { $script:RestartMenuItem.Text = Get-LocalizedString -Key 'Action.RestartWindows' }
     if ($script:TrayExitMenuItem) { $script:TrayExitMenuItem.Text = Get-LocalizedString -Key 'Tray.Exit' }
     Update-LanguageMenuState
+    if ($script:StartupViewMenuRoot) { Update-StartupViewMenuState }
 }
 
 # Retain the native window, DPI, scroll position and modal ownership.
@@ -15234,9 +15253,17 @@ function Start-SceneExecutionWriter {
     Update-SceneExecutionProgress -Context $Context
 }
 
+# User cancellation is a pre-consent action only. Keep the lower-level
+# failure and residual-effect transitions for technical stop paths.
+function Test-SceneExecutionConsentAccepted {
+    param($Context)
+    return [bool]($Context -and ($Context.Confirmed -or ($Context.PSObject.Properties['SceneConsentUtc'] -and $Context.SceneConsentUtc)))
+}
+
 function Request-SceneExecutionCancellation {
     $context=$script:RestartVerification
     if (-not (Test-SceneExecutionLiveContext $context) -or $context.Stage -cin @('dispatching','requested') -or ($context.SceneState -and $context.SceneState.Stage -ceq 'Dispatch')) {return}
+    if (Test-SceneExecutionConsentAccepted $context) {return}
     try {
         if (-not $context.SceneState) {Finish-SceneExecution $context Cancel;return}
         Set-SceneExecutionEvent $context Cancel
@@ -21987,6 +22014,8 @@ function Get-ConfigurationActionMenuItem {
         'autostart' { return $script:AutostartMenuItem }
         'language-de' { return $script:LanguageGermanMenuItem }
         'language-en' { return $script:LanguageEnglishMenuItem }
+        'startup-scenes' { return $script:StartupScenesMenuItem }
+        'startup-targets' { return $script:StartupTargetsMenuItem }
         'system-setup' { return $script:TaskBrokerSetupMenuItem }
         'system-remove' { return $script:TaskBrokerRemoveMenuItem }
         'update-check' { return $script:UpdateCheckMenuItem }
@@ -22001,6 +22030,7 @@ function Get-ConfigurationActionMenuItem {
 
 function Test-ConfigurationActionAvailable {
     param([string]$Action)
+    if($Action -like 'startup-*'){return (Test-StartupViewChoiceAvailable)}
     $item = Get-ConfigurationActionMenuItem -Action $Action
     if ($Action -like 'preferences-*' -and $item -and -not $item.IsDisposed) {
         $item.Enabled = [bool](Test-PortablePreferencesAvailable -PresentationOnly)
@@ -22027,7 +22057,7 @@ function Update-ConfigurationPopupPresentation {
     }
     foreach ($control in $Form.Tag.Body.Controls) {
         $action = [string]$control.Tag
-        if (-not $action) { continue }
+        if (-not $action -or $action -like 'startup-*') { continue }
         $item = Get-ConfigurationActionMenuItem -Action $action
         $control.Enabled = Test-ConfigurationActionAvailable -Action $action
         if (-not $item) { continue }
@@ -22067,6 +22097,7 @@ function Update-ConfigurationPopupPresentation {
             if ($changed) { $control.Invalidate() }
         }
     }
+    if($Form.Tag.Body.Controls['ConfigurationAction-startup-scenes']) { Update-StartupViewConfiguration -Form $Form }
 }
 
 function Invoke-ConfigurationPopupAction {
@@ -22077,6 +22108,11 @@ function Invoke-ConfigurationPopupAction {
     $item = Get-ConfigurationActionMenuItem -Action $action
     if (-not $form -or $form.IsDisposed -or $form.Tag.ActionInProgress) { return }
     if ($action -like 'language-*' -and $item.Checked) { return }
+    if($action -like 'startup-*'){
+        Set-StartupViewFromUi -Policy $Control.StartupViewCode
+        Update-StartupViewConfiguration -Form $form
+        return
+    }
     # The existing tray handlers still own all operations and confirmations.
     # Keep the settings modal alive throughout synchronous dispatch; asynchronous
     # result dialogs resolve the currently visible owner when they complete.
@@ -22104,6 +22140,7 @@ function Add-ConfigurationActionButton {
     $button.Tag = $Action
     $button.ActionIcon = $Action
     $button.LocaleCode = if ($Action -eq 'language-de') { 'de-DE' } elseif ($Action -eq 'language-en') { 'en-US' } else { '' }
+    $button.StartupViewCode = if($Action -eq 'startup-scenes'){'BootScenes'}elseif($Action -eq 'startup-targets'){'BootTargets'}else{''}
     $button.Destructive = ($Action -eq 'system-remove')
     $button.Separator = [bool]$Separator
     $button.Text = Get-LocalizedString -Key $Key
@@ -22121,7 +22158,7 @@ function Add-ConfigurationActionButton {
     $button.UseMnemonic = $false
     $button.Cursor = [Windows.Forms.Cursors]::Hand
     $button.Location = [Drawing.Point]::new($X,$Y)
-    $height = if ($button.LocaleCode) { 38 } else { 52 }
+    $height = if ($button.LocaleCode -or $button.StartupViewCode) { 38 } else { 52 }
     $button.Size = [Drawing.Size]::new($Width,$height)
     $button.Add_Click({ param($sender,$eventArgs) Invoke-ConfigurationPopupAction -Control $sender })
     $Form.Tag.Body.Controls.Add($button)
@@ -22144,6 +22181,8 @@ function Set-ConfigurationPopupWidth {
             'ConfigurationAutostart' { $control.Left += $leftWidth; $control.Width = $toggle }
             'ConfigurationAction-language-de' { $control.Width = $half }
             'ConfigurationAction-language-en' { $control.Left += $half; $control.Width = $width-$half }
+            'ConfigurationAction-startup-scenes' { $control.Width = $half }
+            'ConfigurationAction-startup-targets' { $control.Left += $half; $control.Width = $width-$half }
             default { $control.Width = $width }
         }
     }
@@ -22170,7 +22209,6 @@ function Update-ConfigurationPopupLocale {
     }
     $Form.Tag.Body.Controls['ConfigurationAutostart'].AccessibleName = Get-LocalizedString -Key 'Settings.Autostart'
     Update-ConfigurationPopupPresentation -Form $Form
-    if ($Form.Tag.Body.Controls['StartupViewChoice']) { Update-StartupViewConfiguration -Form $Form }
 }
 
 function New-ConfigurationPopup {
@@ -22942,6 +22980,9 @@ function Close-SceneInsertionPreview {
 
 function Update-SceneTiles {
     param([Windows.Forms.Panel]$Panel,[double]$Scale)
+    # Freeze the visible scene projection from reservation through cleanup;
+    # no replacement of the selected card or its normal ink under the scrim.
+    if($script:RestartVerification -and $script:RestartVerification.Kind -ceq 'Scene'){return}
     $viewport=$Panel.Controls['SceneTileViewport']
     $context=$Panel.Tag.Context
     $locale=Get-ActiveLocale
@@ -23617,37 +23658,91 @@ function Invoke-SceneLibraryAction {
     }
 }
 
+# Both settings and tray use the same validated local preference service.
+# The historical LastUsed value remains readable and is not rewritten on load.
+function Get-StartupViewLabelKey {
+    param([string]$Policy)
+    if($Policy -ceq 'BootScenes'){return 'Scenes.Title'}
+    return 'Scenes.TargetsTab'
+}
+
+function Test-StartupViewChoiceAvailable {
+    return (-not $script:RestartVerification -and -not $script:ActiveOwnedDialog -and -not $script:PreferencesUiActive -and
+        (-not $script:ActiveAuxiliaryPopup -or $script:ActiveAuxiliaryPopup.Name -ceq 'LenovoConfigurationPopup') -and -not (Test-MaintenanceBusy))
+}
+
+function Update-StartupViewMenuState {
+    if(-not $script:StartupViewMenuRoot -or $script:StartupViewMenuRoot.IsDisposed){return}
+    $choice=Resolve-InitialMainViewCore (Get-AppMainViewPreferences)
+    $script:StartupViewMenuRoot.Text=Get-LocalizedString -Key 'Scenes.StartupView'
+    foreach($item in @($script:StartupScenesMenuItem,$script:StartupTargetsMenuItem)){
+        if(-not $item -or $item.IsDisposed){continue}
+        $item.Text=Get-LocalizedString -Key (Get-StartupViewLabelKey $item.Tag)
+        $item.Checked=($choice -ceq $item.Tag)
+        $item.Enabled=Test-StartupViewChoiceAvailable
+    }
+}
+
+function Set-StartupViewFromUi {
+    param([ValidateSet('BootScenes','BootTargets')][string]$Policy)
+    if(-not (Test-StartupViewChoiceAvailable)){return}
+    try {[void](Set-AppStartupView -Policy $Policy)}
+    catch {Show-ScenePersistenceNotice}
+    finally {
+        Update-StartupViewMenuState
+        if($script:ActiveAuxiliaryPopup -and $script:ActiveAuxiliaryPopup.Name -ceq 'LenovoConfigurationPopup'){
+            Update-StartupViewConfiguration -Form $script:ActiveAuxiliaryPopup
+        }
+    }
+}
+
+function New-StartupViewTrayMenu {
+    $root=New-Object Windows.Forms.ToolStripMenuItem
+    $root.Name='StartupViewMenu'
+    $root.DropDown=New-Object LenovoDropDownMenu
+    $root.DropDown.TargetWidth=220
+    Initialize-LenovoMenuAppearance -Menu $root.DropDown
+    $root.Add_DropDownOpening({Initialize-LenovoMenuAppearance -Menu $this.DropDown;Update-StartupViewMenuState})
+    $script:StartupViewMenuRoot=$root
+    foreach($policy in @('BootScenes','BootTargets')){
+        $item=New-Object Windows.Forms.ToolStripMenuItem
+        $item.Name='StartupView.'+$policy;$item.Tag=$policy
+        $item.Padding=New-LenovoSubmenuActionPadding
+        $item.Add_Click({param($sender,$eventArgs) Set-StartupViewFromUi -Policy $sender.Tag})
+        if($policy -ceq 'BootScenes'){$script:StartupScenesMenuItem=$item}else{$script:StartupTargetsMenuItem=$item}
+        [void]$root.DropDownItems.Add($item)
+    }
+    Update-StartupViewMenuState
+    return $root
+}
+
 function Update-StartupViewConfiguration {
     param($Form)
-    $combo=$Form.Tag.Body.Controls['StartupViewChoice']
-    if (-not $combo) {return}
-    $choice=(Get-AppMainViewPreferences).startupView
-    $combo.BeginUpdate()
-    try {
-        $combo.Items.Clear()
-        foreach($key in @('BootScenes','BootTargets','LastUsed')) {
-            [void]$combo.Items.Add([pscustomobject]@{Id=$key;Label=(Get-LocalizedString -Key ('Scenes.Startup.'+$key))})
-            if($choice -ceq $key){$combo.SelectedIndex=$combo.Items.Count-1}
-        }
-        $combo.AccessibleName=Get-LocalizedString -Key 'Scenes.StartupView'
-    } finally {$combo.EndUpdate()}
+    $choice=Resolve-InitialMainViewCore (Get-AppMainViewPreferences)
+    foreach($key in @('startup-scenes','startup-targets')){
+        $button=$Form.Tag.Body.Controls['ConfigurationAction-'+$key]
+        if(-not $button){continue}
+        $selected=($choice -ceq $button.StartupViewCode)
+        $name=Get-LocalizedString -Key (Get-StartupViewLabelKey $button.StartupViewCode)
+        $changed=($button.Text -cne $name -or $button.ChoiceSelected -ne $selected)
+        $button.Text=$name;$button.AccessibleName=$name
+        $button.ChoiceSelected=$selected
+        $button.Enabled=Test-StartupViewChoiceAvailable
+        $button.BackColor=$script:ColorSurface
+        $button.ForeColor=if($button.Enabled){$script:ColorPrimary}else{[Drawing.Color]::FromArgb(146,146,146)}
+        $button.Cursor=if($button.Enabled){[Windows.Forms.Cursors]::Hand}else{[Windows.Forms.Cursors]::Default}
+        if($changed){$button.Invalidate()}
+    }
 }
 
 function Add-StartupViewConfiguration {
     param($Form)
     Add-ConfigurationHeading -Form $Form -Key 'Scenes.UiHeading' -Y 710
-    $label=New-Label -Text (Get-LocalizedString -Key 'Scenes.StartupView') -Font $Form.Tag.Regular -ForeColor $script:ColorPrimary -X 16 -Y 734 -Width 350 -Height 23
+    $label=New-Label -Text (Get-LocalizedString -Key 'Scenes.StartupView') -Font $Form.Tag.Bold -ForeColor $script:ColorPrimary -X 16 -Y 734 -Width 350 -Height 23
     $label.Name='ConfigurationLocale-Scenes.StartupView';$Form.Tag.Body.Controls.Add($label)
-    $combo=New-Object Windows.Forms.ComboBox
-    $combo.Name='StartupViewChoice';$combo.DropDownStyle=[Windows.Forms.ComboBoxStyle]::DropDownList
-    $combo.Font=$Form.Tag.Regular;$combo.DisplayMember='Label';$combo.Bounds=[Drawing.Rectangle]::new(16,760,350,28)
-    $Form.Tag.Body.Controls.Add($combo)
+    Add-ConfigurationActionButton -Form $Form -Action 'startup-scenes' -Key 'Scenes.Title' -Y 760 -Width 175
+    Add-ConfigurationActionButton -Form $Form -Action 'startup-targets' -Key 'Scenes.TargetsTab' -Y 760 -X 191 -Width 175
     Update-StartupViewConfiguration -Form $Form
-    $combo.Add_SelectionChangeCommitted({
-        param($sender,$eventArgs)
-        try {[void](Set-AppStartupView -Policy $sender.SelectedItem.Id)}
-        catch {Show-ScenePersistenceNotice;Update-StartupViewConfiguration -Form $sender.FindForm()}
-    })
 }
 
 # LBS-286: one native confirmation and progress surface; recovery is internal.
@@ -23742,18 +23837,23 @@ function New-SceneExecutionConfirmationForm {
     $confirm.Enabled=[bool]$known;$confirm.TabStop=$confirm.Enabled
     $form.AcceptButton=$cancel;$form.CancelButton=$cancel
     Initialize-LenovoRegularDialog -Form $form -Root $root -Title $title -Divider $divider -Glyph $glyph -Content $content -Buttons @($cancel,$confirm)
-    $form.Tag=[pscustomobject]@{IntentToken=(Get-SceneExecutionRecordTokenCore $scene);Confirm=$confirm;Cancel=$cancel;Progress=$progress;Close=$root.Tag.Close;Title=$title}
+    $form.Tag=[pscustomobject]@{IntentToken=(Get-SceneExecutionRecordTokenCore $scene);Confirm=$confirm;Cancel=$cancel;Progress=$progress;Close=$root.Tag.Close;Title=$title;Dimmer=$null;OwnerInterlock=$null}
+    $form.Add_Disposed({
+        param($sender,$eventArgs)
+        try {if($sender.Tag.Dimmer){$sender.Tag.Dimmer.Dispose();$sender.Tag.Dimmer=$null}}
+        finally {if($sender.Tag.OwnerInterlock){$sender.Tag.OwnerInterlock.Dispose();$sender.Tag.OwnerInterlock=$null}}
+    })
     $cancel.DialogResult=[Windows.Forms.DialogResult]::None
     $root.Tag.Close.DialogResult=[Windows.Forms.DialogResult]::None
     $cancel.Add_Click({
         param($sender,$eventArgs)
         $ctx=$script:RestartVerification
-        if($ctx -and [object]::ReferenceEquals($ctx.SceneProgress,$sender.FindForm())){Request-SceneExecutionCancellation}
+        if($ctx -and [object]::ReferenceEquals($ctx.SceneProgress,$sender.FindForm()) -and -not (Test-SceneExecutionConsentAccepted $ctx)){Request-SceneExecutionCancellation}
     })
     $root.Tag.Close.Add_Click({
         param($sender,$eventArgs)
         $ctx=$script:RestartVerification
-        if($ctx -and [object]::ReferenceEquals($ctx.SceneProgress,$sender.FindForm())){Request-SceneExecutionCancellation}
+        if($ctx -and [object]::ReferenceEquals($ctx.SceneProgress,$sender.FindForm()) -and -not (Test-SceneExecutionConsentAccepted $ctx)){Request-SceneExecutionCancellation}
     })
     $confirm.Add_Click({
         param($sender,$eventArgs)
@@ -23764,12 +23864,12 @@ function New-SceneExecutionConfirmationForm {
         param($sender,$eventArgs)
         if($script:RestartVerification -and [object]::ReferenceEquals($script:RestartVerification.SceneProgress,$sender) -and $eventArgs.CloseReason -eq [Windows.Forms.CloseReason]::UserClosing){
             $eventArgs.Cancel=$true
-            Request-SceneExecutionCancellation
+            if(-not (Test-SceneExecutionConsentAccepted $script:RestartVerification)){Request-SceneExecutionCancellation}
         }
     })
     $form.Add_KeyDown({
         param($sender,$eventArgs)
-        if($eventArgs.KeyCode -eq [Windows.Forms.Keys]::Escape){$eventArgs.Handled=$true;$eventArgs.SuppressKeyPress=$true;Request-SceneExecutionCancellation}
+        if($eventArgs.KeyCode -eq [Windows.Forms.Keys]::Escape){$eventArgs.Handled=$true;$eventArgs.SuppressKeyPress=$true;if(-not (Test-SceneExecutionConsentAccepted $script:RestartVerification)){Request-SceneExecutionCancellation}}
     })
     $form.Add_Shown({param($sender,$eventArgs) [void]$sender.CancelButton.Focus()})
     if($hc){
@@ -23788,8 +23888,19 @@ function Open-SceneExecutionConfirmation {
     try {
         Prepare-LenovoDialogDpiLayout -Form $form -Owner $owner -Role 'scene-execution-confirmation'
         if($owner -and -not $owner.IsDisposed -and $owner.Visible){
+            # Native owner interlock keeps managed control ink unchanged, like
+            # the existing auxiliary modal loop. The cutout is visual only.
+            $panel=$owner.Controls['PopupRoot'].Controls['SceneLibraryPanel']
+            $card=$panel.Controls['SceneTileViewport'].Controls | Where-Object {
+                $_.Name -ceq 'SceneTile' -and $_.Tag -ceq $Record.id -and $_.Visible
+            } | Select-Object -First 1
+            if(-not $card){throw 'Scene execution origin unavailable'}
+            Initialize-AuxiliaryOwnerDimmer
+            $form.Tag.OwnerInterlock=[LenovoSceneOwnerInterlock]::new($owner)
+            $scale=(Get-LenovoUiCoordinateScale -Screen ([Windows.Forms.Screen]::FromControl($owner))).Factor
+            $form.Tag.Dimmer=[LenovoAuxiliaryOwnerDimmer]::new($owner,$card,$form,[double]$scale,(Get-PopupNavigationHoverColor),$script:ColorAccent)
+            $form.Tag.Dimmer.Show($owner)
             $form.Show($owner)
-            $owner.Enabled=$false
         }else{$form.Show()}
     }catch{Close-SceneExecutionProgress -Context $Context;throw}
 }
@@ -23822,7 +23933,7 @@ function Update-SceneExecutionProgress {
     param($Context)
     $form=$Context.SceneProgress
     if(-not $form -or $form.IsDisposed -or $form.Name -cne 'SceneExecutionConfirmation'){throw 'Scene execution surface unavailable.'}
-    $accepted=$Context.Confirmed -or ($Context.PSObject.Properties['SceneConsentUtc'] -and $Context.SceneConsentUtc)
+    $accepted=Test-SceneExecutionConsentAccepted $Context
     # An ordinary refresh may resolve previously unavailable display
     # identities. Only update the unaccepted surface; never alter intent
     # presented to an already consenting user.
@@ -23844,13 +23955,13 @@ function Update-SceneExecutionProgress {
         if($value -ge [int]$form.Tag.Progress.Tag){
             $form.Tag.Progress.Tag=$value;$form.Tag.Progress.AccessibleDescription=([string]$value+'%');$form.Tag.Progress.Invalidate()
         }
-        $form.Tag.Cancel.Text=Get-LocalizedString -Key 'Scenes.Execution.Stop'
-        $form.Tag.Cancel.AccessibleName=$form.Tag.Cancel.Text
         $form.Tag.Title.Text=Get-LocalizedString -Key 'Scenes.Execution.ProgressTitle'
         $form.AccessibleName=$form.Tag.Title.Text
-        $canStop=($Context.Stage -cnotin @('dispatching','requested') -and -not ($Context.SceneState -and ($Context.SceneState.CancelRequested -or $Context.SceneState.Stage -ceq 'Dispatch')))
-        $form.Tag.Cancel.Enabled=$canStop;$form.Tag.Cancel.TabStop=$canStop
-        $form.Tag.Close.Enabled=$canStop;$form.Tag.Close.TabStop=$canStop
+        # The affirmative click commits the user decision, even if preparation
+        # is still running. No visual or native cancellation route survives it.
+        $form.AcceptButton=$null;$form.CancelButton=$null
+        $form.Tag.Cancel.Enabled=$false;$form.Tag.Cancel.TabStop=$false;$form.Tag.Cancel.Visible=$false
+        $form.Tag.Close.Enabled=$false;$form.Tag.Close.TabStop=$false;$form.Tag.Close.Visible=$false
     }
 }
 
@@ -23860,9 +23971,7 @@ function Close-SceneExecutionProgress {
     if(-not $form){return}
     $Context.SceneProgress=$null
     if(-not $form.IsDisposed){
-        $owner=$form.Owner
-        try {$form.Dispose()}
-        finally {if($owner -and -not $owner.IsDisposed){$owner.Enabled=$true}}
+        $form.Dispose()
     }
 }
 
@@ -24393,7 +24502,7 @@ function Invoke-PopupEscapeDismissal {
     }
 
     # Owned auxiliary forms and OLE drag have independent Escape/cleanup lifecycles.
-    if ($script:ActiveAuxiliaryPopup -or $script:ActiveOwnedDialog) { return }
+    if ($script:ActiveAuxiliaryPopup -or $script:ActiveOwnedDialog -or ($script:RestartVerification -and $script:RestartVerification.Kind -ceq 'Scene')) { return }
     if ($script:ManageActiveDragGuid -or $script:ManageDragLayout) { return }
 
     $aliasEditor = $Form.Controls.Find('AliasEditor', $true) | Select-Object -First 1
@@ -24911,6 +25020,32 @@ public sealed class LenovoAuxiliaryOwnerClickShield : Form
     }
 }
 
+// Modeless scene execution owns the same native input exclusion as a
+// modal dialog without recursively disabling managed child rendering.
+public sealed class LenovoSceneOwnerInterlock : IDisposable
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool EnableWindow(IntPtr hwnd, bool enabled);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
+    private Form owner;
+    private IntPtr handle;
+    public LenovoSceneOwnerInterlock(Form form)
+    {
+        if (form == null || form.IsDisposed || !form.IsHandleCreated || !IsWindowEnabled(form.Handle))
+            throw new InvalidOperationException("Scene owner unavailable");
+        owner = form;
+        handle = form.Handle;
+        EnableWindow(handle, false);
+        if (IsWindowEnabled(handle)) { owner = null; throw new InvalidOperationException("Scene owner input lock failed"); }
+    }
+    public void Dispose()
+    {
+        Form form = owner;
+        owner = null;
+        if (form != null && !form.IsDisposed && !form.Disposing && form.IsHandleCreated && form.Handle == handle)
+            EnableWindow(handle, true);
+    }
+}
+
 public sealed class LenovoAuxiliaryOwnerDimmer : Form
 {
     private Form parent;
@@ -24941,8 +25076,10 @@ public sealed class LenovoAuxiliaryOwnerDimmer : Form
         highlight = highlightColor;
         accent = accentColor;
         headerTrigger = trigger != null && trigger.Name == "HeaderSystemStatusButton" && surface.Name == "LenovoSystemStatusPopup";
-        sceneTrigger = trigger != null && surface.Name == "SceneEditor" &&
-            (trigger.Name == "SceneTile" || trigger.Name == "SceneInsertionPlaceholder" || trigger.Name == "SceneFirstButton" || trigger.Name == "SceneCreateButton");
+        sceneTrigger = trigger != null &&
+            ((surface.Name == "SceneEditor" &&
+            (trigger.Name == "SceneTile" || trigger.Name == "SceneInsertionPlaceholder" || trigger.Name == "SceneFirstButton" || trigger.Name == "SceneCreateButton")) ||
+            (surface.Name == "SceneExecutionConfirmation" && trigger.Name == "SceneTile"));
         if (trigger != null && (trigger.Name == "SettingsPanel" || trigger.Name == "DefaultPanel" || headerTrigger || sceneTrigger)
             && trigger.FindForm() == owner)
         {
@@ -25409,6 +25546,7 @@ try {
 
     Update-LanguageMenuState
     [void]$context.Items.Add($languageRoot)
+    [void]$context.Items.Add((New-StartupViewTrayMenu))
 
     $preferencesRoot = New-Object Windows.Forms.ToolStripMenuItem
     $preferencesRoot.Text = Get-LocalizedString -Key 'Preferences.Menu'

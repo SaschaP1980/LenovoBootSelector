@@ -90,18 +90,23 @@ function New-SceneExecutionConfirmationForm {
     $confirm.Enabled=[bool]$known;$confirm.TabStop=$confirm.Enabled
     $form.AcceptButton=$cancel;$form.CancelButton=$cancel
     Initialize-LenovoRegularDialog -Form $form -Root $root -Title $title -Divider $divider -Glyph $glyph -Content $content -Buttons @($cancel,$confirm)
-    $form.Tag=[pscustomobject]@{IntentToken=(Get-SceneExecutionRecordTokenCore $scene);Confirm=$confirm;Cancel=$cancel;Progress=$progress;Close=$root.Tag.Close;Title=$title}
+    $form.Tag=[pscustomobject]@{IntentToken=(Get-SceneExecutionRecordTokenCore $scene);Confirm=$confirm;Cancel=$cancel;Progress=$progress;Close=$root.Tag.Close;Title=$title;Dimmer=$null;OwnerInterlock=$null}
+    $form.Add_Disposed({
+        param($sender,$eventArgs)
+        try {if($sender.Tag.Dimmer){$sender.Tag.Dimmer.Dispose();$sender.Tag.Dimmer=$null}}
+        finally {if($sender.Tag.OwnerInterlock){$sender.Tag.OwnerInterlock.Dispose();$sender.Tag.OwnerInterlock=$null}}
+    })
     $cancel.DialogResult=[Windows.Forms.DialogResult]::None
     $root.Tag.Close.DialogResult=[Windows.Forms.DialogResult]::None
     $cancel.Add_Click({
         param($sender,$eventArgs)
         $ctx=$script:RestartVerification
-        if($ctx -and [object]::ReferenceEquals($ctx.SceneProgress,$sender.FindForm())){Request-SceneExecutionCancellation}
+        if($ctx -and [object]::ReferenceEquals($ctx.SceneProgress,$sender.FindForm()) -and -not (Test-SceneExecutionConsentAccepted $ctx)){Request-SceneExecutionCancellation}
     })
     $root.Tag.Close.Add_Click({
         param($sender,$eventArgs)
         $ctx=$script:RestartVerification
-        if($ctx -and [object]::ReferenceEquals($ctx.SceneProgress,$sender.FindForm())){Request-SceneExecutionCancellation}
+        if($ctx -and [object]::ReferenceEquals($ctx.SceneProgress,$sender.FindForm()) -and -not (Test-SceneExecutionConsentAccepted $ctx)){Request-SceneExecutionCancellation}
     })
     $confirm.Add_Click({
         param($sender,$eventArgs)
@@ -112,12 +117,12 @@ function New-SceneExecutionConfirmationForm {
         param($sender,$eventArgs)
         if($script:RestartVerification -and [object]::ReferenceEquals($script:RestartVerification.SceneProgress,$sender) -and $eventArgs.CloseReason -eq [Windows.Forms.CloseReason]::UserClosing){
             $eventArgs.Cancel=$true
-            Request-SceneExecutionCancellation
+            if(-not (Test-SceneExecutionConsentAccepted $script:RestartVerification)){Request-SceneExecutionCancellation}
         }
     })
     $form.Add_KeyDown({
         param($sender,$eventArgs)
-        if($eventArgs.KeyCode -eq [Windows.Forms.Keys]::Escape){$eventArgs.Handled=$true;$eventArgs.SuppressKeyPress=$true;Request-SceneExecutionCancellation}
+        if($eventArgs.KeyCode -eq [Windows.Forms.Keys]::Escape){$eventArgs.Handled=$true;$eventArgs.SuppressKeyPress=$true;if(-not (Test-SceneExecutionConsentAccepted $script:RestartVerification)){Request-SceneExecutionCancellation}}
     })
     $form.Add_Shown({param($sender,$eventArgs) [void]$sender.CancelButton.Focus()})
     if($hc){
@@ -136,8 +141,19 @@ function Open-SceneExecutionConfirmation {
     try {
         Prepare-LenovoDialogDpiLayout -Form $form -Owner $owner -Role 'scene-execution-confirmation'
         if($owner -and -not $owner.IsDisposed -and $owner.Visible){
+            # Native owner interlock keeps managed control ink unchanged, like
+            # the existing auxiliary modal loop. The cutout is visual only.
+            $panel=$owner.Controls['PopupRoot'].Controls['SceneLibraryPanel']
+            $card=$panel.Controls['SceneTileViewport'].Controls | Where-Object {
+                $_.Name -ceq 'SceneTile' -and $_.Tag -ceq $Record.id -and $_.Visible
+            } | Select-Object -First 1
+            if(-not $card){throw 'Scene execution origin unavailable'}
+            Initialize-AuxiliaryOwnerDimmer
+            $form.Tag.OwnerInterlock=[LenovoSceneOwnerInterlock]::new($owner)
+            $scale=(Get-LenovoUiCoordinateScale -Screen ([Windows.Forms.Screen]::FromControl($owner))).Factor
+            $form.Tag.Dimmer=[LenovoAuxiliaryOwnerDimmer]::new($owner,$card,$form,[double]$scale,(Get-PopupNavigationHoverColor),$script:ColorAccent)
+            $form.Tag.Dimmer.Show($owner)
             $form.Show($owner)
-            $owner.Enabled=$false
         }else{$form.Show()}
     }catch{Close-SceneExecutionProgress -Context $Context;throw}
 }
@@ -170,7 +186,7 @@ function Update-SceneExecutionProgress {
     param($Context)
     $form=$Context.SceneProgress
     if(-not $form -or $form.IsDisposed -or $form.Name -cne 'SceneExecutionConfirmation'){throw 'Scene execution surface unavailable.'}
-    $accepted=$Context.Confirmed -or ($Context.PSObject.Properties['SceneConsentUtc'] -and $Context.SceneConsentUtc)
+    $accepted=Test-SceneExecutionConsentAccepted $Context
     # An ordinary refresh may resolve previously unavailable display
     # identities. Only update the unaccepted surface; never alter intent
     # presented to an already consenting user.
@@ -192,13 +208,13 @@ function Update-SceneExecutionProgress {
         if($value -ge [int]$form.Tag.Progress.Tag){
             $form.Tag.Progress.Tag=$value;$form.Tag.Progress.AccessibleDescription=([string]$value+'%');$form.Tag.Progress.Invalidate()
         }
-        $form.Tag.Cancel.Text=Get-LocalizedString -Key 'Scenes.Execution.Stop'
-        $form.Tag.Cancel.AccessibleName=$form.Tag.Cancel.Text
         $form.Tag.Title.Text=Get-LocalizedString -Key 'Scenes.Execution.ProgressTitle'
         $form.AccessibleName=$form.Tag.Title.Text
-        $canStop=($Context.Stage -cnotin @('dispatching','requested') -and -not ($Context.SceneState -and ($Context.SceneState.CancelRequested -or $Context.SceneState.Stage -ceq 'Dispatch')))
-        $form.Tag.Cancel.Enabled=$canStop;$form.Tag.Cancel.TabStop=$canStop
-        $form.Tag.Close.Enabled=$canStop;$form.Tag.Close.TabStop=$canStop
+        # The affirmative click commits the user decision, even if preparation
+        # is still running. No visual or native cancellation route survives it.
+        $form.AcceptButton=$null;$form.CancelButton=$null
+        $form.Tag.Cancel.Enabled=$false;$form.Tag.Cancel.TabStop=$false;$form.Tag.Cancel.Visible=$false
+        $form.Tag.Close.Enabled=$false;$form.Tag.Close.TabStop=$false;$form.Tag.Close.Visible=$false
     }
 }
 
@@ -208,9 +224,7 @@ function Close-SceneExecutionProgress {
     if(-not $form){return}
     $Context.SceneProgress=$null
     if(-not $form.IsDisposed){
-        $owner=$form.Owner
-        try {$form.Dispose()}
-        finally {if($owner -and -not $owner.IsDisposed){$owner.Enabled=$true}}
+        $form.Dispose()
     }
 }
 

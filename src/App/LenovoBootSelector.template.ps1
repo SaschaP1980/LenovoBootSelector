@@ -1783,7 +1783,9 @@ public sealed class LenovoSettingsActionButton : Button
     public Color HoverSurface { get; set; }
     public Color SelectedSurface { get; set; }
     public Color AccentColor { get; set; }
-    public bool LanguageSelected { get; set; }
+    public string StartupViewCode { get; set; }
+    public bool ChoiceSelected { get; set; }
+    public bool LanguageSelected { get { return ChoiceSelected; } set { ChoiceSelected = value; } }
     public bool Destructive { get; set; }
     public bool Separator { get; set; }
     private bool hovering, pressed;
@@ -1806,7 +1808,7 @@ public sealed class LenovoSettingsActionButton : Button
 
     protected override AccessibleObject CreateAccessibilityInstance()
     {
-        if (String.IsNullOrEmpty(LocaleCode)) return base.CreateAccessibilityInstance();
+        if (String.IsNullOrEmpty(LocaleCode) && String.IsNullOrEmpty(StartupViewCode)) return base.CreateAccessibilityInstance();
         return new LanguageAccessible(this);
     }
     private sealed class LanguageAccessible : Control.ControlAccessibleObject
@@ -1824,7 +1826,7 @@ public sealed class LenovoSettingsActionButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g = e.Graphics;
-        bool language = !String.IsNullOrEmpty(LocaleCode);
+        bool language = !String.IsNullOrEmpty(LocaleCode) || !String.IsNullOrEmpty(StartupViewCode);
         bool hc = SystemInformation.HighContrast;
         Color bg = hc ? (LanguageSelected ? SystemColors.Highlight : SystemColors.Control) :
             (Enabled && (LanguageSelected || pressed) ? SelectedSurface : Enabled && hovering ? HoverSurface : BackColor);
@@ -1837,7 +1839,10 @@ public sealed class LenovoSettingsActionButton : Button
         Rectangle text = LenovoSettingsInk.TextBounds(ClientRectangle,dpi,language);
         if (language) {
             int fw = LenovoSettingsInk.Px(dpi,16), fh = LenovoSettingsInk.Px(dpi,12);
-            LenovoLocaleFlags.DrawFlag(g,LocaleCode,new Rectangle(LenovoSettingsInk.Px(dpi,12),(Height-fh)/2,fw,fh));
+            if (!String.IsNullOrEmpty(StartupViewCode)) {
+                int side = LenovoSettingsInk.Px(dpi,16);
+                LenovoMainViewGlyph.Draw(g, StartupViewCode == "BootScenes", new Rectangle(LenovoSettingsInk.Px(dpi,12),(Height-side)/2,side,side), fg);
+            } else LenovoLocaleFlags.DrawFlag(g,LocaleCode,new Rectangle(LenovoSettingsInk.Px(dpi,12),(Height-fh)/2,fw,fh));
             TextRenderer.DrawText(g,Text,Font,text,fg,TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
                 TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
             using (Pen border = new Pen(hc ? SystemColors.ControlText : LanguageSelected ? AccentColor : Color.FromArgb(68,68,68),px))
@@ -2037,6 +2042,31 @@ public static class LenovoSceneCardStyle
 }
 // Native Button keeps activation, tab focus and keyboard dispatch. The
 // visual navigation surface is independent of action-button hover framing.
+public static class LenovoMainViewGlyph
+{
+    public static void Draw(Graphics g, bool scenes, Rectangle bounds, Color ink)
+    {
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+        var saved=g.Save();
+        try {
+            g.TranslateTransform(bounds.Left,bounds.Top);
+            g.ScaleTransform(bounds.Width/16f,bounds.Height/16f);
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var pen=new Pen(ink,1.3f)) {
+                if(scenes) {
+                    for(int y=0;y<2;y++) for(int x=0;x<2;x++)
+                        g.DrawRectangle(pen,1+x*8,1+y*8,6,6);
+                } else {
+                    g.DrawRectangle(pen,1,2,14,12);
+                    g.DrawLine(pen,1,9,15,9);
+                    g.DrawLine(pen,4,11.5f,6,11.5f);
+                    g.DrawLine(pen,10,11.5f,12,11.5f);
+                }
+            }
+        } finally { g.Restore(saved); }
+    }
+}
+
 public sealed class LenovoSceneNavigationTab : Button
 {
     private bool selected, hot, pressed;
@@ -2098,23 +2128,7 @@ public sealed class LenovoSceneNavigationTab : Button
         int textWidth=Math.Min(Math.Max(1,Width-side-gap-8),TextRenderer.MeasureText(e.Graphics,Text,Font,new Size(Width,contentHeight),flags).Width);
         int left=Math.Max(0,(Width-side-gap-textWidth)/2);
         int top=Math.Max(0,(contentHeight-side)/2);
-        var saved=e.Graphics.Save();
-        try {
-            e.Graphics.TranslateTransform(left,top);
-            e.Graphics.ScaleTransform(side/16f,side/16f);
-            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-            using(var pen=new Pen(ink,1.3f)) {
-                if(IsSceneTab) {
-                    for(int y=0;y<2;y++) for(int x=0;x<2;x++)
-                        e.Graphics.DrawRectangle(pen,1+x*8,1+y*8,6,6);
-                } else {
-                    e.Graphics.DrawRectangle(pen,1,2,14,12);
-                    e.Graphics.DrawLine(pen,1,9,15,9);
-                    e.Graphics.DrawLine(pen,4,11.5f,6,11.5f);
-                    e.Graphics.DrawLine(pen,10,11.5f,12,11.5f);
-                }
-            }
-        } finally { e.Graphics.Restore(saved); }
+        LenovoMainViewGlyph.Draw(e.Graphics,IsSceneTab,new Rectangle(left,top,side,side),ink);
         TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(left+side+gap,0,textWidth,contentHeight),ink,flags);
         if(Focused && Enabled) {
             var focus=new Rectangle(3,3,Math.Max(1,Width-6),Math.Max(1,contentHeight-6));
@@ -3050,6 +3064,9 @@ $script:TrayOpenMenuItem = $null
 $script:LanguageMenuRoot = $null
 $script:LanguageEnglishMenuItem = $null
 $script:LanguageGermanMenuItem = $null
+$script:StartupViewMenuRoot = $null
+$script:StartupScenesMenuItem = $null
+$script:StartupTargetsMenuItem = $null
 $script:MaintenanceRootMenuItem = $null
 $script:PreferencesMenuRoot = $null
 $script:PreferencesExportMenuItem = $null
@@ -4214,6 +4231,7 @@ try {
 
     Update-LanguageMenuState
     [void]$context.Items.Add($languageRoot)
+    [void]$context.Items.Add((New-StartupViewTrayMenu))
 
     $preferencesRoot = New-Object Windows.Forms.ToolStripMenuItem
     $preferencesRoot.Text = Get-LocalizedString -Key 'Preferences.Menu'

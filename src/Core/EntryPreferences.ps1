@@ -195,7 +195,7 @@ function Resolve-InitialMainViewCore {
     param($Preferences)
 
     $resolved = ConvertTo-MainViewPreferencesCore -Source $Preferences
-    if ($resolved.startupView -ceq 'LastUsed') { return $resolved.lastMainView }
+    if ($resolved.startupView -ceq 'LastUsed') { return 'BootScenes' }
     return $resolved.startupView
 }
 

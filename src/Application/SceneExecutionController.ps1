@@ -546,9 +546,17 @@ function Start-SceneExecutionWriter {
     Update-SceneExecutionProgress -Context $Context
 }
 
+# User cancellation is a pre-consent action only. Keep the lower-level
+# failure and residual-effect transitions for technical stop paths.
+function Test-SceneExecutionConsentAccepted {
+    param($Context)
+    return [bool]($Context -and ($Context.Confirmed -or ($Context.PSObject.Properties['SceneConsentUtc'] -and $Context.SceneConsentUtc)))
+}
+
 function Request-SceneExecutionCancellation {
     $context=$script:RestartVerification
     if (-not (Test-SceneExecutionLiveContext $context) -or $context.Stage -cin @('dispatching','requested') -or ($context.SceneState -and $context.SceneState.Stage -ceq 'Dispatch')) {return}
+    if (Test-SceneExecutionConsentAccepted $context) {return}
     try {
         if (-not $context.SceneState) {Finish-SceneExecution $context Cancel;return}
         Set-SceneExecutionEvent $context Cancel

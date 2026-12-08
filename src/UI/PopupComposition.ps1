@@ -870,6 +870,8 @@ function Get-ConfigurationActionMenuItem {
         'autostart' { return $script:AutostartMenuItem }
         'language-de' { return $script:LanguageGermanMenuItem }
         'language-en' { return $script:LanguageEnglishMenuItem }
+        'startup-scenes' { return $script:StartupScenesMenuItem }
+        'startup-targets' { return $script:StartupTargetsMenuItem }
         'system-setup' { return $script:TaskBrokerSetupMenuItem }
         'system-remove' { return $script:TaskBrokerRemoveMenuItem }
         'update-check' { return $script:UpdateCheckMenuItem }
@@ -884,6 +886,7 @@ function Get-ConfigurationActionMenuItem {
 
 function Test-ConfigurationActionAvailable {
     param([string]$Action)
+    if($Action -like 'startup-*'){return (Test-StartupViewChoiceAvailable)}
     $item = Get-ConfigurationActionMenuItem -Action $Action
     if ($Action -like 'preferences-*' -and $item -and -not $item.IsDisposed) {
         $item.Enabled = [bool](Test-PortablePreferencesAvailable -PresentationOnly)
@@ -910,7 +913,7 @@ function Update-ConfigurationPopupPresentation {
     }
     foreach ($control in $Form.Tag.Body.Controls) {
         $action = [string]$control.Tag
-        if (-not $action) { continue }
+        if (-not $action -or $action -like 'startup-*') { continue }
         $item = Get-ConfigurationActionMenuItem -Action $action
         $control.Enabled = Test-ConfigurationActionAvailable -Action $action
         if (-not $item) { continue }
@@ -950,6 +953,7 @@ function Update-ConfigurationPopupPresentation {
             if ($changed) { $control.Invalidate() }
         }
     }
+    if($Form.Tag.Body.Controls['ConfigurationAction-startup-scenes']) { Update-StartupViewConfiguration -Form $Form }
 }
 
 function Invoke-ConfigurationPopupAction {
@@ -960,6 +964,11 @@ function Invoke-ConfigurationPopupAction {
     $item = Get-ConfigurationActionMenuItem -Action $action
     if (-not $form -or $form.IsDisposed -or $form.Tag.ActionInProgress) { return }
     if ($action -like 'language-*' -and $item.Checked) { return }
+    if($action -like 'startup-*'){
+        Set-StartupViewFromUi -Policy $Control.StartupViewCode
+        Update-StartupViewConfiguration -Form $form
+        return
+    }
     # The existing tray handlers still own all operations and confirmations.
     # Keep the settings modal alive throughout synchronous dispatch; asynchronous
     # result dialogs resolve the currently visible owner when they complete.
@@ -987,6 +996,7 @@ function Add-ConfigurationActionButton {
     $button.Tag = $Action
     $button.ActionIcon = $Action
     $button.LocaleCode = if ($Action -eq 'language-de') { 'de-DE' } elseif ($Action -eq 'language-en') { 'en-US' } else { '' }
+    $button.StartupViewCode = if($Action -eq 'startup-scenes'){'BootScenes'}elseif($Action -eq 'startup-targets'){'BootTargets'}else{''}
     $button.Destructive = ($Action -eq 'system-remove')
     $button.Separator = [bool]$Separator
     $button.Text = Get-LocalizedString -Key $Key
@@ -1004,7 +1014,7 @@ function Add-ConfigurationActionButton {
     $button.UseMnemonic = $false
     $button.Cursor = [Windows.Forms.Cursors]::Hand
     $button.Location = [Drawing.Point]::new($X,$Y)
-    $height = if ($button.LocaleCode) { 38 } else { 52 }
+    $height = if ($button.LocaleCode -or $button.StartupViewCode) { 38 } else { 52 }
     $button.Size = [Drawing.Size]::new($Width,$height)
     $button.Add_Click({ param($sender,$eventArgs) Invoke-ConfigurationPopupAction -Control $sender })
     $Form.Tag.Body.Controls.Add($button)
@@ -1027,6 +1037,8 @@ function Set-ConfigurationPopupWidth {
             'ConfigurationAutostart' { $control.Left += $leftWidth; $control.Width = $toggle }
             'ConfigurationAction-language-de' { $control.Width = $half }
             'ConfigurationAction-language-en' { $control.Left += $half; $control.Width = $width-$half }
+            'ConfigurationAction-startup-scenes' { $control.Width = $half }
+            'ConfigurationAction-startup-targets' { $control.Left += $half; $control.Width = $width-$half }
             default { $control.Width = $width }
         }
     }
@@ -1053,7 +1065,6 @@ function Update-ConfigurationPopupLocale {
     }
     $Form.Tag.Body.Controls['ConfigurationAutostart'].AccessibleName = Get-LocalizedString -Key 'Settings.Autostart'
     Update-ConfigurationPopupPresentation -Form $Form
-    if ($Form.Tag.Body.Controls['StartupViewChoice']) { Update-StartupViewConfiguration -Form $Form }
 }
 
 function New-ConfigurationPopup {

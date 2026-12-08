@@ -18,7 +18,7 @@ function Invoke-PopupEscapeDismissal {
     }
 
     # Owned auxiliary forms and OLE drag have independent Escape/cleanup lifecycles.
-    if ($script:ActiveAuxiliaryPopup -or $script:ActiveOwnedDialog) { return }
+    if ($script:ActiveAuxiliaryPopup -or $script:ActiveOwnedDialog -or ($script:RestartVerification -and $script:RestartVerification.Kind -ceq 'Scene')) { return }
     if ($script:ManageActiveDragGuid -or $script:ManageDragLayout) { return }
 
     $aliasEditor = $Form.Controls.Find('AliasEditor', $true) | Select-Object -First 1
@@ -536,6 +536,32 @@ public sealed class LenovoAuxiliaryOwnerClickShield : Form
     }
 }
 
+// Modeless scene execution owns the same native input exclusion as a
+// modal dialog without recursively disabling managed child rendering.
+public sealed class LenovoSceneOwnerInterlock : IDisposable
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool EnableWindow(IntPtr hwnd, bool enabled);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
+    private Form owner;
+    private IntPtr handle;
+    public LenovoSceneOwnerInterlock(Form form)
+    {
+        if (form == null || form.IsDisposed || !form.IsHandleCreated || !IsWindowEnabled(form.Handle))
+            throw new InvalidOperationException("Scene owner unavailable");
+        owner = form;
+        handle = form.Handle;
+        EnableWindow(handle, false);
+        if (IsWindowEnabled(handle)) { owner = null; throw new InvalidOperationException("Scene owner input lock failed"); }
+    }
+    public void Dispose()
+    {
+        Form form = owner;
+        owner = null;
+        if (form != null && !form.IsDisposed && !form.Disposing && form.IsHandleCreated && form.Handle == handle)
+            EnableWindow(handle, true);
+    }
+}
+
 public sealed class LenovoAuxiliaryOwnerDimmer : Form
 {
     private Form parent;
@@ -566,8 +592,10 @@ public sealed class LenovoAuxiliaryOwnerDimmer : Form
         highlight = highlightColor;
         accent = accentColor;
         headerTrigger = trigger != null && trigger.Name == "HeaderSystemStatusButton" && surface.Name == "LenovoSystemStatusPopup";
-        sceneTrigger = trigger != null && surface.Name == "SceneEditor" &&
-            (trigger.Name == "SceneTile" || trigger.Name == "SceneInsertionPlaceholder" || trigger.Name == "SceneFirstButton" || trigger.Name == "SceneCreateButton");
+        sceneTrigger = trigger != null &&
+            ((surface.Name == "SceneEditor" &&
+            (trigger.Name == "SceneTile" || trigger.Name == "SceneInsertionPlaceholder" || trigger.Name == "SceneFirstButton" || trigger.Name == "SceneCreateButton")) ||
+            (surface.Name == "SceneExecutionConfirmation" && trigger.Name == "SceneTile"));
         if (trigger != null && (trigger.Name == "SettingsPanel" || trigger.Name == "DefaultPanel" || headerTrigger || sceneTrigger)
             && trigger.FindForm() == owner)
         {
