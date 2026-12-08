@@ -37,7 +37,7 @@ try {
     Assert-View ((Resolve-InitialMainViewCore @{startupView='BootScenes';lastMainView='BootTargets'}) -ceq 'BootScenes') 'Fixed Scenes overrides last view'
     Assert-View ((Resolve-InitialMainViewCore @{startupView='BootTargets';lastMainView='BootScenes'}) -ceq 'BootTargets') 'Fixed Targets overrides last view'
     Assert-View ((Resolve-InitialMainViewCore @{startupView='LastUsed';lastMainView='BootScenes'}) -ceq 'BootScenes') 'Last used resolves Scenes'
-    Assert-View ((Resolve-InitialMainViewCore @{startupView='LastUsed';lastMainView='BootTargets'}) -ceq 'BootTargets') 'Last used resolves Targets'
+    Assert-View ((Resolve-InitialMainViewCore @{startupView='LastUsed';lastMainView='BootTargets'}) -ceq 'BootScenes') 'Deferred Last used falls back to Boot Scenes without using previous view'
     Assert-View (Test-Rejected { ConvertTo-MainViewPreferencesCore @{startupView='Start-Szenen'} } 'InvalidStartupView') 'Localized label rejected as identity'
     Assert-View (Test-Rejected { ConvertTo-MainViewPreferencesCore @{lastMainView='LastUsed'} } 'InvalidLastMainView') 'Policy is not a valid concrete view'
     Assert-View (Test-Rejected { ConvertTo-MainViewPreferencesCore @{startupView=@('BootScenes','BootTargets')} } 'InvalidStartupView') 'Invalid field type rejected'
@@ -54,7 +54,7 @@ try {
     [void](Set-AppMainView -View 'BootTargets')
     [void](Set-AppStartupView -Policy 'LastUsed')
     Load-AppSettings
-    Assert-View ($script:ActiveMainView -ceq 'BootTargets' -and (Get-AppMainViewPreferences).startupView -ceq 'LastUsed') 'Last selected Targets survives reload'
+    Assert-View ($script:ActiveMainView -ceq 'BootScenes' -and (Get-AppMainViewPreferences).startupView -ceq 'LastUsed' -and (Get-AppMainViewPreferences).lastMainView -ceq 'BootTargets') 'Deferred Last used falls back without discarding stored prior view'
     $script:DefaultGuid = 'sentinel-live-default'
     $script:LegacyDefaultGuid = 'sentinel-legacy-default'
     [void](Set-AppMainView -View 'BootScenes')
@@ -64,6 +64,9 @@ try {
     $before = [IO.File]::GetLastWriteTimeUtc($script:SettingsPath)
     [void](Set-AppMainView -View 'BootScenes')
     Assert-View ([IO.File]::GetLastWriteTimeUtc($script:SettingsPath) -eq $before) 'Selecting persisted view is a no-op write'
+    $beforePolicy=[IO.File]::GetLastWriteTimeUtc($script:SettingsPath)
+    [void](Set-AppStartupView -Policy 'LastUsed')
+    Assert-View ([IO.File]::GetLastWriteTimeUtc($script:SettingsPath) -eq $beforePolicy) 'Selecting persisted startup policy is a no-op write'
     Save-AppSettings
     Load-AppSettings
     Assert-View ($script:ActiveMainView -ceq 'BootScenes' -and (Get-AppMainViewPreferences).startupView -ceq 'LastUsed') 'Ordinary settings save preserves view state'
@@ -80,8 +83,8 @@ try {
     try { [void](Set-AppStartupView -Policy 'LastUsed') } catch { $failed = $true }
     Assert-View ($failed -and (Get-AppMainViewPreferences).startupView -ceq 'BootScenes' -and [IO.File]::ReadAllText($script:SettingsPath) -ceq $invalid) 'Failed policy save does not publish runtime policy'
 
-    Write-Host "LBS286 MAIN VIEW TOTAL $script:passed/23"
-    if ($script:passed -ne 23) { exit 1 }
+    Write-Host "LBS286 MAIN VIEW TOTAL $script:passed/24"
+    if ($script:passed -ne 24) { exit 1 }
 } finally {
     [IO.Directory]::Delete($dir,$true)
 }

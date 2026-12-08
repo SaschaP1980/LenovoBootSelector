@@ -105,6 +105,7 @@ function Set-AppStartupView {
         lastMainView = $current.lastMainView
     }
     # The policy is applied on the next application startup, not on this popup.
+    if ($next.startupView -ceq $current.startupView) {return $current.startupView}
     Save-AppSettings -MainViewPreferences $next
     $script:MainViewPreferences = $next
     return $next.startupView

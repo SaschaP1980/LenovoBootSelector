@@ -415,17 +415,35 @@ try {
     $review.PerformClick()
     [Windows.Forms.Application]::DoEvents()
     $dialog=$script:RestartVerification.SceneProgress
-    Assert-Ui ($dialog.Name -ceq 'SceneExecutionConfirmation' -and $dialog.CancelButton.Name -ceq 'SceneExecutionStop' -and [object]::ReferenceEquals($dialog.AcceptButton,$dialog.CancelButton) -and -not $script:Popup.Enabled) 'UX50 native owned confirmation opens directly with safe Cancel and locked owner'
+    $scrims=@($script:Popup.OwnedForms | Where-Object Name -eq 'AuxiliaryOwnerDimmer')
+    $expectedCutout=$review.Parent.RectangleToScreen($review.Parent.ClientRectangle)
+    Assert-Ui ($scrims.Count -eq 1 -and $scrims[0].HighlightedRowBounds -eq $expectedCutout -and -not [Lbs286OwnerProbe]::IsWindowEnabled($script:Popup.Handle) -and $review.Parent.Enabled) 'Scene execution uses full selected-card cutout with native owner interlock and normal managed rendering'
+    $hole=$scrims[0].PointToClient([Drawing.Point]::new($expectedCutout.Left+10,$expectedCutout.Top+10))
+    Assert-Ui (-not $scrims[0].Region.IsVisible($hole) -and $scrims[0].Region.IsVisible([Drawing.Point]::new(4,4)) -and $scrims[0].Opacity -eq 0.45) 'Scene scrim dims owner outside the selected card without dimming the selected card'
+    Assert-Ui ($dialog.Name -ceq 'SceneExecutionConfirmation' -and $dialog.CancelButton.Name -ceq 'SceneExecutionStop' -and [object]::ReferenceEquals($dialog.AcceptButton,$dialog.CancelButton) -and -not [Lbs286OwnerProbe]::IsWindowEnabled($script:Popup.Handle)) 'UX50 native owned confirmation opens directly with safe Cancel and locked owner'
     $default=Get-UiControl $dialog 'SceneExecutionDefaultValue';$next=Get-UiControl $dialog 'SceneExecutionNextValue';$power=Get-UiControl $dialog 'SceneExecutionPowerValue'
     Assert-Ui ($default.Text -ceq (Get-LocalizedString -Key 'Scenes.EditorKeepDefault') -and $next.Text.Contains('Linux') -and $power.Text -ceq (Get-LocalizedString -Key 'Scenes.Execution.Power.Shutdown')) 'UX51 confirmation shows only saved keep intent, exact next target and shutdown'
     Assert-Ui ($script:SceneUiStarts -eq 1 -and $script:SceneUiConsents -eq 0 -and -not (Get-UiControl $dialog 'SceneReadinessHeading') -and $dialog.Tag.Confirm.Enabled) 'UX50-53 direct confirmation has no preview or consent before user action'
     $dialog.CancelButton.PerformClick()
-    Assert-Ui ($dialog.IsDisposed -and $script:Popup.Enabled -and $script:SceneUiCancels -eq 1 -and -not $script:SceneUiConsents -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $ctx.Token) 'UX53 safe cancellation restores owner without local mutation'
+    Assert-Ui ($dialog.IsDisposed -and [Lbs286OwnerProbe]::IsWindowEnabled($script:Popup.Handle) -and @($script:Popup.OwnedForms | Where-Object Name -eq 'AuxiliaryOwnerDimmer').Count -eq 0 -and $script:SceneUiCancels -eq 1 -and -not $script:SceneUiConsents -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $ctx.Token) 'UX53 safe cancellation restores owner without local mutation'
     $review.PerformClick()
     $dialog=$script:RestartVerification.SceneProgress
     $dialog.Tag.Confirm.PerformClick()
-    Assert-Ui ($script:SceneUiStarts -eq 2 -and $script:SceneUiConsents -eq 1 -and [object]::ReferenceEquals($dialog,$script:RestartVerification.SceneProgress) -and -not $dialog.Tag.Confirm.Visible -and $dialog.Tag.Progress.Visible -and $dialog.Tag.Progress.Tag -eq 0 -and $dialog.Tag.Cancel.Enabled) 'UX54-56 single surface switches to progress with safe Stop after one click'
+    Assert-Ui ($script:SceneUiStarts -eq 2 -and $script:SceneUiConsents -eq 1 -and [object]::ReferenceEquals($dialog,$script:RestartVerification.SceneProgress) -and -not $dialog.Tag.Confirm.Visible -and $dialog.Tag.Progress.Visible -and $dialog.Tag.Progress.Tag -eq 0 -and -not $dialog.Tag.Cancel.Enabled -and -not $dialog.Tag.Cancel.Visible -and -not $dialog.Tag.Close.Visible -and -not $dialog.CancelButton) 'Single surface switches to progress and removes cancellation immediately after one click'
     $dialog.Tag.Cancel.PerformClick()
+    $dialog.Tag.Close.PerformClick()
+    $dialog.Close()
+    $key=[Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Escape)
+    $flags=[Reflection.BindingFlags]::Instance -bor [Reflection.BindingFlags]::NonPublic
+    [void]$dialog.GetType().GetMethod('OnKeyDown',$flags).Invoke($dialog,@($key))
+    Assert-Ui ($script:SceneUiCancels -eq 1 -and -not $dialog.IsDisposed -and $key.Handled -and [object]::ReferenceEquals($dialog,$script:RestartVerification.SceneProgress)) 'Post-consent button, X, native UserClosing and Escape cannot cancel'
+    $beforeTile=$review.Parent
+    $panel.Tag.Fingerprint=''
+    Update-SceneTiles -Panel $panel -Scale ([double]$script:Popup.Tag)
+    Assert-Ui ([object]::ReferenceEquals($beforeTile,$viewport.Controls[0]) -and -not $beforeTile.IsDisposed -and $dialog.Tag.Dimmer.HighlightedRowBounds -eq $expectedCutout) 'Active confirmation/progress preserves selected card identity and scrim across refresh'
+    Close-SceneExecutionProgress -Context $script:RestartVerification
+    $script:RestartVerification=$null
+    Assert-Ui ([Lbs286OwnerProbe]::IsWindowEnabled($script:Popup.Handle) -and @($script:Popup.OwnedForms | Where-Object Name -eq 'AuxiliaryOwnerDimmer').Count -eq 0) 'Technical cleanup releases native owner interlock and scrim'
     $review=$viewport.Controls[0].Controls['SceneExecuteButton']
     $title=$viewport.Controls[0].Controls['SceneEditorPreviewName']
     $singleBitmap=[Drawing.Bitmap]::new($title.Width,$title.Height)
@@ -735,15 +753,19 @@ try {
         }
     }
     Assert-Ui ($panel.Tag.Context.Scenes.Count -eq 0 -and -not $panel.Tag.Editing -and $viewport.Controls['SceneEmptyState'] -and -not $mode.Visible -and -not $panel.Controls['SceneCreateButton'].Visible) 'UX34 deleting final scene restores empty dashboard'
+    $startupMenu=New-StartupViewTrayMenu
     $settings=New-ConfigurationPopup
     try {
-        $combo=$settings.Tag.Body.Controls['StartupViewChoice']
-        Assert-Ui ($combo -and $combo.Items.Count -eq 3 -and $combo.SelectedItem.Id -ceq 'BootScenes') 'Actual settings UI exposes three startup policies'
-        $combo.SelectedIndex=1
-        $flags=[Reflection.BindingFlags]::Instance -bor [Reflection.BindingFlags]::NonPublic
-        [void]$combo.GetType().GetMethod('OnSelectionChangeCommitted',$flags).Invoke($combo,@([EventArgs]::Empty))
-        Assert-Ui ((Get-AppMainViewPreferences).startupView -ceq 'BootTargets' -and $script:ActiveMainView -ceq 'BootScenes') 'Settings control persists next-session policy without switching current view'
-    } finally {$settings.Dispose()}
+        $left=$settings.Tag.Body.Controls['ConfigurationAction-startup-scenes']
+        $right=$settings.Tag.Body.Controls['ConfigurationAction-startup-targets']
+        Assert-Ui ($left -is [LenovoSettingsActionButton] -and $right -is [LenovoSettingsActionButton] -and $left.StartupViewCode -ceq 'BootScenes' -and $right.StartupViewCode -ceq 'BootTargets' -and $left.ChoiceSelected -and -not $right.ChoiceSelected -and -not $settings.Tag.Body.Controls['StartupViewChoice'] -and $left.Right -eq $right.Left) 'Actual settings exposes two shared dark startup choice controls'
+        Assert-Ui ($startupMenu.DropDownItems.Count -eq 2 -and $script:StartupScenesMenuItem.Checked -and -not $script:StartupTargetsMenuItem.Checked -and $left.Text -ceq $script:StartupScenesMenuItem.Text -and $right.Text -ceq $script:StartupTargetsMenuItem.Text) 'Tray startup choices mirror settings labels and selection'
+        Invoke-ConfigurationPopupAction -Control $right
+        Assert-Ui ((Get-AppMainViewPreferences).startupView -ceq 'BootTargets' -and $script:ActiveMainView -ceq 'BootScenes' -and $right.ChoiceSelected -and $script:StartupTargetsMenuItem.Checked) 'Settings control persists next-session policy without switching current view'
+        $script:StartupScenesMenuItem.PerformClick()
+        Update-StartupViewConfiguration -Form $settings
+        Assert-Ui ((Get-AppMainViewPreferences).startupView -ceq 'BootScenes' -and $left.ChoiceSelected -and -not $right.ChoiceSelected -and $script:StartupScenesMenuItem.Checked) 'Tray uses same local preference and refreshes settings state'
+    } finally {$settings.Dispose();$startupMenu.Dispose()}
     $probe=New-SceneEditorForm -Operation Create -Scene $null
     try {
         $area=[Drawing.Rectangle]::new(0,0,1100,850)
@@ -861,8 +883,8 @@ try {
         }
     }
     [void](Set-ActiveLocale -Locale de-DE -Persist)
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/231"
-    if($script:checks -ne 231){exit 1}
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/238"
+    if($script:checks -ne 238){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)
