@@ -14,7 +14,7 @@ class ObserverTests(unittest.TestCase):
         message = candidate_message(intent(), 10, 1)
         self.assertEqual(observer.provenance(message), (322, 123456))
         self.assertIsNone(observer.provenance("Manual release"))
-        for bad in (message+"LBS-Handoff-Issue: 323\n", "LBS-Handoff-Comment: 1"):
+        for bad in (message+"\nLBS-Handoff-Issue: 323", "LBS-Handoff-Comment: 1"):
             with self.assertRaises(Blocked):
                 observer.provenance(bad)
 

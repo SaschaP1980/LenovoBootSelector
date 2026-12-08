@@ -159,6 +159,33 @@ class EntryTests(unittest.TestCase):
             bad[k] = v
             self.assertBlocked(validate_candidate, i, 10, 1, bad)
 
+    def test_github_commit_readback_canonical_message(self):
+        # Real GitHub REST create/readback probe, LBS-322 v2.0.0.19:
+        # a terminal LF is removed by the API. Construct the expected
+        # representation independently from the production serializer.
+        i = intent()
+        expected = "\n".join([
+            "Release candidate v2.0.0.18: LBS-322 automatic handoff", "",
+            "Work-Branch: work/LBS-322",
+            "Work-Branch-Reason: effort/risk escalation: cross-workflow recovery",
+            "LBS-Handoff-Issue: 322", "LBS-Handoff-Comment: 123456",
+            "LBS-Handoff-Run: 10", "LBS-Handoff-Attempt: 1",
+            "LBS-Handoff-Work-SHA: " + B, "LBS-Handoff-Main-SHA: " + A,
+        ])
+        c = {"sha": D, "tree": {"sha": C}, "parents": [{"sha": A}], "message": expected}
+        validate_candidate(i, 10, 1, c)
+        self.assertEqual(candidate_message(i, 10, 1), expected)
+        for message in (
+            expected + "\n", expected + " ", expected + "\nLBS-Handoff-Issue: 327",
+            expected.replace("LBS-Handoff-Run: 10", "LBS-Handoff-Run: 11"),
+            expected.replace("Work-Branch: work/LBS-322", "Work-Branch: work/LBS-327"),
+            expected.replace("LBS-Handoff-Comment: 123456", "LBS-Handoff-Comment: 123457"),
+            expected.replace("LBS-Handoff-Work-SHA: " + B, "LBS-Handoff-Work-SHA: " + D),
+            expected.replace("\n", "\r\n"), " " + expected,
+        ):
+            with self.subTest(message=message):
+                self.assertBlocked(validate_candidate, i, 10, 1, dict(c, message=message))
+
     def test_dispatch_duplicate_and_uncertain(self):
         self.assertEqual(dispatch_decision("NOT_REQUESTED", []), "dispatch")
         self.assertEqual(dispatch_decision("REQUESTING", [99]), "observe")

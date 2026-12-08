@@ -20,10 +20,15 @@ class FakeApi:
         self.ref = None
         self.runs = []
         self.fail_dispatch = None
+        self.created_commit = None
 
     def post(self, endpoint, body):
         self.events.append((endpoint, copy.deepcopy(body)))
         if endpoint == "git/commits":
+            # Reproduce the actual REST readback observed in the live test.
+            self.created_commit = {"sha": D, "tree": {"sha": body["tree"]},
+                                   "parents": [{"sha": p} for p in body["parents"]],
+                                   "message": body["message"].removesuffix("\n")}
             return {"sha": D}
         if endpoint == "git/refs":
             self.ref = body["sha"]
@@ -51,11 +56,9 @@ class AdapterTests(unittest.TestCase):
             api.events.append(("ledger", copy.deepcopy(new)))
             c.state = copy.deepcopy(new)
 
-        value = {"sha": D, "tree": {"sha": C}, "parents": [{"sha": A}],
-                 "message": candidate_message(i, 10, 1)}
         with patch.object(entry, "refresh", side_effect=refresh), \
              patch.object(entry, "save_state", side_effect=save), \
-             patch.object(entry, "commit", return_value=value), \
+             patch.object(entry, "commit", side_effect=lambda *a: copy.deepcopy(api.created_commit)), \
              patch.object(entry, "preflight_runs", side_effect=lambda *a: list(api.runs)):
             try:
                 result = entry.publish(ctx, g)
@@ -71,6 +74,8 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual([x[0] for x in api.events], [
             "git/commits", "ledger", "git/refs", "ledger",
             "actions/workflows/candidate-preflight.yml/dispatches", "ledger"])
+        self.assertEqual(api.events[0][1]["message"], api.created_commit["message"])
+        self.assertFalse(api.created_commit["message"].endswith("\n"))
         self.assertEqual(api.events[1][1]["candidateSha"], D)
         self.assertEqual(api.events[3][1]["dispatch"], "REQUESTING")
         self.assertEqual(api.events[4][1]["inputs"], {"candidate_sha": D})

@@ -205,7 +205,10 @@ def candidate_message(intent: dict, run_id: int, attempt: int) -> str:
     lines += [f"LBS-Handoff-Issue: {intent['issue']}", f"LBS-Handoff-Comment: {intent['comment']}",
               f"LBS-Handoff-Run: {run_id}", f"LBS-Handoff-Attempt: {attempt}",
               "LBS-Handoff-Work-SHA: "+intent["workSha"], "LBS-Handoff-Main-SHA: "+intent["mainSha"]]
-    return "\n".join(lines)+"\n"
+    # GitHub REST commit creation/readback canonicalizes away the terminal LF.
+    # Emit the readback representation directly; retain exact equality for
+    # every line, separator, trailer and value (no strip or fuzzy comparison).
+    return "\n".join(lines)
 
 
 def validate_candidate(intent: dict, run_id: int, attempt: int, commit: dict) -> None:
