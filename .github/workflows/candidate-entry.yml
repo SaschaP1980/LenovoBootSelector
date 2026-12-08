@@ -29,6 +29,8 @@ jobs:
        (github.event_name == 'workflow_dispatch' && github.actor_id == '75809108'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      candidate_sha: ${{ steps.handoff.outputs.candidate_sha }}
     permissions:
       contents: write
       actions: write
@@ -41,8 +43,37 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Verify intent and exact qualification, then hand off once
+        id: handoff
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id || inputs.development_run_id }}
           TRUSTED_MAIN: ${{ github.sha }}
         run: python3 -B tools/candidate_entry.py --run-id "$RUN_ID" --trusted-main "$TRUSTED_MAIN"
+
+  # A dependent job shares the trusted run, not the recursive workflow_run
+  # event chain. It cannot create refs, dispatch workflows or deploy.
+  observe:
+    needs: handoff
+    if: needs.handoff.result == 'success' && needs.handoff.outputs.candidate_sha != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: lbs-trusted-release-observation
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+      statuses: read
+      pull-requests: read
+    steps:
+      - name: Checkout trusted default-branch observer
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Reconcile exact dispatched Candidate to terminal Worker evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ needs.handoff.outputs.candidate_sha }}
+        run: python3 -B tools/release_handoff_observer.py --candidate-sha "$CANDIDATE_SHA" --wait-seconds 2400

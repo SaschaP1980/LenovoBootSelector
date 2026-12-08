@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.21 - Reliable dependent release observation (LBS-322)
+
+- Run the trusted release observer as a directly dependent job of Candidate Entry after successful exact-Candidate dispatch or verified existing dispatch. Remove reliance on downstream recursive workflow completion events; keep the owner-only one-shot observation recovery.
+- Reconcile exact Candidate, release and separate Worker runs with a bounded 40-minute observation budget, no additional release mutations or dispatches. Persist only changed evidence, fail closed on missing/conflicting/failed evidence and record an explicit bounded observation expiry without inventing run IDs.
+- Qualify the actual dependent job, exact-SHA output and canonical ledger readback using the already autonomously published v2.0.0.20 evidence. Do not republish that release or relax any existing Candidate, release or Worker gate.
+
 ## v2.0.0.20 - Identify blocked scene targets in the result dialog (LBS-327)
 
 - Identify the actual blocked default or next boot target, scene name and saved display name in the localized result notice. Preserve the existing fail-closed check order and report only demonstrably blocked roles.
