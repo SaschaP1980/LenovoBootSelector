@@ -759,9 +759,12 @@ def main():
         'workflow_run:' in entry_text and "github.ref == 'refs/heads/main'" in entry_text
         and 'ref: ${{ github.sha }}' in entry_text and 'persist-credentials: false' in entry_text)
     s.c('LBS-322 observer has no contents or actions write permission',
-        'workflow_run:' in observer_text and 'contents: read' in observer_text
-        and 'actions: read' in observer_text and 'contents: write' not in observer_text
-        and 'actions: write' not in observer_text)
+        'workflow_dispatch:' in observer_text and 'workflow_run:' not in observer_text
+        and 'contents: read' in observer_text and 'actions: read' in observer_text
+        and 'contents: write' not in observer_text and 'actions: write' not in observer_text
+        and 'needs: handoff' in entry_text and 'needs.handoff.outputs.candidate_sha' in entry_text
+        and 'contents: write' not in entry_text.split('\n  observe:',1)[-1]
+        and 'actions: write' not in entry_text.split('\n  observe:',1)[-1])
     s.has('LBS-322 Development Completion publishes exact summary artifact',development_completion,
           'development-completion-summary-${{ github.run_id }}-${{ github.run_attempt }}')
     s.has('LBS-322 Candidate explicit dispatch binds exact SHA',candidate_workflow_text,'inputs.candidate_sha == github.sha')

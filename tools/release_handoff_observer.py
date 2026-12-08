@@ -5,10 +5,11 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import time
 
 from candidate_entry import (
     ApiError, Context, GitHub, candidate_commit, commit, compact, config,
-    owner_comment, positive, read_state, save_state, sha, linux_totals,
+    owner_comment, positive, read_state, save_state, sha, linux_totals, load_context,
 )
 from candidate_entry_policy import (
     Blocked, OWNER_ID, REPOSITORY, parse_intent, require, strict_json, validate_candidate,
@@ -94,6 +95,37 @@ def load(api: GitHub, run_id: int) -> Context | None:
     return Context(api, intent, comment, state, run, intent["mainSha"])
 
 
+def load_candidate(api: GitHub, revision: str) -> Context:
+    """Bind the dependent observer to the actual authorized frozen request.
+    Work/main refs may already be cleaned or advanced; do not reauthorize writes.
+    """
+    revision = sha(revision)
+    value = commit(api, revision)
+    binding = provenance(value.get("message", ""))
+    require(binding is not None, "observer requires automatic Candidate provenance")
+    issue, comment_id = binding
+    comment = api.get(f"issues/comments/{comment_id}")
+    owner_comment(comment, issue, comment_id)
+    intent = parse_intent(comment["body"])
+    state = read_state(comment["body"])
+    require(intent.get("authorization") == "publish"
+            and intent.get("issue") == issue and intent.get("comment") == comment_id
+            and state["candidateSha"] == revision and state["dispatch"] != "NOT_REQUESTED",
+            "observer not bound to authorized dispatched Candidate")
+    validate_candidate(intent, state["runId"], state["runAttempt"], candidate_commit(value))
+    ctx = load_context(api, state["runId"], intent["mainSha"])
+    require(ctx is not None and ctx.intent == intent and ctx.state == state
+            and ctx.comment["body"] == comment["body"], "observer authorization changed during binding")
+    run, summary = ctx.run, state["summary"]
+    require(run.get("status") == "completed" and run.get("conclusion") == "success"
+            and run.get("run_attempt") == state["runAttempt"]
+            and summary.get("result") == "PASS" and summary.get("runId") == state["runId"]
+            and summary.get("runAttempt") == state["runAttempt"]
+            and summary.get("workSha") == intent["workSha"] and summary.get("mainSha") == intent["mainSha"],
+            "observer Development Completion binding invalid")
+    return ctx
+
+
 def marker(raw: bytes, prefix: str) -> str:
     require(len(raw) <= 16_000_000, "workflow log exceeds evidence bound")
     lines = raw.decode("utf-8").splitlines()
@@ -131,6 +163,8 @@ def exact_run(api: GitHub, revision: str, path: str, branch: str) -> dict | None
 
 def verify_candidate(ctx: Context, run: dict) -> dict:
     api, i, revision = ctx.api, ctx.intent, ctx.state["candidateSha"]
+    require(run.get("event") == "workflow_dispatch" and run.get("actor", {}).get("id") == BOT_ID,
+            "Candidate run is not the automatic dispatch")
     linux = json_marker(api, run, "Linux Candidate Preflight", "CANDIDATE_PREFLIGHT_SUMMARY=")
     timing = json_marker(api, run, "Promote exact candidate", "CANDIDATE_TIMING_SUMMARY=")
     require(linux.get("result") == "PASS" and linux.get("mode") == "candidate"
@@ -165,6 +199,8 @@ def verify_candidate(ctx: Context, run: dict) -> dict:
 
 def verify_release(ctx: Context, run: dict) -> dict:
     api, i, revision = ctx.api, ctx.intent, ctx.state["candidateSha"]
+    require(run.get("event") == "workflow_dispatch" and run.get("actor", {}).get("id") == BOT_ID,
+            "Release run is not the automatic dispatch")
     summary = json_marker(api, run, "release", "RELEASE_VERIFICATION_SUMMARY=")
     require(summary.get("schemaVersion") == 1 and summary.get("result") == "PASS"
             and summary.get("candidateSha") == revision and summary.get("version") == i["version"]
@@ -259,25 +295,63 @@ def disposition(observations: dict) -> str:
     return "WAITING"
 
 
+def observation_result(ctx: Context, observations: dict, phase: str, check_only: bool) -> dict:
+    state = dict(ctx.state, observations=observations)
+    candidate = observations.get("candidate", {})
+    if candidate.get("event") == "workflow_dispatch" and candidate.get("actor") == BOT_ID:
+        state["dispatch"] = "ACCEPTED"
+    if not check_only and state != ctx.state:
+        save_state(ctx, state, "PASS", "Autonomous release observation: "+phase)
+    return {"result": phase, "candidateSha": state["candidateSha"],
+            "runs": {k: v.get("runId") for k, v in observations.items() if v.get("runId") is not None}}
+
+
+def watch(api: GitHub, revision: str, wait_seconds: int, check_only: bool = False) -> dict:
+    """Bounded reconciliation; no publication side effects, no recursive event."""
+    require(type(wait_seconds) is int and 1 <= wait_seconds <= 2400, "invalid observation time bound")
+    deadline = time.monotonic() + wait_seconds
+    binding = None
+    while True:
+        ctx = load_candidate(api, revision)
+        immutable = (ctx.intent, ctx.state["candidateSha"], ctx.state["runId"], ctx.state["runAttempt"])
+        require(binding is None or binding == immutable, "observation binding changed")
+        binding = immutable
+        observations = reconcile(ctx)
+        phase = disposition(observations)
+        if phase != "WAITING":
+            return observation_result(ctx, observations, phase, check_only)
+        remaining = deadline-time.monotonic()
+        if remaining <= 0:
+            key = next(k for k in ("candidate","release","worker")
+                       if observations.get(k, {}).get("verification") != "PASS")
+            record = dict(observations.get(key, {"status": "not_observed"}))
+            record.update(verification="BLOCKED", reason="Bounded observation expired; reconcile exact existing runs")
+            observations[key] = record
+            return observation_result(ctx, observations, "BLOCKED", check_only)
+        observation_result(ctx, observations, phase, check_only)
+        time.sleep(min(20, remaining))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run-id", type=int, required=True)
+    identity = parser.add_mutually_exclusive_group(required=True)
+    identity.add_argument("--run-id", type=int)
+    identity.add_argument("--candidate-sha")
+    parser.add_argument("--wait-seconds", type=int, default=2400)
     parser.add_argument("--check-only", action="store_true")
     args = parser.parse_args()
     try:
+        if args.candidate_sha is not None:
+            result = watch(GitHub(), args.candidate_sha, args.wait_seconds, args.check_only)
+            print("LBS_HANDOFF_OBSERVATION="+compact(result))
+            return 0 if result["result"] == "COMPLETED" else 1
         ctx = load(GitHub(), args.run_id)
         if ctx is None:
             result = {"result": "IGNORED", "reason": "No automated candidate provenance"}
         else:
             observations = reconcile(ctx)
             phase = disposition(observations)
-            state = dict(ctx.state, observations=observations)
-            if observations.get("candidate", {}).get("event") == "workflow_dispatch":
-                state["dispatch"] = "ACCEPTED"
-            if not args.check_only:
-                save_state(ctx, state, "PASS", "Autonomous release observation: "+phase)
-            result = {"result": phase, "candidateSha": state["candidateSha"],
-                      "runs": {k: v.get("runId") for k, v in observations.items()}}
+            result = observation_result(ctx, observations, phase, args.check_only)
         print("LBS_HANDOFF_OBSERVATION="+compact(result))
         return 1 if result["result"] == "BLOCKED" else 0
     except (Blocked, KeyError, TypeError, ValueError, UnicodeError) as exc:

@@ -1,8 +1,5 @@
 name: Trusted release handoff observation
 on:
-  workflow_run:
-    workflows: ["Candidate Preflight", "Release Orchestrator", "Deploy diagnostics Worker"]
-    types: [completed]
   workflow_dispatch:
     inputs:
       observed_run_id:
@@ -18,9 +15,7 @@ jobs:
     if: >-
       github.repository == 'SaschaP1980/LenovoBootSelector' &&
       github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'workflow_run' &&
-        github.event.workflow_run.head_repository.full_name == github.repository) ||
-       (github.event_name == 'workflow_dispatch' && github.actor_id == '75809108'))
+      github.event_name == 'workflow_dispatch' && github.actor_id == '75809108'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -38,5 +33,5 @@ jobs:
       - name: Reconcile exact run evidence in the canonical Issue ledger
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id || inputs.observed_run_id }}
+          RUN_ID: ${{ inputs.observed_run_id }}
         run: python3 -B tools/release_handoff_observer.py --run-id "$RUN_ID"
