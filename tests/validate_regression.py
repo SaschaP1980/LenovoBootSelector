@@ -159,7 +159,7 @@ def main():
     windows_workflow=txt(root/'.github/workflows/windows-powershell51.yml')
     development_completion_workflow=txt(root/'.github/workflows/development-completion.yml') if (root/'.github/workflows/development-completion.yml').is_file() else ''
     contract_propagation=txt(root/'tools/validate_test_contracts.py') if (root/'tools/validate_test_contracts.py').is_file() else ''
-    s.has('LBS-40 Development Completion remains pre-publication only',development_completion_workflow,'Exact-SHA Development Completion')
+    s.has('LBS-40 Development Completion remains pre-publication only',development_completion_workflow,'tools/development_completion_status.py')
     s.no('LBS-40 Development Completion never creates release ref',development_completion_workflow,'refs/heads/$EXPECTED_RELEASE')
     s.no('LBS-40 Development Completion never dispatches release workflow',development_completion_workflow,'release.yml/dispatches')
     s.has('LBS-40 Candidate binds Development Completion to current main SHA',candidate_workflow,'PASS main=$CURRENT_MAIN_SHA')

@@ -136,6 +136,8 @@ The detailed normative contract lives in `docs/DEVELOPMENT_GUIDELINES.md`. This 
 - `N/A` is allowed only for a genuinely non-applicable check with a recorded reason;
 - Candidate Preflight must not be used as the first runner for missing mandatory Development Completion evidence.
 
+The aggregate Development Completion summary is uploaded before terminal status publication, including failed qualification when the summary is available. The final status transport requires independent exact-history and combined-status readback with no blind POST replay. A known terminal failure is not promoted by a diagnostic artifact, and missing or uncertain evidence never authorizes a Candidate.
+
 Mandatory Candidate-entry coverage includes:
 
 - current `main` reconciliation and frozen Work SHA;
