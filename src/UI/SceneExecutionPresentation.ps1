@@ -237,6 +237,103 @@ function Get-SceneExecutionEffectText {
     ) -join [Environment]::NewLine)
 }
 
+# Local RAM-only display history. The caller supplies already projected
+# verified inventory; no read, refresh, persistence, remapping or telemetry.
+function Update-SceneTargetPresentationCache {
+    param([object[]]$Entries)
+    $previous=$script:SceneTargetPresentationCache
+    $cache=@{}
+    if($previous){foreach($key in $previous.Keys){$cache[$key]=$previous[$key]}}
+    if(@($Entries).Count -gt 256){$script:SceneTargetPresentationCache=@{};return}
+    $seen=@{}
+    foreach($entry in $Entries){
+        $guid=ConvertTo-PortableGuidCore ([string]$entry.Guid)
+        if($seen.ContainsKey($guid)){[void]$cache.Remove($guid);continue}
+        $seen[$guid]=$true
+        $raw=[string]$entry.RawDescription
+        $drive=Get-SceneTargetDrivePresentationCore -RawDescription $raw -StorageContext $entry.LocalizationStorageContext
+        $prior=$cache[$guid]
+        if($drive.Status -cin @('Absent','Unknown') -and $prior -and $prior.RawDescription -ceq $raw -and $prior.Drive.Status -ceq 'Known'){
+            $drive=$prior.Drive
+        }
+        $cache[$guid]=[pscustomobject]@{RawDescription=$raw;Title=[string]$entry.Title;Drive=$drive}
+    }
+    $script:SceneTargetPresentationCache=if($cache.Count -le 256){$cache}else{@{}}
+}
+
+function ConvertTo-SceneResultDisplayText {
+    param([AllowNull()][string]$Value)
+    if(-not $Value){return ''}
+    $text=($Value -replace '[\x00-\x1f\x7f]',' ').Trim()
+    # Do not expose a raw firmware identity as a fallback display label.
+    if($text -match '(?i)\{?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}?'){return ''}
+    if($text.Length -gt 512){return ($text.Substring(0,512)+[char]0x2026)}
+    return $text
+}
+
+function Get-SceneExecutionBlockerNotice {
+    param($Context)
+    $details=$Context.SceneFailureDetails
+    $blocks=@(if($details){$details.Blockers})
+    $heading=Get-LocalizedString -Key 'Scenes.Execution.TargetUnconfirmedHeading'
+    if($blocks.Count -and @($blocks|Where-Object {$_.Reason -cnotin @('TargetMissing','UsbUnavailable')}).Count -eq 0){
+        $heading=Get-LocalizedString -Key 'Scenes.Execution.TargetUnavailableHeading'
+    }
+    $lines=@()
+    if($details){
+        $sceneName=ConvertTo-SceneResultDisplayText $details.SceneName
+        if($sceneName){$lines+=((Get-LocalizedString -Key 'Scenes.Execution.BlockedScene')+': '+$sceneName)}
+    }
+    foreach($block in $blocks){
+        if($block.Role -cnotin @('Default','Next')){continue}
+        $guid=[string]$block.Guid
+        $prior=if($script:SceneTargetPresentationCache){$script:SceneTargetPresentationCache[$guid]}else{$null}
+        $resolved=Resolve-SceneTargetCore -Entries @($script:CurrentEntries) -Guid $guid
+        $name=ConvertTo-SceneResultDisplayText (Get-EntryAlias -Guid $guid)
+        if(-not $name){
+            if($resolved.Status -ceq 'Present'){$name=ConvertTo-SceneResultDisplayText ([string]$resolved.Entry.Title)}
+            elseif($resolved.Status -ceq 'Missing' -and $prior){$name=ConvertTo-SceneResultDisplayText $prior.Title}
+        }
+        if(-not $name){$name=Get-LocalizedString -Key 'Scenes.TargetNotListed'}
+        $role=Get-LocalizedString -Key ('Scenes.'+$block.Role)
+        $reason=Get-LocalizedString -Key $(if($block.Reason -cin @('TargetMissing','UsbUnavailable')){'Scenes.Execution.TargetUnavailableStatus'}else{'Scenes.Execution.TargetUnconfirmedStatus'})
+        $lines+=('');$lines+=($role+': '+$name+' ('+$reason+')')
+        $drive=$block.Drive;$lastKnown=$false
+        $compatiblePrior=$prior -and (-not $block.RawDescription -or $prior.RawDescription -ceq $block.RawDescription)
+        if($block.Reason -ceq 'TargetAmbiguous' -or $resolved.Status -ceq 'Ambiguous' -or ($drive -and $drive.Status -ceq 'Ambiguous')){
+            $drive=$null
+        }elseif((-not $drive -or $drive.Status -cne 'Known') -and $compatiblePrior -and $prior.Drive.Status -ceq 'Known'){
+            $drive=$prior.Drive;$lastKnown=$true
+        }
+        $model=if($drive -and $drive.Status -ceq 'Known'){ConvertTo-SceneResultDisplayText $drive.Name}else{''}
+        if($model -and $drive.Kind -ceq 'Associated'){
+            $lines+=((Get-LocalizedString -Key $(if($lastKnown){'Scenes.Execution.DriveLastKnown'}else{'Scenes.Execution.DriveKnown'}))+': '+$model)
+        }else{
+            $lines+=(Get-LocalizedString -Key 'Scenes.Execution.DriveUnknown')
+            if($model -and $drive.Kind -ceq 'UsbContext'){
+                $lines+=((Get-LocalizedString -Key $(if($lastKnown){'Scenes.Execution.UsbLastKnown'}else{'Scenes.Execution.UsbObserved'}))+': '+$model)
+            }
+        }
+    }
+    if(-not $blocks.Count){$lines+=(Get-LocalizedString -Key 'Scenes.Execution.TargetUnavailable')}
+    $lines+=('')
+    $state=$Context.SceneState
+    if($state){
+        # A retry may have had effects before a new attempt. Explicitly
+        # distinguish earlier effects from the current attempt's status.
+        if($Context.SceneRepairUsed){$lines+=(Get-LocalizedString -Key 'Scenes.Execution.PriorAttemptEffects')}
+        elseif(-not $Context.SceneJournalError -and $state.DefaultEffect -ceq 'NotStarted' -and $state.NextEffect -ceq 'NotStarted' -and $state.PowerEffect -ceq 'NotStarted'){
+            $lines+=(Get-LocalizedString -Key 'Scenes.Execution.NoEffectsRequested')
+        }
+        $lines+=(Get-SceneExecutionEffectText $state.DefaultEffect $state.NextEffect $state.PowerEffect)
+    }elseif($Context.SceneReadPhaseStage -ceq 'Prepare' -and -not $Context.SceneJournalStarted -and -not $Context.SceneRepairUsed -and -not $Context.SceneJournalError){
+        $lines+=(Get-LocalizedString -Key 'Scenes.Execution.NoEffectsRequested')
+    }else{
+        $lines+=(Get-LocalizedString -Key 'Scenes.Execution.ResultBlocked')
+    }
+    return [pscustomobject]@{Heading=$heading;Message=(($lines -join [Environment]::NewLine).Trim())}
+}
+
 function Show-SceneExecutionOutcome {
     param($Context,[string]$Event)
     Update-SceneExecutionPresentation
@@ -245,9 +342,22 @@ function Show-SceneExecutionOutcome {
     $key=if($state -and $state.Outcome -ceq 'PowerRequested'){'Scenes.Execution.ResultRequested'}elseif($state -and $state.Outcome -ceq 'Cancelled'){'Scenes.Execution.ResultCancelled'}else{'Scenes.Execution.ResultUnknown'}
     $effects=$state -and ($state.DefaultEffect -cnotin @('NotStarted','Unchanged') -or $state.NextEffect -cne 'NotStarted' -or $state.PowerEffect -cne 'NotStarted')
     $message=if(-not $effects -and $Event -cne 'Cancel'){Get-LocalizedString -Key 'Scenes.Execution.Unavailable'}else{Get-LocalizedString -Key $key}
-    if($Context.PSObject.Properties['SceneFailureKey'] -and $Context.SceneFailureKey){$message=Get-LocalizedString -Key $Context.SceneFailureKey}
-    if($effects){$message+=[Environment]::NewLine+[Environment]::NewLine+(Get-SceneExecutionEffectText $state.DefaultEffect $state.NextEffect $state.PowerEffect)}
+    $heading=Get-LocalizedString -Key 'Scenes.Execution.ResultBlocked'
+    $targetFailure=$Context.PSObject.Properties['SceneFailureKey'] -and $Context.SceneFailureKey -ceq 'Scenes.Execution.TargetUnavailable'
+    if($targetFailure){
+        try {
+            $notice=Get-SceneExecutionBlockerNotice -Context $Context
+            $heading=$notice.Heading;$message=$notice.Message
+        } catch {
+            # Presentation must remain safe even if optional cached details
+            # cannot be rendered. Preserve known/uncertain effect reporting.
+            $heading=Get-LocalizedString -Key 'Scenes.Execution.TargetUnconfirmedHeading'
+            $message=Get-LocalizedString -Key 'Scenes.Execution.TargetUnavailable'
+            if($state){$message+=[Environment]::NewLine+[Environment]::NewLine+(Get-SceneExecutionEffectText $state.DefaultEffect $state.NextEffect $state.PowerEffect)}
+        }
+    }elseif($Context.PSObject.Properties['SceneFailureKey'] -and $Context.SceneFailureKey){$message=Get-LocalizedString -Key $Context.SceneFailureKey}
+    if($effects -and -not $targetFailure){$message+=[Environment]::NewLine+[Environment]::NewLine+(Get-SceneExecutionEffectText $state.DefaultEffect $state.NextEffect $state.PowerEffect)}
     if($Context.SceneJournalError){$message+=[Environment]::NewLine+(Get-LocalizedString -Key 'Scenes.Execution.JournalError')}
-    Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Scenes.Execution.ResultTitle') -Heading (Get-LocalizedString -Key 'Scenes.Execution.ResultBlocked') -Message $message -Kind Warning
+    Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Scenes.Execution.ResultTitle') -Heading $heading -Message $message -Kind Warning
 }
 
