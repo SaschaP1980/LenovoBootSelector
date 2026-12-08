@@ -108,6 +108,8 @@ if ($LASTEXITCODE -ne 0) { throw 'LBS-205 native main popup Escape regression fa
 
 # LBS-200: isolated native WinForms tray-menu activation and dismissal probe.
 $trayMenuProbe = Join-Path $root 'tests\Test-LBS200-TrayMenu.ps1'
+& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File $trayMenuProbe -Lbs322ProtocolOnly
+if ($LASTEXITCODE -ne 0) { throw 'LBS-322 native test protocol regression failed' }
 & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File $trayMenuProbe
 if ($LASTEXITCODE -ne 0) { throw 'LBS-200 native tray menu regression failed' }
 

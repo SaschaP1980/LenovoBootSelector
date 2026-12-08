@@ -32,6 +32,7 @@ CANDIDATE_WORKFLOW = ".github/workflows/candidate-preflight.yml"
 AUTHORITY_PATHS = {
     "tools/candidate_entry.py", "tools/candidate_entry_policy.py",
     "tools/release_handoff_observer.py", "tools/release_common.py",
+    "tools/development_completion_status.py",
     "tools/candidate_preflight.py", "tools/prepare_release.py",
     "tools/release_pre_activation.py", "tools/release_verification.py",
 }
@@ -403,6 +404,12 @@ def gate_facts(ctx: Context) -> dict:
     api, run = ctx.api, ctx.run
     run_id, attempt = run["id"], run.get("run_attempt")
     require(positive(attempt), "invalid run attempt")
+    # A known failed run is dispositive, even if its diagnostic artifact is absent.
+    require(run.get("status") == "completed", "Development Completion run not terminal")
+    conclusion = run.get("conclusion")
+    if conclusion != "success":
+        disposition = conclusion if conclusion in {"failure", "cancelled", "timed_out", "skipped", "action_required", "neutral", "stale"} else "unknown"
+        raise Blocked("Development Completion terminal "+disposition)
     _, status = refs_and_gate_status(ctx)
     jobs = api.pages(f"actions/runs/{run_id}/attempts/{attempt}/jobs", "jobs")
     linux_jobs = [j for j in jobs if j.get("name") == "Linux Full-Worktree Development Completion"]

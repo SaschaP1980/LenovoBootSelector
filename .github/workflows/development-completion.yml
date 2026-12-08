@@ -22,8 +22,14 @@ jobs:
       summary: ${{ steps.gate.outputs.summary }}
       started_utc: ${{ steps.start.outputs.started_utc }}
       completed_utc: ${{ steps.gate.outputs.completed_utc }}
+      pending_id: ${{ steps.start.outputs.pending_id }}
     steps:
-      - name: Record Linux start and pending status
+      - name: Checkout exact Work-Branch revision
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Record Linux start and verified pending status
         id: start
         shell: bash
         env:
@@ -32,16 +38,7 @@ jobs:
           set -euo pipefail
           STARTED_UTC=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
           echo "started_utc=$STARTED_UTC" >> "$GITHUB_OUTPUT"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
-            -f state=pending \
-            -f context='development-completion/gate' \
-            -f description='Exact-SHA Development Completion is running' \
-            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
-
-      - name: Checkout exact Work-Branch revision
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
+          python3 -B tools/development_completion_status.py --mode pending
 
       - name: Run reusable Linux release-entry validation
         id: gate
@@ -116,7 +113,13 @@ jobs:
       - windows-powershell51
     runs-on: ubuntu-latest
     steps:
-      - name: Verify frozen Work SHA and publish result
+      - name: Checkout exact Work revision for status reconciliation
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Verify frozen Work SHA and assemble result
+        id: summary
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -131,17 +134,14 @@ jobs:
         run: |
           set -euo pipefail
 
-          status_gate() {
-            gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
-              -f state="$1" \
-              -f context='development-completion/gate' \
-              -f description="$2" \
-              -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
-          }
-
-          REMOTE_WORK_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$GITHUB_REF_NAME" \
-            --jq ".[] | select(.ref==\"refs/heads/$GITHUB_REF_NAME\") | .object.sha" | head -n 1)
-          CURRENT_MAIN_SHA=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')
+          REFS_OK=1
+          if ! REMOTE_WORK_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$GITHUB_REF_NAME" \
+            --jq ".[] | select(.ref==\"refs/heads/$GITHUB_REF_NAME\") | .object.sha" | head -n 1); then
+            REFS_OK=0
+          fi
+          if ! CURRENT_MAIN_SHA=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha'); then
+            REFS_OK=0
+          fi
           LINUX_MAIN_SHA=$(printf '%s' "$LINUX_SUMMARY" | jq -r '.mainSha // ""' 2>/dev/null || true)
 
           RESULT=PASS
@@ -149,6 +149,9 @@ jobs:
           if [ "$LINUX_RESULT" != "success" ] || [ "$WINDOWS_RESULT" != "success" ]; then
             RESULT=FAIL
             FAILURE="gate job failure: linux=$LINUX_RESULT windows=$WINDOWS_RESULT"
+          elif [ "$REFS_OK" != 1 ]; then
+            RESULT=BLOCKED
+            FAILURE="exact Work/main ref evidence unavailable"
           elif [ "$REMOTE_WORK_SHA" != "$GITHUB_SHA" ]; then
             RESULT=BLOCKED
             FAILURE="work branch advanced: remote=$REMOTE_WORK_SHA tested=$GITHUB_SHA"
@@ -202,18 +205,47 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-          if [ "$RESULT" = "PASS" ]; then
-            status_gate success "PASS main=$CURRENT_MAIN_SHA"
-          else
-            status_gate failure "Development Completion $RESULT"
-            exit 1
-          fi
+          echo "result=$RESULT" >> "$GITHUB_OUTPUT"
+          echo "main_sha=$CURRENT_MAIN_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Upload exact Development Completion summary
-        if: ${{ success() }}
+        id: upload
+        if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: development-completion-summary-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/development-completion-summary.json
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish reconciled final Development Completion status
+        if: ${{ always() }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PENDING_ID: ${{ needs.linux-full-worktree.outputs.pending_id }}
+          SUMMARY_STEP: ${{ steps.summary.conclusion }}
+          UPLOAD_STEP: ${{ steps.upload.conclusion }}
+          RESULT: ${{ steps.summary.outputs.result }}
+          MAIN_SHA: ${{ steps.summary.outputs.main_sha }}
+        run: |
+          set -euo pipefail
+          if [ "$SUMMARY_STEP" != "success" ] || [ "$UPLOAD_STEP" != "success" ]; then
+            RESULT=FAIL
+          fi
+          case "$RESULT" in PASS|FAIL|BLOCKED) ;; *) RESULT=FAIL ;; esac
+          if [ "$RESULT" = PASS ]; then
+            if ! WORK_NOW=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$GITHUB_REF_NAME" \
+              --jq ".[] | select(.ref==\"refs/heads/$GITHUB_REF_NAME\") | .object.sha" | head -n 1) ||
+               ! MAIN_NOW=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha') ||
+               [ "$WORK_NOW" != "$GITHUB_SHA" ] || [ "$MAIN_NOW" != "$MAIN_SHA" ]; then
+              echo 'Exact Work/main ref changed or unavailable after summary upload.' >&2
+              RESULT=BLOCKED
+            fi
+          fi
+          if [ -z "$PENDING_ID" ]; then
+            echo 'Exact pending status identity unavailable; final status not published.' >&2
+            exit 1
+          fi
+          python3 -B tools/development_completion_status.py --mode final --pending-id "$PENDING_ID" --result "$RESULT" --main-sha "$MAIN_SHA"
+          test "$RESULT" = PASS
