@@ -3329,7 +3329,7 @@ public static class LenovoSatinMaterial
     {
         if (highContrast || bounds.Width<2 || bounds.Height<2)
             return new SolidBrush(surface);
-        int lift=role==LenovoSatinRole.Card?22:role==LenovoSatinRole.Action?18:role==LenovoSatinRole.Tab?14:22;
+        int lift=role==LenovoSatinRole.Card?22:role==LenovoSatinRole.Action?18:role==LenovoSatinRole.Tab?14:14;
         float depth=role==LenovoSatinRole.Card?0.24f:role==LenovoSatinRole.Action?0.88f:role==LenovoSatinRole.Tab?0.82f:0.10f;
         var brush=new LinearGradientBrush(bounds,Lift(surface,lift),surface,LinearGradientMode.Vertical);
         try {
@@ -3343,9 +3343,16 @@ public static class LenovoSatinMaterial
 
     public static Brush CreateEdgeBrush(Rectangle bounds, Color lowerEdge, bool highContrast)
     {
+        return CreateEdgeBrush(bounds,lowerEdge,36,highContrast);
+    }
+
+    // Neutral contours may use a restrained role-specific lift; semantic
+    // hover/pressed/disabled and system-owned edges retain their prior path.
+    public static Brush CreateEdgeBrush(Rectangle bounds, Color lowerEdge, int lift, bool highContrast)
+    {
         if (highContrast || bounds.Width<2 || bounds.Height<2)
             return new SolidBrush(lowerEdge);
-        return new LinearGradientBrush(bounds,Lift(lowerEdge,36),lowerEdge,LinearGradientMode.Vertical);
+        return new LinearGradientBrush(bounds,Lift(lowerEdge,lift),lowerEdge,LinearGradientMode.Vertical);
     }
 
     // Native buttons keep native text, borders, default and focus paint.
@@ -5497,8 +5504,10 @@ public sealed class LenovoSceneActionButton : Button
             bool satin=!hc && Enabled && tactile && !PrimaryAction && !down;
             using(var brush=LenovoSatinMaterial.CreateSurfaceBrush(ClientRectangle,surface,LenovoSatinRole.Action,!satin)) e.Graphics.FillPath(brush,path);
             if(!Enabled || hc || (tactile && !PrimaryAction)) {
-                Color edge=hc?SystemColors.ControlText:Enabled?FlatAppearance.BorderColor:Color.FromArgb(65,65,65);
-                using(var brush=LenovoSatinMaterial.CreateEdgeBrush(ClientRectangle,edge,!satin))
+                bool quietExecute=satin && !hot && Parent is LenovoScenePreviewCard && Glyph=="play";
+                Color edge=hc?SystemColors.ControlText:!Enabled?Color.FromArgb(65,65,65):
+                    quietExecute?Color.FromArgb(62,62,62):FlatAppearance.BorderColor;
+                using(var brush=LenovoSatinMaterial.CreateEdgeBrush(ClientRectangle,edge,quietExecute?12:36,!satin))
                 using(var pen=new Pen(brush)) e.Graphics.DrawPath(pen,path);
             }
         }
@@ -5679,13 +5688,13 @@ public sealed class LenovoScenePreviewCard : Panel
     {
         base.OnPaint(e);
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-        Color border=SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(80,80,80);
+        Color border=SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(62,62,62);
         using(var path=CardPath())
-        using(var edge=LenovoSatinMaterial.CreateEdgeBrush(ClientRectangle,border,SystemInformation.HighContrast))
+        using(var edge=LenovoSatinMaterial.CreateEdgeBrush(ClientRectangle,border,24,SystemInformation.HighContrast))
         using(var pen=new Pen(edge)) e.Graphics.DrawPath(pen,path);
         if (!ShowDividers) return;
         int inset=(int)Math.Round(8*designScale);
-        using(var pen=new Pen(SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(65,65,65))) {
+        using(var pen=new Pen(SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(49,49,49))) {
             e.Graphics.DrawLine(pen,inset,DividerY,Math.Max(inset,Width-inset),DividerY);
             e.Graphics.DrawLine(pen,inset,StatusDividerY,Math.Max(inset,Width-inset),StatusDividerY);
         }
@@ -6322,7 +6331,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.3.0'
+$script:AppVersion = '2.0.4.0'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -6484,7 +6493,7 @@ $script:ManageEntriesButton = $null
 $script:ManageEntriesMenuItem = $null
 
 # Reference palette from the supplied visual example.
-$script:ColorHeader = [Drawing.Color]::FromArgb(0, 0, 0)        # #000000
+$script:ColorHeader = [Drawing.Color]::FromArgb(25, 25, 25)     # #191919; shared graphite chrome
 $script:ColorBackground = [Drawing.Color]::FromArgb(31, 31, 31) # #1F1F1F
 $script:ColorRow = [Drawing.Color]::FromArgb(31, 31, 31)
 $script:ColorHover = [Drawing.Color]::FromArgb(41, 41, 41)
@@ -7344,11 +7353,12 @@ function Initialize-LenovoMenuAppearance {
 
 # LBS-244: common rendering, independent native ToolTip instances and timing.
 function New-LenovoDarkTooltip {
-    param([int]$InitialDelay = 350,[int]$ReshowDelay = 100,[int]$AutoPopDelay = 8000,[switch]$Animate)
+    param([int]$InitialDelay = 350,[int]$ReshowDelay = 100,[int]$AutoPopDelay = 8000,[switch]$Animate,[switch]$NativeDefaults)
     if (-not ('LenovoDarkTooltip' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
 public sealed class LenovoDarkTooltip : ToolTip {
@@ -7356,9 +7366,10 @@ public sealed class LenovoDarkTooltip : ToolTip {
     private Control manualOwner;
     private Form manualForm;
     private string manualText;
-    private static readonly Color Surface = Color.FromArgb(28,28,28);
+    private static readonly Color Surface = Color.FromArgb(32,31,30);
+    private static readonly Color UpperSurface = Color.FromArgb(38,37,36);
     private static readonly Color Ink = Color.FromArgb(238,238,238);
-    private static readonly Color Edge = Color.FromArgb(76,76,76);
+    private static readonly Color Edge = Color.FromArgb(60,59,58);
     private const TextFormatFlags Flags = TextFormatFlags.WordBreak |
         TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix |
         TextFormatFlags.NoPadding;
@@ -7395,7 +7406,7 @@ public sealed class LenovoDarkTooltip : ToolTip {
     private static Font HintFont(double scale) {
         // Pixel units: the effective WinForms coordinate scale already
         // accounts for awareness/system DPI. Do not multiply point fonts.
-        return new Font("Segoe UI", (float)(8.5 * 96.0 / 72.0 * ValidScale(scale)),
+        return new Font("Segoe UI", (float)(9.0 * 96.0 / 72.0 * ValidScale(scale)),
             FontStyle.Regular, GraphicsUnit.Pixel);
     }
 
@@ -7425,7 +7436,11 @@ public sealed class LenovoDarkTooltip : ToolTip {
 
     public static void PaintHint(Graphics graphics, Rectangle bounds, string text, double scale) {
         int px = Px(10,scale), py = Px(6,scale);
-        using (SolidBrush bg = new SolidBrush(Surface))
+        // The tooltip type is compiled independently of the embedded
+        // popup renderer; keep this bounded material local to its owner.
+        using (Brush bg = bounds.Width<2 || bounds.Height<2
+            ? (Brush)new SolidBrush(Surface)
+            : new LinearGradientBrush(bounds,UpperSurface,Surface,LinearGradientMode.Vertical))
         using (Pen border = new Pen(Edge))
         using (Font font = HintFont(scale)) {
             graphics.FillRectangle(bg,bounds);
@@ -7511,6 +7526,18 @@ public sealed class LenovoDarkTooltip : ToolTip {
         $graphics = $owner.CreateGraphics()
         try { return [Math]::Max(1.0,[Math]::Min(5.0,[double]$graphics.DpiX / 96.0)) }
         finally { $graphics.Dispose() }
+    }
+    if ($NativeDefaults) {
+        # The scene editor used a plain native tooltip. Snapshot its actual
+        # defaults rather than imposing the main-popup delay/visibility policy.
+        $native=[Windows.Forms.ToolTip]::new()
+        try {
+            $tip=[LenovoDarkTooltip]::new($scale,$native.InitialDelay,$native.ReshowDelay,$native.AutoPopDelay,$native.UseAnimation)
+            $tip.UseFading=$native.UseFading
+            $tip.ShowAlways=$native.ShowAlways
+            $tip.StripAmpersands=$native.StripAmpersands
+            return $tip
+        } finally { $native.Dispose() }
     }
     return [LenovoDarkTooltip]::new($scale,$InitialDelay,$ReshowDelay,$AutoPopDelay,[bool]$Animate)
 }
@@ -21509,7 +21536,7 @@ function Add-PopupHeaderSection {
     $header.BackColor = $script:ColorHeader
 
     $headerTitle = New-Label -Text 'Lenovo Boot Selector' -Font (New-Object Drawing.Font('Segoe UI', 11.5, [Drawing.FontStyle]::Bold)) `
-        -ForeColor $script:ColorAccent -X 16 -Y 8 -Width 278 -Height 25
+        -ForeColor $(if ([Windows.Forms.SystemInformation]::HighContrast) { $script:ColorAccent } else { [Drawing.Color]::FromArgb(246,92,82) }) -X 16 -Y 8 -Width 278 -Height 25
     $headerTitle.Name = 'HeaderTitleLabel'
     $script:HeaderTitleLabel = $headerTitle
     $header.Controls.Add($headerTitle)
@@ -23758,7 +23785,7 @@ function New-SceneEditorForm {
     $previewFont=[Drawing.Font]::new('Segoe UI',[single]11,[Drawing.FontStyle]::Bold)
     $heading=[Drawing.Font]::new('Segoe UI',[single]12,[Drawing.FontStyle]::Bold)
     $glyphFont=[Drawing.Font]::new('Segoe UI Symbol',[single]10)
-    $tip=[Windows.Forms.ToolTip]::new()
+    $tip=New-LenovoDarkTooltip -NativeDefaults
     $resources=@($regular,$bold,$small,$heading,$glyphFont,$targetFont,$previewFont,$tip)
     $form.Add_Disposed({foreach($resource in $resources){$resource.Dispose()}}.GetNewClosure())
     $header=if ('LenovoSatinChromePanel' -as [type]) { New-Object LenovoSatinChromePanel } else { New-Object Windows.Forms.Panel }

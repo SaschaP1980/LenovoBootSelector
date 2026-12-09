@@ -76,7 +76,10 @@ function Start-ManageEntriesMode { }
 function Test-MaintenanceBusy { return $false }
 function Update-PopupRows { param([string]$Reason) }
 function Start-BackgroundBootRefresh { param([switch]$RefreshStorage) }
-$script:ColorHeader = [Drawing.Color]::FromArgb(0,0,0)
+# Use the actual product header token, not the pre-refinement black fixture.
+$headerToken=($template -split '\r?\n' | Where-Object {$_ -match '^\$script:ColorHeader = \[Drawing.Color\]::FromArgb\('})
+if(@($headerToken).Count -ne 1){throw 'LBS343 missing canonical header color'}
+. ([scriptblock]::Create([string]$headerToken))
 $script:ColorBackground = [Drawing.Color]::FromArgb(28,28,28)
 $script:ColorAccent = [Drawing.Color]::FromArgb(225,37,27)
 $script:ColorSecondary = [Drawing.Color]::FromArgb(184,184,184)
@@ -161,9 +164,24 @@ if ($Lbs182StartupProbeOnly) { Test-Lbs182StartupRefresh; return }
 Test-Lbs182StartupRefresh
 Assert-Lbs174 'LBS182 startup disabled ink confirmed by actual screen before input' $true
 
+function Test-Lbs343HeaderMaterial([Windows.Forms.Control]$Title) {
+    $header=$Title.Parent
+    $bmp=[Drawing.Bitmap]::new($header.Width,$header.Height)
+    try {
+        $header.DrawToBitmap($bmp,$header.ClientRectangle)
+        if([Windows.Forms.SystemInformation]::HighContrast){return}
+        $top=$bmp.GetPixel(4,1);$body=$bmp.GetPixel(4,$header.Height-3)
+        $expected=[Drawing.Color]::FromArgb(25,25,25)
+        if($body.ToArgb() -ne $expected.ToArgb() -or $top.R -le $body.R -or $top.R -gt 39 -or $Title.ForeColor.ToArgb() -ne [Drawing.Color]::FromArgb(246,92,82).ToArgb()){
+            throw "LBS343 RED header chrome top=$top body=$body title=$($Title.ForeColor)"
+        }
+        Write-Host "PASS LBS343 native header width=$($header.Width) top=$top body=$body title=$($Title.ForeColor)"
+    } finally { $bmp.Dispose() }
+}
 $form = New-Lbs174Fixture
 try {
     $title = $script:HeaderTitleLabel
+    Test-Lbs343HeaderMaterial $title
     $status = $script:HeaderStatusLabel
     $refresh = $script:RefreshButton
     $atRest = $title.Location
@@ -274,6 +292,7 @@ try {
     $oldSize = [single]$title.Font.Size
     $oldStatusSize = [single]$status.Font.Size
     [void](Set-PopupDpiLayoutScale -Form $form -Scale 2.5)
+    Test-Lbs343HeaderMaterial $title
     $at250 = $title.Location
     Assert-Lbs174 '250 percent title X scales once' ($at250.X -eq 40)
     Assert-Lbs174 '250 percent title Y scales once' ($at250.Y -eq [int][Math]::Round($atRest.Y*2.5))

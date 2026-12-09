@@ -162,11 +162,12 @@ function Initialize-LenovoMenuAppearance {
 
 # LBS-244: common rendering, independent native ToolTip instances and timing.
 function New-LenovoDarkTooltip {
-    param([int]$InitialDelay = 350,[int]$ReshowDelay = 100,[int]$AutoPopDelay = 8000,[switch]$Animate)
+    param([int]$InitialDelay = 350,[int]$ReshowDelay = 100,[int]$AutoPopDelay = 8000,[switch]$Animate,[switch]$NativeDefaults)
     if (-not ('LenovoDarkTooltip' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
 public sealed class LenovoDarkTooltip : ToolTip {
@@ -174,9 +175,10 @@ public sealed class LenovoDarkTooltip : ToolTip {
     private Control manualOwner;
     private Form manualForm;
     private string manualText;
-    private static readonly Color Surface = Color.FromArgb(28,28,28);
+    private static readonly Color Surface = Color.FromArgb(32,31,30);
+    private static readonly Color UpperSurface = Color.FromArgb(38,37,36);
     private static readonly Color Ink = Color.FromArgb(238,238,238);
-    private static readonly Color Edge = Color.FromArgb(76,76,76);
+    private static readonly Color Edge = Color.FromArgb(60,59,58);
     private const TextFormatFlags Flags = TextFormatFlags.WordBreak |
         TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix |
         TextFormatFlags.NoPadding;
@@ -213,7 +215,7 @@ public sealed class LenovoDarkTooltip : ToolTip {
     private static Font HintFont(double scale) {
         // Pixel units: the effective WinForms coordinate scale already
         // accounts for awareness/system DPI. Do not multiply point fonts.
-        return new Font("Segoe UI", (float)(8.5 * 96.0 / 72.0 * ValidScale(scale)),
+        return new Font("Segoe UI", (float)(9.0 * 96.0 / 72.0 * ValidScale(scale)),
             FontStyle.Regular, GraphicsUnit.Pixel);
     }
 
@@ -243,7 +245,11 @@ public sealed class LenovoDarkTooltip : ToolTip {
 
     public static void PaintHint(Graphics graphics, Rectangle bounds, string text, double scale) {
         int px = Px(10,scale), py = Px(6,scale);
-        using (SolidBrush bg = new SolidBrush(Surface))
+        // The tooltip type is compiled independently of the embedded
+        // popup renderer; keep this bounded material local to its owner.
+        using (Brush bg = bounds.Width<2 || bounds.Height<2
+            ? (Brush)new SolidBrush(Surface)
+            : new LinearGradientBrush(bounds,UpperSurface,Surface,LinearGradientMode.Vertical))
         using (Pen border = new Pen(Edge))
         using (Font font = HintFont(scale)) {
             graphics.FillRectangle(bg,bounds);
@@ -329,6 +335,18 @@ public sealed class LenovoDarkTooltip : ToolTip {
         $graphics = $owner.CreateGraphics()
         try { return [Math]::Max(1.0,[Math]::Min(5.0,[double]$graphics.DpiX / 96.0)) }
         finally { $graphics.Dispose() }
+    }
+    if ($NativeDefaults) {
+        # The scene editor used a plain native tooltip. Snapshot its actual
+        # defaults rather than imposing the main-popup delay/visibility policy.
+        $native=[Windows.Forms.ToolTip]::new()
+        try {
+            $tip=[LenovoDarkTooltip]::new($scale,$native.InitialDelay,$native.ReshowDelay,$native.AutoPopDelay,$native.UseAnimation)
+            $tip.UseFading=$native.UseFading
+            $tip.ShowAlways=$native.ShowAlways
+            $tip.StripAmpersands=$native.StripAmpersands
+            return $tip
+        } finally { $native.Dispose() }
     }
     return [LenovoDarkTooltip]::new($scale,$InitialDelay,$ReshowDelay,$AutoPopDelay,[bool]$Animate)
 }

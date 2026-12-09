@@ -25,7 +25,7 @@ function Add-PopupHeaderSection {
     $header.BackColor = $script:ColorHeader
 
     $headerTitle = New-Label -Text 'Lenovo Boot Selector' -Font (New-Object Drawing.Font('Segoe UI', 11.5, [Drawing.FontStyle]::Bold)) `
-        -ForeColor $script:ColorAccent -X 16 -Y 8 -Width 278 -Height 25
+        -ForeColor $(if ([Windows.Forms.SystemInformation]::HighContrast) { $script:ColorAccent } else { [Drawing.Color]::FromArgb(246,92,82) }) -X 16 -Y 8 -Width 278 -Height 25
     $headerTitle.Name = 'HeaderTitleLabel'
     $script:HeaderTitleLabel = $headerTitle
     $header.Controls.Add($headerTitle)

@@ -140,3 +140,13 @@ The fifth source checkpoint applies the shared passive Card material to portable
 This inventory records intended role decisions at source level. It does not establish that every native state, DPI/localization case or visual seam has been qualified.
 
 This is not a completed application-wide rollout. The mostly matte boot-target rows, text/selector fields, passive content and scrollbar tracks are intentional candidate roles, not a second selectable theme; they still require owner-by-owner review, native state/contrast and cross-surface checks. Remaining qualification includes menu raster and input tests, auxiliary/default picker, modal and portable-preference bodies, native recovery/fallback, and the complete High Contrast, localization, DPI and action-state matrix. Compare isolated native popup-open, paint/rebuild and GDI resource measurements against pinned v2.0.2.0 on the same runner before final qualification; exact tokens and native appearance remain subject to owner review. Existing semantic palettes and the separate owner-acceptance requirement remain authoritative.
+
+## LBS-343 — Premium Satin refinement (v2.0.4.0)
+
+Owner-machine feedback on v2.0.3.0 identified the detached black header and prominent scene contours. Use the existing footer graphite base RGB 25/25/25 for the shared header, with a shallower +14 Chrome highlight over the existing 10% depth. Keep the matte canvas and semantic row colors unchanged. Main brand ink RGB 246/92/82 preserves red identity and exceeds 4.5:1 against the brightest nominal header RGB 39/39/39; this is display-only ink, not a change to the interaction accent.
+
+Scene cards retain the original +22 material and rounded geometry, with edge base RGB 62 and +24 lift (formerly 80/+36), divider RGB 49 (formerly 65). The normal idle Execute outline uses RGB 62/+12 rather than 82/+36; hover, pressed, disabled, primary, focus and other neutral-action paths retain their existing contract. The visible separator and outline remain independently legible.
+
+The independently compiled shared tooltip owner uses warm graphite RGB 32/31/30 to 38/37/36, edge RGB 60/59/58, existing light ink and 9pt Segoe UI. Keep native measurement/placement, lifetime, existing popup/manual timings and native High Contrast fallback. Route the scene editor through the same owner with its actual native defaults (timing, animation, visibility and ampersands) captured rather than applying the main popup timing policy. Existing text registrations and disposal ownership remain unchanged.
+
+No layout, action semantics, focus policy, firmware or persistence change. Owner review remains separate; physical High Contrast/DPI appearance is not established by source changes alone.

@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.4.0 - Refine Premium Satin chrome and contours (LBS-343)
+
+- Harmonize graphite header and footer chrome, preserve red brand identity with contrast-adjusted title ink, and reduce the neutral scene-card, divider and idle Execute contours without changing geometry or interaction semantics.
+- Refine the shared tooltip material and text size; use the same tooltip owner in the scene editor while retaining its native default timing, visibility and lifetime policy.
+- Extend native raster checks for header, scene contours and tooltip appearance while retaining existing functional and accessibility contracts. Owner visual acceptance remains separate.
+
 ## v2.0.3.0 - Premium Satin application material theme (LBS-338)
 
 - Replace the regular dark appearance with a unified graphite Satin material language for scene cards, curved navigation tabs, shared chrome, neutral action surfaces, selector fields and menu backgrounds. Retain the existing matte content roles, semantic colors, passive configuration values and native interaction owners.
