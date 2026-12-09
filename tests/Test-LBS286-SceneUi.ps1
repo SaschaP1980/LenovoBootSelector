@@ -1,10 +1,10 @@
 ﻿#requires -version 5.1
 # LBS-286: native production WinForms scene paths, isolated files and no hardware.
 param([switch]$Lbs327Only,[switch]$Lbs325Only,[switch]$Lbs337Only,
-      [switch]$Lbs338BenchmarkOnly,[string]$BenchmarkSourceRoot,
+      [switch]$Lbs338BenchmarkOnly,[switch]$Lbs310Only,[string]$BenchmarkSourceRoot,
       [ValidateRange(3,20)][int]$BenchmarkIterations=5)
 if($BenchmarkSourceRoot -and -not $Lbs338BenchmarkOnly){throw 'BenchmarkSourceRoot requires Lbs338BenchmarkOnly'}
-if($Lbs338BenchmarkOnly -and ($Lbs327Only -or $Lbs325Only -or $Lbs337Only)){throw 'Benchmark mode is independent of focused assertion modes'}
+if($Lbs338BenchmarkOnly -and ($Lbs327Only -or $Lbs325Only -or $Lbs337Only -or $Lbs310Only)){throw 'Benchmark mode is independent of focused assertion modes'}
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -921,6 +921,86 @@ public static class Lbs338GuiResourceProbe {
     }finally{$process.Dispose()}
 }
 
+# LBS-310: exercise the actual scene editor paint events and native controls,
+# rather than inferring production integration from an isolated radio fixture.
+function Get-Lbs310EditorBitmap($Form,$FocusTarget,$Surface,[bool]$Focused) {
+    [Windows.Forms.Application]::DoEvents()
+    if(-not $Form.Visible -or -not $Form.ContainsFocus -or -not $Surface.Visible -or $FocusTarget.Focused -ne $Focused){
+        throw "LBS310 invalid editor focus acquisition: $($FocusTarget.Name) expected=$Focused"
+    }
+    $size=$Surface.Size;$handle=$Surface.Handle
+    $bmp=[Drawing.Bitmap]::new($size.Width,$size.Height)
+    try{
+        $Surface.Refresh()
+        $Surface.DrawToBitmap($bmp,[Drawing.Rectangle]::new(0,0,$size.Width,$size.Height))
+        if($Surface.Size -ne $size -or $Surface.Handle -ne $handle -or $FocusTarget.Focused -ne $Focused -or -not $Form.ContainsFocus){throw 'LBS310 editor capture invalidated'}
+        return $bmp
+    }catch{$bmp.Dispose();throw}
+}
+function Test-Lbs310EditorCue($Form,$Target,$Surface,$Sink,[Drawing.Color]$Ink,[double]$Scale) {
+    [void]$Sink.Focus()
+    $idle=Get-Lbs310EditorBitmap $Form $Target $Surface $false
+    try {
+        [void]$Target.Focus()
+        $focused=Get-Lbs310EditorBitmap $Form $Target $Surface $true
+        try {
+            $rates=@()
+            foreach($bottom in @($false,$true)){
+                $best=0.0;$left=[int]($focused.Width*0.2);$right=[int]($focused.Width*0.8)
+                for($offset=1;$offset -le [Math]::Min([int]($focused.Height/4),[int](9*$Scale));$offset++){
+                    $y=if($bottom){$focused.Height-1-$offset}else{$offset};$count=0
+                    for($x=$left;$x -lt $right;$x++){
+                        if($focused.GetPixel($x,$y).ToArgb() -eq $Ink.ToArgb() -and $idle.GetPixel($x,$y).ToArgb() -ne $Ink.ToArgb()){$count++}
+                    }
+                    $best=[Math]::Max($best,$count/[double]($right-$left))
+                }
+                $rates+=@($best)
+            }
+            Write-Host "LBS310 EDITOR RASTER $($Target.Name) scale=$Scale top=$($rates[0]) bottom=$($rates[1])"
+            return ($rates[0] -ge 0.9 -and $rates[1] -ge 0.9)
+        }finally{$focused.Dispose()}
+    }finally{$idle.Dispose()}
+}
+function Invoke-Lbs310EditorFocusTests($TargetGuid){
+    if([Windows.Forms.SystemInformation]::HighContrast){throw 'LBS310 editor raster requires normal contrast'}
+    $checks=0;$savedCursor=[Windows.Forms.Cursor]::Position;$oldLocale=$script:UiLocale
+    $before=Get-SceneLibraryContext (Get-SceneLibraryPath)
+    try{
+        foreach($locale in @('de-DE','en-US')){
+            [void](Set-ActiveLocale -Locale $locale -Persist)
+            foreach($scale in @(1.0,2.5)){
+                $record=New-LocalSceneRecord -Name 'Gaming' -Icon game -DefaultIntent KeepUnchanged -NextTarget $TargetGuid -PowerAction Restart
+                $form=New-SceneEditorForm -Operation Edit -Scene $record
+                try{
+                    $area=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+                    Set-LenovoDialogDpiLayout -Form $form -Scale $scale -WorkingArea $area
+                    Complete-SceneEditorDpiLayout -Form $form -Scale $scale -WorkingArea $area
+                    $form.StartPosition='Manual';$form.Location=[Drawing.Point]::new($area.Left+4,$area.Top+4)
+                    $form.Show();$form.Activate();[Windows.Forms.Application]::DoEvents()
+                    [Windows.Forms.Cursor]::Position=[Drawing.Point]::new($area.Right-5,$area.Bottom-5)
+                    [Windows.Forms.Application]::DoEvents()
+                    $name=$form.Tag.Name;$symbol=Get-UiControl $form 'SceneSymbol-game';$selector=$form.Tag.Default
+                    $neutral=[LenovoFocusInk]::Ink([LenovoFocusRole]::Neutral)
+                    $selected=[LenovoFocusInk]::Ink([LenovoFocusRole]::Selected)
+                    if(-not (Test-Lbs310EditorCue $form $name $name.Parent $symbol $neutral $scale)){throw "LBS310 $locale/$scale actual name field focus raster"}
+                    $checks++;Write-Host "PASS LBS310 $locale/$scale actual name field cue"
+                    $name.Select(1,3)
+                    if(-not (Test-Lbs310EditorCue $form $symbol $symbol $name $selected $scale)){throw "LBS310 $locale/$scale actual selected symbol focus raster"}
+                    $checks++;Write-Host "PASS LBS310 $locale/$scale actual symbol cue"
+                    if(-not (Test-Lbs310EditorCue $form $selector $selector $name $neutral $scale)){throw "LBS310 $locale/$scale actual selector focus raster"}
+                    $checks++;Write-Host "PASS LBS310 $locale/$scale actual selector cue"
+                    if($name.Text -cne 'Gaming' -or $name.SelectionStart -ne 1 -or $name.SelectionLength -ne 3 -or -not $symbol.Checked -or $selector.SelectedIndex -ne 0 -or -not $name.AccessibleName -or -not $symbol.AccessibleName -or $selector.AccessibleRole -ne [Windows.Forms.AccessibleRole]::ComboBox -or (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -cne $before.Token){
+                        throw "LBS310 $locale/$scale focus changed editor state or accessible ownership"
+                    }
+                    $checks++;Write-Host "PASS LBS310 $locale/$scale native caret/selection and draft state"
+                }finally{$form.Close();$form.Dispose()}
+            }
+        }
+    }finally{[Windows.Forms.Cursor]::Position=$savedCursor;[void](Set-ActiveLocale -Locale $oldLocale -Persist)}
+    Write-Host "LBS310 EDITOR TOTAL $checks/16"
+    if($checks -ne 16){throw 'Unexpected LBS310 editor total'}
+}
+
 if($Lbs327Only){Invoke-Lbs327ResultTests;return}
 
 $dir=Join-Path ([IO.Path]::GetTempPath()) ('lbs286-ui-'+[guid]::NewGuid().ToString('N'))
@@ -934,7 +1014,9 @@ try {
     $script:EntryOrder=@($b,$a)
     $script:HiddenEntryGuids=@($b)
     if($Lbs338BenchmarkOnly){Invoke-Lbs338PopupBenchmark -TargetA $a -TargetB $b -Iterations $BenchmarkIterations;return}
+    if($Lbs310Only){Invoke-Lbs310EditorFocusTests $b;return}
     if($Lbs337Only){Invoke-Lbs337CardTests;return}
+    if(-not $Lbs325Only){Invoke-Lbs310EditorFocusTests $b}
     if(-not $Lbs325Only){Invoke-Lbs337CardTests}
     Invoke-Lbs325InputTests
     $script:Popup=New-PopupForm -TargetScale 1

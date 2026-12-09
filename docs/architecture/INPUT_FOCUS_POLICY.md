@@ -33,3 +33,27 @@ The main owner remains natively disabled during the two side popups. A separate 
 ## Validation boundaries
 
 LBS-262's defect-specific focused native RED/GREEN test observes real WinForms focus after pointer input, subsequent keyboard reorder and draft ownership; the row-paint test observes the actual custom OnPaint output in an isolated bitmap, not a screen-capture substitute for LBS-247 F04. Retain LBS-178, LBS-179, LBS-197, LBS-229, LBS-247, alias, drag, refresh, language and DPI suites. Hosted WinForms qualification does not imply physical owner acceptance or screen-reader certification.
+
+## Focus presentation inventory (LBS-310)
+
+Gold baseline: v2.0.4.0, commit c75737ec89c982e704a48be052fb87f5c75193e8. This update changes the regular-theme focus adornment, not the input owner or activation contract.
+
+| Surface / owner | Regular-theme cue | Modality and exceptions |
+| --- | --- | --- |
+| Boot and Manage rows, configuration navigation, default target picker (LenovoNormalBootKeyboardRow) | Existing continuous cool contour, tint, contextual chevrons | Retain GUID, roving Tab, pointer suppression and keyboard restoration; no new eye/grip focus target |
+| Native flat actions (LenovoFocusButton / LenovoActionButton), Manage actions, dialog confirmations, portable preferences, restart/update, maintenance | Shared rounded inner perimeter, role-aware for selected and primary action controls | Native UI-state policy, no change to default/cancel, keyboard or mouse activation; focus alone never dispatches |
+| Header status, information, refresh, auxiliary close, inline glyph buttons | Shared neutral perimeter after existing glyph/hover paint | Retain native UI-state policy, disabled and modal ownership guards |
+| Customize button | Shared neutral perimeter | Existing keyboard-cue and pointer activation provenance |
+| Settings action tiles and language/startup choices | Shared neutral or selected perimeter | Existing keyboard cue visibility; selection and hover remain independent |
+| Settings autostart switch | Shared neutral or selected perimeter | F04 real focus is visible even with hidden native keyboard cues; preserve F10 initial focus policy |
+| Scene view tabs, scene actions, target selector and dropdown choice rows | Shared role-aware perimeter | Retain previous real-focus visibility policy, selection and list navigation |
+| Scene editor symbol and power choices | Shared neutral/selected perimeter over native radio painting | Native radio group exclusivity and key handling; symbol's existing always-visible focused cue retained; power choice native UI-state policy |
+| Scene name field | Shared neutral perimeter on surrounding field | Native edit focus, caret, selection, text input and shortcuts remain owned by TextBox |
+| Inline alias editor | Existing underline and native caret | Retain contextual editing focus and restore logical row on Apply/Cancel |
+| Tray menus and submenus | Existing selected-item highlight and native menu keyboard handling | Menu selection and pointer hover remain separate; no button perimeter imposed on ToolStrip items |
+| Native file chooser and system dialogs | OS-owned cue | No replacement |
+| Startup recovery | Shared perimeter when embedded type is available | Existing native Button fallback remains usable without the embedded types |
+| Scrollbars, passive cards, labels, status and preview values | No new keyboard target or cue | Retain existing nonselectable/disabled policy |
+
+High Contrast retains system/native cues and existing custom system-color branches. The scoped flat-button and radio paint overrides suppress the legacy focus adornment only during regular-theme base painting; actual HWND focus, UI state and accessible roles remain native. No global interception, input replay, new persisted state or change to action admission is introduced. Existing row contours and native caret/underline are intentional distinct focus owners, not omitted migrations.
+
