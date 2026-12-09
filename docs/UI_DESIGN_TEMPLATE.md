@@ -151,7 +151,7 @@ The independently compiled shared tooltip owner uses warm graphite RGB 32/31/30 
 
 No layout, action semantics, focus policy, firmware or persistence change. Owner review remains separate; physical High Contrast/DPI appearance is not established by source changes alone.
 
-## LBS-310 — continuous keyboard focus (v2.0.5.0)
+## LBS-310 — continuous keyboard focus (v2.0.5.0; historical, superseded by Adaptive Satin)
 
 The accepted Premium Satin v2.0.4.0 material is the visual baseline. Only the focus indicator changes: a thin continuous rounded inner perimeter, with the existing exterior selection/hover/pressed contours and surfaces preserved. The implementation uses the following concept-derived tokens for physical owner review:
 
@@ -163,3 +163,19 @@ The accepted Premium Satin v2.0.4.0 material is the visual baseline. Only the fo
 
 The shared renderer uses a 1.5 design-unit stroke (minimum 1.5 device pixels), a 3-unit nominal inset, and a 2-unit corner radius; the field container has its own existing geometry. The actual outline scales with the owning control's rendering scale. Focus does not recolor the underlying Satin material or change geometry, fonts, status roles or selection. Existing continuous row contours, alias underline and native caret are retained for their navigation and editing semantics. Keyboard focus visibility follows each existing input owner, including the F04 exception. System High Contrast keeps the existing system-color cue and OS-owned controls remain native. See the [focus ownership inventory](architecture/INPUT_FOCUS_POLICY.md). Physical owner acceptance of the implementation remains separate from automated native qualification.
 
+
+## LBS-310 — Adaptive Satin keyboard focus (v2.0.6.0)
+
+The owner-approved corrective direction supersedes the earlier three-color perimeter. Regular-theme focus ink is uniformly Satin Silver (#E4E6E9, RGB 228/230/233), independent of the action or selection role. Preserve v2.0.4.0 Premium Satin material, layout, typography, and existing semantic red selection, press and hover. No glow, shadow, animation or new focus target.
+
+| Geometry family | Existing control surface |
+| --- | --- |
+| Circle | Header information/refresh, close, scene action glyphs, scene symbol choices |
+| Capsule | Autostart switch, following its actual track rather than its host rectangle |
+| Curved tab edge | Scene navigation, following the top and shoulders without crossing the lower seam |
+| Four short corner marks | Boot/Manage/default rows, settings navigation and tiles, dropdown list rows; preserve tint and independent Ctrl chevrons |
+| Rounded contour | Framed actions, confirmations, segmented choices and closed target selector |
+| Underline | Actual scene name and alias edit field; native caret and selection stay native |
+| Short brackets | Inline actions and actionable header status link |
+
+Use nominal 1.25 design-unit stroke (minimum 1.25 device pixels) for thin contours and 1.5 design units (minimum 1.5 device pixels) for short cues, a nominal 2–3 unit inset where the existing surface permits, and geometry-dependent radii. Existing directional chevrons retain their crisp tip raster. Preserve separate semantic hover marks; silver is not painted over the red hover underline. Nominal silver contrast is approximately 14.06:1 against #191919, 10.55:1 against #303030, 3.75:1 against #E1251B and 3.70:1 against #E12920. Validate actual captured contrast, not merely nominal tokens. Preserve F04/F10 and native UI-state visibility rules, system-color High Contrast paths and OS-owned controls. See the [focus ownership inventory](architecture/INPUT_FOCUS_POLICY.md). Native hosted synthetic 100%/250% geometry is not proof of physical monitor or OS High Contrast switching; owner visual acceptance remains separate.

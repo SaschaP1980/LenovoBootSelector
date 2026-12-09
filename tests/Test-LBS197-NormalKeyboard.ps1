@@ -51,7 +51,7 @@ function Invoke-Lbs197Key($Row,[System.Windows.Forms.Keys]$Key) {
     [System.Windows.Forms.Application]::DoEvents()
 }
 # Paint the actual focused native Panel into an isolated GDI bitmap.
-# Sample inside the outline and the untouched interior (away from child labels).
+# Sample the four short silver marks, unframed midpoint and untouched interior.
 function Get-Lbs197RowPaintPixels($Row) {
     $bmp = [Drawing.Bitmap]::new([int]$Row.ClientSize.Width,[int]$Row.ClientSize.Height)
     $graphics = [Drawing.Graphics]::FromImage($bmp)
@@ -62,8 +62,15 @@ function Get-Lbs197RowPaintPixels($Row) {
         if (-not $paint) { throw 'Native row OnPaint unavailable.' }
         $args = [System.Windows.Forms.PaintEventArgs]::new($graphics,$Row.ClientRectangle)
         [void]$paint.Invoke($Row,[object[]]@($args))
+        $dpiScale=[Math]::Max(1.0,$graphics.DpiX/96.0)
+        $inset=[Math]::Max(2,[int][Math]::Round(3*$dpiScale))
+        $offset=[Math]::Max(2,[int][Math]::Round(4*$dpiScale))
+        $left=$inset+$offset;$right=$bmp.Width-1-$left
+        $top=$inset;$bottom=$bmp.Height-1-$inset
+        $corners=@($bmp.GetPixel($left,$top),$bmp.GetPixel($right,$top),$bmp.GetPixel($left,$bottom),$bmp.GetPixel($right,$bottom))
         return [pscustomobject]@{
-            Border = $bmp.GetPixel(3,[int]($Row.Height/2))
+            Corners = $corners
+            Midpoint = $bmp.GetPixel($inset,[int]($Row.Height/2))
             Interior = $bmp.GetPixel(10,[int]($Row.Height-10))
         }
     }
@@ -147,10 +154,12 @@ foreach ($scale in @(2.5,1.0)) {
             [bool]$method.Invoke($rows[0],[object[]]@([System.Windows.Forms.Keys]::Return)))
         Assert-Lbs197 "$scale starting row can take real keyboard focus" ($rows[0].Focus() -and $rows[0].Focused)
         $focusPixels = Get-Lbs197RowPaintPixels $rows[0]
-        Assert-Lbs197 "$scale focused outline is cool-neutral and not red" (
-            $focusPixels.Border.R -ge 120 -and
-            $focusPixels.Border.B -gt ($focusPixels.Border.R + 12) -and
-            $focusPixels.Border.G -ge $focusPixels.Border.R)
+        $silverCorners=@($focusPixels.Corners | Where-Object {
+            $_.R -ge 175 -and $_.G -ge $_.R -and $_.B -ge $_.G -and
+            ($_.B-$_.R) -le 12
+        })
+        Assert-Lbs197 "$scale focused row has four neutral silver corners without a continuous border" (
+            $silverCorners.Count -eq 4 -and $focusPixels.Midpoint.R -lt 100)
         Assert-Lbs197 "$scale focused row has subtle tint without modifying base background" (
             $focusPixels.Interior.R -gt $rows[0].BackColor.R -and
             $focusPixels.Interior.B -gt $rows[0].BackColor.B -and
@@ -216,8 +225,9 @@ foreach ($scale in @(2.5,1.0)) {
         [void]$armUp.Invoke($rows[0],[object[]]@(
             [System.Windows.Forms.KeyEventArgs]::new([System.Windows.Forms.Keys]::Return)))
         $unfocusedPixels = Get-Lbs197RowPaintPixels $rows[0]
-        Assert-Lbs197 "$scale unfocused row clears its border and tint" (
-            $unfocusedPixels.Border.ToArgb() -eq $rows[0].BackColor.ToArgb() -and
+        Assert-Lbs197 "$scale unfocused row clears its corners and tint" (
+            @($unfocusedPixels.Corners | Where-Object {$_.ToArgb() -ne $rows[0].BackColor.ToArgb()}).Count -eq 0 -and
+            $unfocusedPixels.Midpoint.ToArgb() -eq $rows[0].BackColor.ToArgb() -and
             $unfocusedPixels.Interior.ToArgb() -eq $rows[0].BackColor.ToArgb())
         Assert-Lbs197 "$scale moving focus cancels any armed selection" ($script:BootNextCalls -eq 3)
         Assert-Lbs197 "$scale focus elsewhere is not reported as entry focus" (
