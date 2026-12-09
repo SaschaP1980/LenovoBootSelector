@@ -52,19 +52,59 @@ function Write-Lbs200ChildDiagnostic([string]$Phase) {
         }
     }
 }
-function Wait-Lbs200([string]$Path,[string]$Phase) {
+function Read-Lbs200Message([string]$Path,[string]$Phase,[Diagnostics.Process]$Peer=$null,[int]$TimeoutMilliseconds=5000) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    while ($clock.ElapsedMilliseconds -lt 5000) {
-        if ($child -and $child.HasExited) {
-            Write-Lbs200ChildDiagnostic $Phase
-            throw "External WinForms test process exited before acknowledgement: $Phase"
+    $conflicts = 0
+    $lastHResult = 0
+    $name = [IO.Path]::GetFileName($Path)
+    while ($clock.ElapsedMilliseconds -lt $TimeoutMilliseconds) {
+        if ($Peer -and $Peer.HasExited) {
+            throw "External WinForms test process exited before acknowledgement: $Phase (file=$name, exit=$($Peer.ExitCode))"
         }
-        if ([IO.File]::Exists($Path)) { return [IO.File]::ReadAllText($Path) }
+        try {
+            # Published messages are immutable. Permit other read/write/delete-sharing handles.
+            $stream = [IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            try {
+                $reader = New-Object IO.StreamReader($stream)
+                try { $value = $reader.ReadToEnd() }
+                finally { $reader.Dispose() }
+            }
+            finally { $stream.Dispose() }
+            if ($clock.ElapsedMilliseconds -ge $TimeoutMilliseconds) {
+                throw "IPC read completed after deadline: $Phase (file=$name)"
+            }
+            if ($conflicts -gt 0) {
+                Write-Host "LBS200_IPC_READ_RECONCILED phase=$Phase file=$name conflicts=$conflicts elapsedMs=$($clock.ElapsedMilliseconds)"
+            }
+            return $value
+        }
+        catch {
+            $cause = $_.Exception
+            while ($cause.InnerException) { $cause = $cause.InnerException }
+            $lastHResult = $cause.HResult
+            $code = $lastHResult -band 65535
+            if ($cause -is [IO.FileNotFoundException] -and $code -eq 2) {
+                # Publication not yet visible.
+            }
+            elseif ($cause -is [IO.IOException] -and $code -in @(32,33)) {
+                # Only a transient sharing/lock violation is eligible for readback retry.
+                $conflicts++
+            }
+            else {
+                throw "IPC read failed: $Phase (file=$name, hresult=$lastHResult): $($cause.Message)"
+            }
+        }
         [System.Windows.Forms.Application]::DoEvents()
         Start-Sleep -Milliseconds 20
     }
-    Write-Lbs200ChildDiagnostic $Phase
-    throw "External WinForms test process did not acknowledge: $Phase"
+    throw "External WinForms test process did not acknowledge: $Phase (file=$name, conflicts=$conflicts, lastHResult=$lastHResult, elapsedMs=$($clock.ElapsedMilliseconds))"
+}
+function Wait-Lbs200([string]$Path,[string]$Phase) {
+    try { return (Read-Lbs200Message $Path $Phase $child) }
+    catch {
+        Write-Lbs200ChildDiagnostic $Phase
+        throw
+    }
 }
 $script:requestSeq = 0
 function Request-Lbs200([string]$Command,[string]$Phase) {
@@ -82,6 +122,77 @@ function Request-Lbs200([string]$Command,[string]$Phase) {
         Write-Lbs200ChildDiagnostic $Phase
         throw "External WinForms test process refused request: $Phase"
     }
+}
+function Test-Lbs200SharingRegression([string]$dir) {
+    $locked=Join-Path $dir 'sharing-probe'
+    Write-Lbs200Atomic $locked '1|True'
+    $locker=Join-Path $dir 'lock.ps1'
+@'
+param([string]$Path,[string]$Ready,[string]$Release)
+$ErrorActionPreference='Stop'
+$handle=[IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+try {
+    [IO.File]::WriteAllText($Ready,'locked')
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    while (-not [IO.File]::Exists($Release) -and $clock.ElapsedMilliseconds -lt 12000) {
+        Start-Sleep -Milliseconds 10
+    }
+}
+finally { $handle.Dispose() }
+'@ | Set-Content -LiteralPath $locker -Encoding UTF8
+    $ready=Join-Path $dir 'locked'
+    $release=Join-Path $dir 'release'
+    $lockProcess=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" "{1}" "{2}" "{3}"' -f $locker,$locked,$ready,$release) -PassThru -WindowStyle Hidden
+    try {
+        $clock=[Diagnostics.Stopwatch]::StartNew()
+        while (-not [IO.File]::Exists($ready) -and $clock.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 10 }
+        if (-not [IO.File]::Exists($ready) -or $lockProcess.HasExited) { throw 'Exclusive locker not established' }
+        try {
+            $null=[IO.File]::ReadAllText($locked)
+            throw 'Exclusive lock fixture failed: raw read succeeded'
+        }
+        catch {
+            $e=$_.Exception
+            while ($e.InnerException) { $e=$e.InnerException }
+            if ($e -isnot [IO.IOException] -or ($e.HResult -band 65535) -ne 32) { throw }
+            Write-Host "LBS322_SHARING_VIOLATION_CONFIRMED hresult=$($e.HResult)"
+        }
+        # A permanently locked read must fail within its independent short deadline.
+        $deadline = [Diagnostics.Stopwatch]::StartNew()
+        try {
+            $null = Read-Lbs200Message $locked 'persistent sharing fixture' $null 250
+            throw 'Locked message was accepted before release'
+        }
+        catch {
+            if ($_.Exception.Message -notlike '*did not acknowledge: persistent sharing fixture*conflicts=*lastHResult=-2147024864*') { throw }
+            if ($deadline.ElapsedMilliseconds -gt 5000) { throw 'Bounded IPC read deadline exceeded' }
+            Write-Host 'PASS LBS322 persistent sharing conflict fails closed'
+        }
+        # Timer releases the independent process only while the real wait pumps messages.
+        $timer=New-Object Windows.Forms.Timer
+        $timer.Interval=500
+        $timer.Add_Tick({ $timer.Stop(); [IO.File]::WriteAllText($release,'release') })
+        $timer.Start()
+        try {
+            $answer=Wait-Lbs200 $locked 'exclusive sharing fixture'
+            if ($answer -ne '1|True') { throw 'Wrong acknowledgement after release' }
+            Write-Host 'LBS322_LOCKED_ACK_RECOVERY=PASS'
+            Write-Host 'PASS LBS322 transient sharing conflict reconciled'
+        }
+        catch {
+            $e=$_.Exception
+            while ($e.InnerException) { $e=$e.InnerException }
+            Write-Host "LBS322_LOCKED_ACK_RECOVERY=RED type=$($e.GetType().FullName) hresult=$($e.HResult)"
+            throw
+        }
+        finally { $timer.Stop(); $timer.Dispose() }
+    }
+    finally {
+        [IO.File]::WriteAllText($release,'release')
+        if (-not $lockProcess.WaitForExit(3000)) { $lockProcess.Kill(); $lockProcess.WaitForExit() }
+        $lockProcess.Dispose()
+    }
+    
 }
 # Isolated negative protocol checks: no menu action or product writer is involved.
 if ($Lbs322ProtocolOnly) {
@@ -113,6 +224,7 @@ if ($Lbs322ProtocolOnly) {
             if ($_.Exception.Message -notlike '*refused request: refused fixture*') { throw }
         }
         Write-Host 'PASS LBS322 refused acknowledgement rejected'
+        Test-Lbs200SharingRegression $dir
         $child = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile -NonInteractive -Command "exit 7"' -PassThru -WindowStyle Hidden
         if (-not $child.WaitForExit(5000)) { throw 'Protocol child fixture did not exit' }
         try {
@@ -123,7 +235,7 @@ if ($Lbs322ProtocolOnly) {
             if ($_.Exception.Message -notlike '*exited before acknowledgement: exited fixture*') { throw }
         }
         Write-Host 'PASS LBS322 early child exit rejected'
-        Write-Host 'LBS322 NATIVE PROTOCOL TOTAL 4/4'
+        Write-Host 'LBS322 NATIVE PROTOCOL TOTAL 6/6'
     }
     finally {
         if ($child) {
@@ -186,6 +298,7 @@ function Write-Lbs200Atomic([string]$Path,[string]$Value) {
     [IO.File]::WriteAllText($temporary,$Value)
     [IO.File]::Move($temporary,$Path)
 }
+# LBS200_SHARED_READ_HELPER
 function Trace-Lbs200Child([string]$Message) {
     [IO.File]::AppendAllText((Join-Path $Dir 'child-trace'),([datetime]::UtcNow.ToString('o')+' '+$Message+[Environment]::NewLine))
 }
@@ -214,7 +327,7 @@ try {
         if ([IO.File]::Exists($grant) -or [IO.File]::Exists($switch)) {
             $command = if ([IO.File]::Exists($grant)) { 'grant' } else { 'switch' }
             $request = Join-Path $Dir ($command + '-' + $sequence)
-            if ([IO.File]::ReadAllText($request) -ne [string]$sequence) { throw 'Invalid request identity' }
+            if ((Read-Lbs200Message $request "$sequence $command request" $caller) -ne [string]$sequence) { throw 'Invalid request identity' }
             Trace-Lbs200Child "$sequence $command before foreground"
             if ($command -eq 'grant') {
                 $foreground = [Lbs200External]::SetForegroundWindow($a.Handle)
@@ -239,6 +352,9 @@ try {
 catch { Trace-Lbs200Child ("exception: " + $_.Exception.Message); throw }
 finally { $b.Dispose(); $a.Dispose(); $caller.Dispose() }
 '@
+# Embed the same implementation in the independently executed WinForms process.
+$sharedRead = 'function Read-Lbs200Message {' + [Environment]::NewLine + (Get-Command Read-Lbs200Message -CommandType Function).Definition + [Environment]::NewLine + '}'
+$childSource = $childSource.Replace('# LBS200_SHARED_READ_HELPER',$sharedRead)
 [IO.File]::WriteAllText($childFile,$childSource,(New-Object System.Text.UTF8Encoding($false)))
 $argsText = ('-NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File "{0}" "{1}" {2}' -f $childFile,$dir,$PID)
 $child = $null

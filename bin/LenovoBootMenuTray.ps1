@@ -6080,7 +6080,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.0.22'
+$script:AppVersion = '2.0.0.23'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()

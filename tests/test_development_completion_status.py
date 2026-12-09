@@ -153,6 +153,12 @@ else:
         text=(ROOT/"tests/Test-LBS200-TrayMenu.ps1").read_text(encoding="utf-8-sig")
         for marker in ("[Diagnostics.Stopwatch]::StartNew()", "HasExited", "LBS200_ACK_TIMEOUT", "LBS200_CHILD_EXIT", "LBS200_CHILD_TRACE", "Write-Lbs200Atomic", "LBS200 TRAY MENU TOTAL", "$script:checks -ne 26"):
             self.assertIn(marker,text)
+        self.assertIn("function Read-Lbs200Message(", text)
+        self.assertIn("Read-Lbs200Message $request", text)
+        self.assertIn("$childSource.Replace('# LBS200_SHARED_READ_HELPER',$sharedRead)", text)
+        self.assertIn("$code -in @(32,33)", text)
+        self.assertIn("LBS322 NATIVE PROTOCOL TOTAL 6/6", text)
+        self.assertIn("LBS322_LOCKED_ACK_RECOVERY=PASS", text)
         self.assertNotIn("AddSeconds(28)",text)
         self.assertNotIn("for ($i=0; $i -lt 100; $i++)",text)
 
