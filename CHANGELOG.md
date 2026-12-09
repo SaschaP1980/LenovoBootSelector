@@ -1,5 +1,10 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.2.1 - Harden release status readback (LBS-340)
+
+- Retry only temporarily missing release status contexts on a valid exact commit response, with a bounded six-read limit and two-second intervals. All eight release gates must succeed in one fresh response before activation; explicit failures, malformed responses and exhausted reads still block publication.
+- Retain deterministic regression coverage for missing, failed, malformed and conflicting status evidence. No functional product changes.
+
 ## v2.0.2.0 - Harmonize Boot Scenes configuration hierarchy (LBS-337)
 
 - Present default startup target, next startup target and power action as three equally weighted configuration groups, with two internal separators and one shared card geometry.
