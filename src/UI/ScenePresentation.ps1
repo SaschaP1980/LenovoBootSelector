@@ -843,10 +843,6 @@ function Paint-SceneEditorSymbol {
     $hoverFrame=$hot -and -not $Button.Checked -and -not $hc -and ([Windows.Forms.Control]::MouseButtons -band [Windows.Forms.MouseButtons]::Left) -eq 0
     [LenovoSceneChoiceSurface]::RoundRadioEdges($Graphics,$Button,$hoverFrame)
     Paint-SceneEditorGlyph -Icon ([string]$Button.Tag) -Graphics $Graphics -Size $Button.ClientSize -Ink $ink -GlyphFactor 1.0
-    if($Button.Focused -and $Button.Enabled){
-        $r=$Button.ClientRectangle;$r.Inflate(-3,-3)
-        [Windows.Forms.ControlPaint]::DrawFocusRectangle($Graphics,$r,$ink,$Button.BackColor)
-    }
 }
 
 function Paint-SceneEditorGlyph {
@@ -1129,6 +1125,19 @@ function New-SceneEditorForm {
     $name.Bounds=[Drawing.Rectangle]::new(8,5,340,20)
     if($Scene){$name.Text=$Scene.name}
     $nameField.Controls.Add($name)
+    # Native EDIT retains caret, selection, shortcuts and text ownership.
+    # The surrounding existing field owns only the normal-theme focus cue.
+    $nameField.Add_Paint({
+        param($sender,$eventArgs)
+        $edit=$sender.Controls['SceneNameInput']
+        if($edit -and $edit.Enabled -and $edit.Focused -and -not [Windows.Forms.SystemInformation]::HighContrast){
+            $scale=[single]($sender.Height/32.0)
+            $bounds=[LenovoFocusInk]::Inset($sender.ClientRectangle,$scale,2.0)
+            [LenovoFocusInk]::Draw($eventArgs.Graphics,$bounds,$scale,[LenovoFocusRole]::Neutral,$false,$edit.ForeColor,$sender.BackColor)
+        }
+    })
+    $name.Add_GotFocus({$this.Parent.Invalidate()})
+    $name.Add_LostFocus({$this.Parent.Invalidate()})
     $nameField.Add_Click({[void]$this.Controls['SceneNameInput'].Focus()})
     $body.Controls.Add($nameField)
     [void](Add-SceneEditorLabel $body 'SceneEditorSymbolLabel' (Get-LocalizedString -Key 'Scenes.Icon') $bold $primary 16 104 250 16)
@@ -1140,7 +1149,8 @@ function New-SceneEditorForm {
     $symbols=@();$i=0
     $initial=if($Scene){$Scene.icon}else{'none'}
     foreach($key in @('none','work','game','terminal','usb','tools','star')){
-        $radio=New-Object Windows.Forms.RadioButton
+        $radio=New-Object LenovoSceneFocusRadioButton
+        $radio.AlwaysShowFocusedCue=$true
         $radio.Name='SceneSymbol-'+$key;$radio.Tag=$key
         $radio.AccessibleName=Get-LocalizedString -Key ('Scenes.Icon.'+$key)
         $radio.Appearance=[Windows.Forms.Appearance]::Button
@@ -1185,7 +1195,7 @@ function New-SceneEditorForm {
     $powerButtons=@();$i=0
     $initialPower=if($Scene){$Scene.powerAction}else{'Restart'}
     foreach($key in @('Shutdown','Restart')){
-        $radio=New-Object Windows.Forms.RadioButton
+        $radio=New-Object LenovoSceneFocusRadioButton
         $radio.Name='ScenePower-'+$key;$radio.Tag=$key
         $radio.Text=Get-LocalizedString -Key ('Scenes.Power.'+$key)
         $radio.AccessibleName=$radio.Text;$radio.Font=$bold

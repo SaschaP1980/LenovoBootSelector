@@ -148,7 +148,7 @@ function Show-FatalMessage([string]$Message, [bool]$AllowRestart = $true) {
         $buttonBar.BackColor = [System.Drawing.Color]::FromArgb(31, 31, 31)
         $form.Controls.Add($buttonBar)
 
-        $closeButton = New-Object System.Windows.Forms.Button
+        $closeButton = if ('LenovoFocusButton' -as [type]) { New-Object LenovoFocusButton } else { New-Object System.Windows.Forms.Button }
         $closeButton.Text = Get-LocalizedStringCore -Key 'Common.Close' -Locale $locale
         $closeButton.Location = New-Object System.Drawing.Point(433, 16)
         $closeButton.Size = New-Object System.Drawing.Size(100, 32)
@@ -162,7 +162,7 @@ function Show-FatalMessage([string]$Message, [bool]$AllowRestart = $true) {
         $buttonBar.Controls.Add($closeButton)
         $form.CancelButton = $closeButton
 
-        $diagnosticButton = New-Object System.Windows.Forms.Button
+        $diagnosticButton = if ('LenovoFocusButton' -as [type]) { New-Object LenovoFocusButton } else { New-Object System.Windows.Forms.Button }
         $diagnosticButton.Text = Get-LocalizedStringCore -Key 'Startup.OpenDiagnostics' -Locale $locale
         $diagnosticButton.Location = New-Object System.Drawing.Point(279, 16)
         $diagnosticButton.Size = New-Object System.Drawing.Size(142, 32)
@@ -178,7 +178,7 @@ function Show-FatalMessage([string]$Message, [bool]$AllowRestart = $true) {
         Connect-StartupRecoveryActionHover -Button $diagnosticButton
         $buttonBar.Controls.Add($diagnosticButton)
 
-        $retryButton = New-Object System.Windows.Forms.Button
+        $retryButton = if ('LenovoFocusButton' -as [type]) { New-Object LenovoFocusButton } else { New-Object System.Windows.Forms.Button }
         $retryButton.Text = Get-LocalizedStringCore -Key 'Startup.Retry' -Locale $locale
         $retryButton.Location = New-Object System.Drawing.Point(125, 16)
         $retryButton.Size = New-Object System.Drawing.Size(142, 32)

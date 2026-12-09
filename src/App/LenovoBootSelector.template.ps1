@@ -503,9 +503,117 @@ public sealed class LenovoStatusIcon : Label
     }
 }
 
-// Native Button retains input, accessibility, DialogResult, default and focus
-// painting. Only pointer-owned appearance is changed and restored on exit.
-public sealed class LenovoActionButton : Button
+// LBS-310: paint-only keyboard cue roles. Existing controls retain their
+// native focus/admission policy, selection, hover, press and default state.
+public enum LenovoFocusRole { Neutral, Selected, Primary }
+public static class LenovoFocusInk
+{
+    public static Color Ink(LenovoFocusRole role) {
+        switch (role) {
+            case LenovoFocusRole.Selected: return Color.FromArgb(255,145,137);
+            case LenovoFocusRole.Primary: return Color.FromArgb(255,240,237);
+            default: return Color.FromArgb(195,202,208);
+        }
+    }
+    public static Rectangle Inset(Rectangle bounds, float scale, float units) {
+        int inset=Math.Max(1,(int)Math.Round(units*scale));
+        bounds.Inflate(-inset,-inset);
+        return bounds;
+    }
+    public static void Draw(Graphics g, Rectangle focus, float scale, LenovoFocusRole role,
+        bool highContrast, Color nativeForeground, Color nativeBackground) {
+        if (focus.Width<4 || focus.Height<4) return;
+        // The existing system-owned cue is not replaced in High Contrast.
+        if (highContrast) {
+            ControlPaint.DrawFocusRectangle(g,focus,nativeForeground,nativeBackground);
+            return;
+        }
+        float x=focus.Left,y=focus.Top,w=focus.Width-1,h=focus.Height-1;
+        float diameter=Math.Min(Math.Min(w,h),Math.Max(2f,4f*scale));
+        var state=g.Save();
+        try {
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var path=new GraphicsPath()) {
+                path.AddArc(x,y,diameter,diameter,180,90);
+                path.AddArc(x+w-diameter,y,diameter,diameter,270,90);
+                path.AddArc(x+w-diameter,y+h-diameter,diameter,diameter,0,90);
+                path.AddArc(x,y+h-diameter,diameter,diameter,90,90);
+                path.CloseFigure();
+                using(var pen=new Pen(Ink(role),Math.Max(1.5f,1.5f*scale)))
+                    g.DrawPath(pen,path);
+            }
+        } finally { g.Restore(state); }
+    }
+}
+
+// Normal flat native buttons retain ButtonBase input, accessibility and
+// default/pressed paint. Suppress only the old focus adornment during that
+// one base paint, never the control's actual focus or system UI-cue state.
+public class LenovoFocusButton : Button
+{
+    private bool paintingNativeBody;
+    protected override bool ShowFocusCues {
+        get { return !paintingNativeBody && base.ShowFocusCues; }
+    }
+    private bool UsesModernFocus {
+        get { return FlatStyle==FlatStyle.Flat && !SystemInformation.HighContrast; }
+    }
+    protected void PaintNativeBody(PaintEventArgs e) {
+        paintingNativeBody=UsesModernFocus;
+        try { base.OnPaint(e); }
+        finally { paintingNativeBody=false; }
+    }
+    protected void PaintModernFocus(PaintEventArgs e, LenovoFocusRole role) {
+        if (!UsesModernFocus || !Enabled || !Focused || !ShowFocusCues) return;
+        float scale=Math.Max(1f,e.Graphics.DpiX/96f);
+        LenovoFocusInk.Draw(e.Graphics,LenovoFocusInk.Inset(ClientRectangle,scale,3f),
+            scale,role,false,ForeColor,BackColor);
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        PaintNativeBody(e);
+        PaintModernFocus(e,LenovoFocusRole.Neutral);
+    }
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+    protected override void OnChangeUICues(UICuesEventArgs e) { base.OnChangeUICues(e); Invalidate(); }
+    protected override void OnSystemColorsChanged(EventArgs e) { base.OnSystemColorsChanged(e); Invalidate(); }
+}
+
+// Scene radio groups retain native exclusive checking and navigation. The
+// native Paint event draws existing symbol/selection/hover ink first; one
+// focus owner then overlays the inner perimeter in the normal dark theme.
+public sealed class LenovoSceneFocusRadioButton : RadioButton
+{
+    private bool paintingNativeBody;
+    public bool AlwaysShowFocusedCue { get; set; }
+    protected override bool ShowFocusCues {
+        get { return !paintingNativeBody && base.ShowFocusCues; }
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        bool hc=SystemInformation.HighContrast;
+        paintingNativeBody=!hc && FlatStyle==FlatStyle.Flat;
+        try { base.OnPaint(e); }
+        finally { paintingNativeBody=false; }
+        if(!Enabled || !Focused || (!AlwaysShowFocusedCue && !ShowFocusCues)) return;
+        // A symbol's historical always-visible focus is preserved even if
+        // the system hides ordinary native cues. Never duplicate a native
+        // High Contrast cue that was already painted by RadioButton.
+        if(hc && ShowFocusCues) return;
+        if(!hc && FlatStyle!=FlatStyle.Flat) return;
+        float scale=Math.Max(0.1f,Height/32f);
+        LenovoFocusInk.Draw(e.Graphics,LenovoFocusInk.Inset(ClientRectangle,scale,3f),scale,
+            Checked?LenovoFocusRole.Selected:LenovoFocusRole.Neutral,hc,
+            Checked?SystemColors.HighlightText:SystemColors.ControlText,
+            Checked?SystemColors.Highlight:SystemColors.Control);
+    }
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+    protected override void OnChangeUICues(UICuesEventArgs e) { base.OnChangeUICues(e); Invalidate(); }
+}
+
+// Native Button retains input, accessibility, DialogResult and default painting.
+// Pointer appearance and the normal-theme focus adornment are independent.
+public sealed class LenovoActionButton : LenovoFocusButton
 {
     public bool InlineAction { get; set; }
     public bool PreserveSelection { get; set; }
@@ -672,7 +780,7 @@ public sealed class LenovoActionButton : Button
         TextRenderer.DrawText(g,Text,Font,r,ink,flags);
     }
     protected override void OnPaint(PaintEventArgs e) {
-        base.OnPaint(e);
+        PaintNativeBody(e);
         if(!Enabled && FlatStyle==FlatStyle.Flat && !String.IsNullOrEmpty(Text) && Image==null && !DrawDropdownTriangle)
             PaintDisabledText(e.Graphics);
         DrawStatusFeedback(e.Graphics);
@@ -684,10 +792,13 @@ public sealed class LenovoActionButton : Button
             (owner==null || owner.AcceptButton!=this) &&
             (Control.MouseButtons & System.Windows.Forms.MouseButtons.Left)==0)
             LenovoSatinMaterial.DrawNeutralInnerEdge(e.Graphics,ClientRectangle,FlatAppearance.BorderColor,FlatAppearance.BorderSize);
-        if (!Enabled || !hovered || SystemInformation.HighContrast || keyPressed || mousePressed ||
-            (Control.MouseButtons & System.Windows.Forms.MouseButtons.Left) != 0) return;
-        if (InlineAction) LenovoInteractionPalette.DrawInlineUnderline(e.Graphics,ClientRectangle,Text,Font,TextAlign==ContentAlignment.MiddleLeft);
-        else LenovoInteractionPalette.DrawHoverFrame(e.Graphics,ClientRectangle,PreserveSelection ? 1 : 0);
+        if (Enabled && hovered && !SystemInformation.HighContrast && !keyPressed && !mousePressed &&
+            (Control.MouseButtons & System.Windows.Forms.MouseButtons.Left) == 0) {
+            if (InlineAction) LenovoInteractionPalette.DrawInlineUnderline(e.Graphics,ClientRectangle,Text,Font,TextAlign==ContentAlignment.MiddleLeft);
+            else LenovoInteractionPalette.DrawHoverFrame(e.Graphics,ClientRectangle,PreserveSelection ? 1 : 0);
+        }
+        PaintModernFocus(e,BackColor.ToArgb()==LenovoInteractionPalette.Active.ToArgb()?LenovoFocusRole.Primary:
+            PreserveSelection?LenovoFocusRole.Selected:LenovoFocusRole.Neutral);
     }
 }
 
@@ -703,24 +814,25 @@ public sealed class LenovoHoverGlyphLabel : Label
             LenovoInteractionPalette.DrawIconHalo(e.Graphics,ClientRectangle);
     }
 }
-public sealed class LenovoHoverGlyphButton : Button
+public sealed class LenovoHoverGlyphButton : LenovoFocusButton
 {
     protected override void OnPaint(PaintEventArgs e)
     {
-        base.OnPaint(e);
-        if (!Enabled || SystemInformation.HighContrast || ForeColor.ToArgb()!=LenovoInteractionPalette.Hover.ToArgb() ||
-            (Control.MouseButtons & System.Windows.Forms.MouseButtons.Left)!=0) return;
-        // The circular cue is inside the native focus perimeter.
-        LenovoInteractionPalette.DrawIconHalo(e.Graphics,ClientRectangle);
-        TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,ForeColor,
-            TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|
-            TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.PreserveGraphicsClipping);
+        PaintNativeBody(e);
+        if (Enabled && !SystemInformation.HighContrast && ForeColor.ToArgb()==LenovoInteractionPalette.Hover.ToArgb() &&
+            (Control.MouseButtons & System.Windows.Forms.MouseButtons.Left)==0) {
+            LenovoInteractionPalette.DrawIconHalo(e.Graphics,ClientRectangle);
+            TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,ForeColor,
+                TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|
+                TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.PreserveGraphicsClipping);
+        }
+        PaintModernFocus(e,LenovoFocusRole.Neutral);
     }
 }
 
 // LBS-283: only the shared auxiliary close button opts into optical ink
 // centering. Keep the existing font, native Button input and focus perimeter.
-public sealed class LenovoAuxiliaryCloseButton : Button
+public sealed class LenovoAuxiliaryCloseButton : LenovoFocusButton
 {
     public bool SuppressNativeFocusOutline { get; set; }
     private bool measured;
@@ -782,7 +894,7 @@ public sealed class LenovoAuxiliaryCloseButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         // The native Paint event updates the modal-owner suppression flag.
-        base.OnPaint(e);
+        PaintNativeBody(e);
         if (SystemInformation.HighContrast || ClientSize.Width<=0 ||
             ClientSize.Height<=0) return;
         Rectangle erase=ClientRectangle;
@@ -802,6 +914,7 @@ public sealed class LenovoAuxiliaryCloseButton : Button
         Rectangle textBounds=ClientRectangle;
         textBounds.Offset(GetGlyphOffset(e.Graphics));
         TextRenderer.DrawText(e.Graphics,Text,Font,textBounds,ForeColor,GlyphFlags);
+        if (!SuppressNativeFocusOutline) PaintModernFocus(e,LenovoFocusRole.Neutral);
     }
 }
 
@@ -1744,17 +1857,18 @@ public static class LenovoSettingsInk
         TextRenderer.DrawText(g,subtitle ?? "",subtitleFont,new Rectangle(bounds.X,top+h,bounds.Width,h),secondaryInk,flags);
     }
 
-    public static void DrawFocus(Graphics g, Rectangle bounds, Color fg, Color bg)
+    public static void DrawFocus(Graphics g, Rectangle bounds, Color fg, Color bg, bool selected)
     {
         bounds.Inflate(-Px(g.DpiX,3),-Px(g.DpiX,3));
-        if (bounds.Width > 0 && bounds.Height > 0) ControlPaint.DrawFocusRectangle(g,bounds,fg,bg);
+        LenovoFocusInk.Draw(g,bounds,Math.Max(1f,g.DpiX/96f),
+            selected?LenovoFocusRole.Selected:LenovoFocusRole.Neutral,SystemInformation.HighContrast,fg,bg);
     }
 }
 
 // LBS-252: the same glyph renderer and layout are used in every state.
 // Header icon ink is independent of native disabled text rendering.
 // Keep the native Button adapter, focus cues, and all input/admission semantics.
-public sealed class LenovoHeaderIconButton : Button
+public sealed class LenovoHeaderIconButton : LenovoFocusButton
 {
     public bool InfoIcon { get; set; }
     public bool OperationActive { get; set; }
@@ -1770,7 +1884,7 @@ public sealed class LenovoHeaderIconButton : Button
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        base.OnPaint(e);
+        PaintNativeBody(e);
         bool activeInfo = InfoIcon && ModalActive;
         bool active = activeInfo || OperationActive;
         Color ink = SystemInformation.HighContrast
@@ -1810,6 +1924,7 @@ public sealed class LenovoHeaderIconButton : Button
             }
         }
         finally { e.Graphics.Restore(saved); }
+        PaintModernFocus(e,LenovoFocusRole.Neutral);
     }
 }
 
@@ -1878,10 +1993,9 @@ public sealed class LenovoCustomizeButton : Button
         if (Enabled && hovering && !pressed && !SystemInformation.HighContrast)
             LenovoInteractionPalette.DrawInlineUnderline(e.Graphics,ClientRectangle,Text,Font);
         if (Enabled && Focused && ShowFocusCues) {
-            Rectangle focus = ClientRectangle;
-            focus.Inflate(-3,-3);
-            if (focus.Width > 0 && focus.Height > 0)
-                ControlPaint.DrawFocusRectangle(e.Graphics, focus, ink, bg);
+            float scale=Math.Max(1f,e.Graphics.DpiX/96f);
+            LenovoFocusInk.Draw(e.Graphics,LenovoFocusInk.Inset(ClientRectangle,scale,3f),scale,
+                LenovoFocusRole.Neutral,SystemInformation.HighContrast,ink,bg);
         }
     }
 }
@@ -1973,7 +2087,7 @@ public sealed class LenovoSettingsActionButton : Button
             if (Separator) using (Pen p = new Pen(hc ? SystemColors.ControlDark : Color.FromArgb(57,57,57),px))
                 g.DrawLine(p,LenovoSettingsInk.Px(dpi,44),Height-px,Math.Max(0,Width-LenovoSettingsInk.Px(dpi,12)),Height-px);
         }
-        if (Focused && ShowFocusCues) LenovoSettingsInk.DrawFocus(g,ClientRectangle,fg,bg);
+        if (Enabled && Focused && ShowFocusCues) LenovoSettingsInk.DrawFocus(g,ClientRectangle,fg,bg,LanguageSelected);
     }
 }
 
@@ -2048,7 +2162,7 @@ public sealed class LenovoSettingsToggle : CheckBox
         // The settings switch is the initial keyboard target even after a
         // mouse-open. Show its real focus immediately, without changing the
         // system's cue policy or the focus state of any other control.
-        if (Enabled && Focused) LenovoSettingsInk.DrawFocus(g,ClientRectangle,SystemColors.ControlText,bg);
+        if (Enabled && Focused) LenovoSettingsInk.DrawFocus(g,ClientRectangle,SystemColors.ControlText,bg,Checked);
     }
 }
 
@@ -2346,7 +2460,7 @@ public sealed class LenovoSceneNavigationTab : Button
         if(Focused && Enabled) {
             int vertical=Math.Max(2,(int)Math.Round(3*scale));
             var focus=new Rectangle(margin,vertical,Width-2*margin,Height-2*vertical);
-            if(focus.Width>0 && focus.Height>0) ControlPaint.DrawFocusRectangle(e.Graphics,focus,ink,surface);
+            LenovoFocusInk.Draw(e.Graphics,focus,scale,Selected?LenovoFocusRole.Selected:LenovoFocusRole.Neutral,hc,ink,surface);
         }
     }
 }
@@ -2447,8 +2561,8 @@ public sealed class LenovoSceneActionButton : Button
         TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(left+side+gap,0,textWidth,Height),ink,flags);
         if(Enabled && hot && !down) LenovoInteractionPalette.DrawHoverFrame(e.Graphics,ClientRectangle,0);
         if(Enabled && Focused) {
-            var focus=new Rectangle(3,3,Math.Max(1,Width-6),Math.Max(1,Height-6));
-            ControlPaint.DrawFocusRectangle(e.Graphics,focus,ink,surface);
+            LenovoFocusInk.Draw(e.Graphics,LenovoFocusInk.Inset(ClientRectangle,scale,3f),scale,
+                PrimaryAction?LenovoFocusRole.Primary:Emphasized?LenovoFocusRole.Selected:LenovoFocusRole.Neutral,hc,ink,surface);
         }
     }
 }
@@ -2830,7 +2944,7 @@ public sealed class LenovoSceneTargetSelector : Button
             (chosen ? SelectedSurface : hover ? LenovoInteractionPalette.ButtonHoverSurface(BackColor) : BackColor);
         Color ink=hc ? ((chosen || hover) ? SystemColors.HighlightText : SystemColors.WindowText) : PrimaryInk;
         Color secondary=hc ? ink : SecondaryInk;
-        Color border=hc?SystemColors.WindowText:(focus?Color.FromArgb(184,184,184):hover?LenovoInteractionPalette.Hover:Color.FromArgb(80,80,80));
+        Color border=hc?SystemColors.WindowText:(hover?LenovoInteractionPalette.Hover:Color.FromArgb(80,80,80));
         if(field && !hc) LenovoSceneChoiceSurface.PaintField(g,b,Parent==null?BackColor:Parent.BackColor,surface,border,Height/42f,Enabled && !hover && !focus && !pointerPress);
         else using (var brush=new SolidBrush(surface)) g.FillRectangle(brush,b);
         if (chosen) using (var brush=new SolidBrush(hc ? SystemColors.HighlightText : AccentColor))
@@ -2873,8 +2987,9 @@ public sealed class LenovoSceneTargetSelector : Button
             }
         }
         if (field || focus) {
-            if(!field || hc) using (var pen=new Pen(border)) g.DrawRectangle(pen,b.Left,b.Top,Math.Max(0,b.Width-1),Math.Max(0,b.Height-1));
-            if (focus) ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(b,-U(3),-U(3)),ink,surface);
+            if(hc) using (var pen=new Pen(border)) g.DrawRectangle(pen,b.Left,b.Top,Math.Max(0,b.Width-1),Math.Max(0,b.Height-1));
+            if (focus) LenovoFocusInk.Draw(g,Rectangle.Inflate(b,-U(3),-U(3)),Height/42f,
+                chosen?LenovoFocusRole.Selected:LenovoFocusRole.Neutral,hc,ink,surface);
         }
     }
     protected override void OnPaint(PaintEventArgs e)

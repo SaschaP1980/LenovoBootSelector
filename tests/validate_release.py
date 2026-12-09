@@ -600,7 +600,7 @@ def main():
     s.has('Header keeps boot refresh as first update-status branch',refresh_ui,"if ($active) {")
     s.has('LBS-17 header boot refresh text is localized',refresh_ui,"Get-LocalizedString -Key 'Header.Refreshing'")
     s.has('Header restores update state after refresh',refresh_ui,"elseif ($updateAvailable)")
-    s.has('LBS-14 header status uses focusable button control',popup_surface,'$headerSub = New-Object System.Windows.Forms.Button')
+    s.has('LBS-14 header status uses focusable button control',popup_surface,'$headerSub = New-Object LenovoFocusButton')
     s.has('LBS-14 header button documents native Enter/Space activation',popup_surface,'native Enter/Space activation')
     s.has('LBS-14 hover enters interactive visual state',popup_surface,'$script:HeaderStatusHovered = $true')
     s.has('LBS-14 hover leave clears interactive visual state',popup_surface,'$script:HeaderStatusHovered = $false')
@@ -670,7 +670,7 @@ def main():
     s.has('LBS-14 interactive header uses hand cursor',header_visual,'[System.Windows.Forms.Cursors]::Hand')
     s.has('LBS-14 interactive header participates in tab navigation',header_visual,'$script:HeaderStatusLabel.TabStop = $interactive')
     s.c('LBS-270 header native focus is independent of pointer hover',
-        '$headerSub = New-Object System.Windows.Forms.Button' in popup_surface and
+        '$headerSub = New-Object LenovoFocusButton' in popup_surface and
         '$headerSub.Add_Enter({ Update-HeaderStatusInteractionVisual })' in popup_surface and
         '$headerSub.Add_Leave({ Update-HeaderStatusInteractionVisual })' in popup_surface and
         '$highlight = ($interactive -and [bool]$script:HeaderStatusHovered)' in header_visual and

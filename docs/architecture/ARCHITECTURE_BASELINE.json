@@ -1,7 +1,7 @@
 {
-  "version": "2.0.4.0",
+  "version": "2.0.5.0",
   "runtime": {
-    "lines": 26331,
+    "lines": 26456,
     "functions": 703,
     "scriptReferences": 2838,
     "scriptVariables": 230,
@@ -28,12 +28,12 @@
   },
   "ui": {
     "files": 24,
-    "lines": 11804,
+    "lines": 11814,
     "functions": 327,
     "scriptReferences": 1614
   },
   "appTemplate": {
-    "lines": 4776,
+    "lines": 4891,
     "functions": 33,
     "scriptReferences": 566
   }
