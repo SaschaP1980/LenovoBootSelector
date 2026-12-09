@@ -150,3 +150,16 @@ Scene cards retain the original +22 material and rounded geometry, with edge bas
 The independently compiled shared tooltip owner uses warm graphite RGB 32/31/30 to 38/37/36, edge RGB 60/59/58, existing light ink and 9pt Segoe UI. Keep native measurement/placement, lifetime, existing popup/manual timings and native High Contrast fallback. Route the scene editor through the same owner with its actual native defaults (timing, animation, visibility and ampersands) captured rather than applying the main popup timing policy. Existing text registrations and disposal ownership remain unchanged.
 
 No layout, action semantics, focus policy, firmware or persistence change. Owner review remains separate; physical High Contrast/DPI appearance is not established by source changes alone.
+
+## LBS-310 — continuous keyboard focus (v2.0.5.0)
+
+The accepted Premium Satin v2.0.4.0 material is the visual baseline. Only the focus indicator changes: a thin continuous rounded inner perimeter, with the existing exterior selection/hover/pressed contours and surfaces preserved. The implementation uses the following concept-derived tokens for physical owner review:
+
+| Focus role | Ink |
+| --- | --- |
+| Neutral | #C3CAD0 |
+| Selected / checked | #FF9189 |
+| Primary red action | #FFF0ED |
+
+The shared renderer uses a 1.5 design-unit stroke (minimum 1.5 device pixels), a 3-unit nominal inset, and a 2-unit corner radius; the field container has its own existing geometry. The actual outline scales with the owning control's rendering scale. Focus does not recolor the underlying Satin material or change geometry, fonts, status roles or selection. Existing continuous row contours, alias underline and native caret are retained for their navigation and editing semantics. Keyboard focus visibility follows each existing input owner, including the F04 exception. System High Contrast keeps the existing system-color cue and OS-owned controls remain native. See the [focus ownership inventory](architecture/INPUT_FOCUS_POLICY.md). Physical owner acceptance of the implementation remains separate from automated native qualification.
+

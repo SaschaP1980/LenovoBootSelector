@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.5.0 - Modernize keyboard focus indicators (LBS-310)
+
+- Replace regular-theme dotted button and selector focus outlines with thin continuous rounded perimeters in neutral silver, warm selected and light primary roles. Preserve native focus, activation, selection, hover, pressed and disabled ownership.
+- Apply the same focus language to scene navigation, actions, radio choices, settings, header and auxiliary controls. Preserve the existing boot-row navigation contour, alias caret and underline, initial F04 focus policy, High Contrast and native recovery fallbacks.
+- Retain Premium Satin material, geometry, typography, boot intent, persistence and privilege boundaries. Native focused raster regression and physical owner visual acceptance are separate gates.
+
 ## v2.0.4.0 - Refine Premium Satin chrome and contours (LBS-343)
 
 - Harmonize graphite header and footer chrome, preserve red brand identity with contrast-adjusted title ink, and reduce the neutral scene-card, divider and idle Execute contours without changing geometry or interaction semantics.
