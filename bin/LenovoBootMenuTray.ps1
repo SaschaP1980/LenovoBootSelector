@@ -3604,42 +3604,94 @@ public sealed class LenovoStatusIcon : Label
 
 // LBS-310: paint-only keyboard cue roles. Existing controls retain their
 // native focus/admission policy, selection, hover, press and default state.
+// Adaptive Satin: one normal-theme ink, geometry selected by the real
+// paint owner. The role argument remains compatible with existing consumers.
 public enum LenovoFocusRole { Neutral, Selected, Primary }
+public enum LenovoFocusGeometry { Contour, Circle, Capsule, Tab, Corners, Underline, Brackets }
 public static class LenovoFocusInk
 {
-    public static Color Ink(LenovoFocusRole role) {
-        switch (role) {
-            case LenovoFocusRole.Selected: return Color.FromArgb(255,145,137);
-            case LenovoFocusRole.Primary: return Color.FromArgb(255,240,237);
-            default: return Color.FromArgb(195,202,208);
-        }
-    }
+    public static Color Ink(LenovoFocusRole role) { return Color.FromArgb(228,230,233); }
     public static Rectangle Inset(Rectangle bounds, float scale, float units) {
         int inset=Math.Max(1,(int)Math.Round(units*scale));
         bounds.Inflate(-inset,-inset);
         return bounds;
     }
+    public static Rectangle InlineBounds(Graphics g, Rectangle bounds, string text, Font font, bool leftAligned, float scale) {
+        int gap=Math.Max(2,(int)Math.Round(5f*scale));
+        int edge=Math.Max(1,(int)Math.Round(2f*scale));
+        int textWidth=Math.Min(Math.Max(1,bounds.Width-2*edge),TextRenderer.MeasureText(g,text??String.Empty,font,
+            new Size(32767,Math.Max(1,bounds.Height)),TextFormatFlags.SingleLine|TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix).Width);
+        int left=leftAligned?bounds.Left+edge:bounds.Left+(bounds.Width-textWidth)/2;
+        int x=Math.Max(bounds.Left+edge,left-gap);
+        int right=Math.Min(bounds.Right-edge,left+textWidth+gap);
+        int h=Math.Min(bounds.Height-2*edge,Math.Max(4,font.Height+edge));
+        return new Rectangle(x,bounds.Top+(bounds.Height-h)/2,Math.Max(1,right-x),Math.Max(1,h));
+    }
     public static void Draw(Graphics g, Rectangle focus, float scale, LenovoFocusRole role,
         bool highContrast, Color nativeForeground, Color nativeBackground) {
+        DrawGeometry(g,focus,scale,LenovoFocusGeometry.Contour,highContrast,nativeForeground,nativeBackground);
+    }
+    public static void DrawGeometry(Graphics g, Rectangle focus, float scale, LenovoFocusGeometry geometry,
+        bool highContrast, Color nativeForeground, Color nativeBackground) {
         if (focus.Width<4 || focus.Height<4) return;
-        // The existing system-owned cue is not replaced in High Contrast.
+        // High Contrast remains system-owned, irrespective of regular-theme geometry.
         if (highContrast) {
             ControlPaint.DrawFocusRectangle(g,focus,nativeForeground,nativeBackground);
             return;
         }
         float x=focus.Left,y=focus.Top,w=focus.Width-1,h=focus.Height-1;
-        float diameter=Math.Min(Math.Min(w,h),Math.Max(2f,4f*scale));
+        float right=x+w,bottom=y+h;
+        bool shortInk=geometry==LenovoFocusGeometry.Corners || geometry==LenovoFocusGeometry.Underline || geometry==LenovoFocusGeometry.Brackets;
         var state=g.Save();
         try {
             g.SmoothingMode=SmoothingMode.AntiAlias;
-            using(var path=new GraphicsPath()) {
-                path.AddArc(x,y,diameter,diameter,180,90);
-                path.AddArc(x+w-diameter,y,diameter,diameter,270,90);
-                path.AddArc(x+w-diameter,y+h-diameter,diameter,diameter,0,90);
-                path.AddArc(x,y+h-diameter,diameter,diameter,90,90);
-                path.CloseFigure();
-                using(var pen=new Pen(Ink(role),Math.Max(1.5f,1.5f*scale)))
-                    g.DrawPath(pen,path);
+            using(var pen=new Pen(Ink(LenovoFocusRole.Neutral),Math.Max(1.25f,(shortInk?1.5f:1.25f)*scale))) {
+                pen.StartCap=pen.EndCap=LineCap.Round;
+                pen.LineJoin=LineJoin.Round;
+                switch(geometry) {
+                    case LenovoFocusGeometry.Circle:
+                        float side=Math.Min(w,h);
+                        g.DrawEllipse(pen,x+(w-side)/2f,y+(h-side)/2f,side,side);
+                        break;
+                    case LenovoFocusGeometry.Tab:
+                        // Match the existing open curved tab contour; never stroke its seam.
+                        float extra=Math.Min(w/8f,3f*scale);
+                        float left=x+extra,end=right-extra;
+                        float shoulder=Math.Min((end-left)/4f,14f*scale);
+                        using(var path=new GraphicsPath()) {
+                            path.AddBezier(left,bottom,left+shoulder*.5f,bottom,left+shoulder*.5f,y,left+shoulder,y);
+                            path.AddLine(left+shoulder,y,end-shoulder,y);
+                            path.AddBezier(end-shoulder,y,end-shoulder*.5f,y,end-shoulder*.5f,bottom,end,bottom);
+                            g.DrawPath(pen,path);
+                        }
+                        break;
+                    case LenovoFocusGeometry.Corners:
+                        float a=Math.Min(w/5f,12f*scale),b=Math.Min(h/4f,7f*scale);
+                        g.DrawLines(pen,new PointF[]{new PointF(x,y+b),new PointF(x,y),new PointF(x+a,y)});
+                        g.DrawLines(pen,new PointF[]{new PointF(right-a,y),new PointF(right,y),new PointF(right,y+b)});
+                        g.DrawLines(pen,new PointF[]{new PointF(x,bottom-b),new PointF(x,bottom),new PointF(x+a,bottom)});
+                        g.DrawLines(pen,new PointF[]{new PointF(right-a,bottom),new PointF(right,bottom),new PointF(right,bottom-b)});
+                        break;
+                    case LenovoFocusGeometry.Underline:
+                        g.DrawLine(pen,x,bottom,right,bottom);
+                        break;
+                    case LenovoFocusGeometry.Brackets:
+                        float arm=Math.Min(w/8f,3f*scale);
+                        g.DrawLines(pen,new PointF[]{new PointF(x+arm,y),new PointF(x,y),new PointF(x,bottom),new PointF(x+arm,bottom)});
+                        g.DrawLines(pen,new PointF[]{new PointF(right-arm,y),new PointF(right,y),new PointF(right,bottom),new PointF(right-arm,bottom)});
+                        break;
+                    default:
+                        float diameter=geometry==LenovoFocusGeometry.Capsule?Math.Min(w,h):Math.Min(Math.Min(w,h),Math.Max(2f,4f*scale));
+                        using(var path=new GraphicsPath()) {
+                            path.AddArc(x,y,diameter,diameter,180,90);
+                            path.AddArc(right-diameter,y,diameter,diameter,270,90);
+                            path.AddArc(right-diameter,bottom-diameter,diameter,diameter,0,90);
+                            path.AddArc(x,bottom-diameter,diameter,diameter,90,90);
+                            path.CloseFigure();
+                            g.DrawPath(pen,path);
+                        }
+                        break;
+                }
             }
         } finally { g.Restore(state); }
     }
@@ -3650,6 +3702,7 @@ public static class LenovoFocusInk
 // one base paint, never the control's actual focus or system UI-cue state.
 public class LenovoFocusButton : Button
 {
+    public LenovoFocusGeometry FocusGeometry { get; set; }
     private bool paintingNativeBody;
     protected override bool ShowFocusCues {
         get { return !paintingNativeBody && base.ShowFocusCues; }
@@ -3663,10 +3716,15 @@ public class LenovoFocusButton : Button
         finally { paintingNativeBody=false; }
     }
     protected void PaintModernFocus(PaintEventArgs e, LenovoFocusRole role) {
+        PaintModernFocus(e,role,FocusGeometry);
+    }
+    protected void PaintModernFocus(PaintEventArgs e, LenovoFocusRole role, LenovoFocusGeometry geometry) {
         if (!UsesModernFocus || !Enabled || !Focused || !ShowFocusCues) return;
         float scale=Math.Max(1f,e.Graphics.DpiX/96f);
-        LenovoFocusInk.Draw(e.Graphics,LenovoFocusInk.Inset(ClientRectangle,scale,3f),
-            scale,role,false,ForeColor,BackColor);
+        Rectangle bounds=geometry==LenovoFocusGeometry.Brackets
+            ? LenovoFocusInk.InlineBounds(e.Graphics,ClientRectangle,Text,Font,TextAlign==ContentAlignment.MiddleLeft,scale)
+            : LenovoFocusInk.Inset(ClientRectangle,scale,3f);
+        LenovoFocusInk.DrawGeometry(e.Graphics,bounds,scale,geometry,false,ForeColor,BackColor);
     }
     protected override void OnPaint(PaintEventArgs e) {
         PaintNativeBody(e);
@@ -3685,6 +3743,7 @@ public sealed class LenovoSceneFocusRadioButton : RadioButton
 {
     private bool paintingNativeBody;
     public bool AlwaysShowFocusedCue { get; set; }
+    public LenovoFocusGeometry FocusGeometry { get; set; }
     protected override bool ShowFocusCues {
         get { return !paintingNativeBody && base.ShowFocusCues; }
     }
@@ -3700,8 +3759,8 @@ public sealed class LenovoSceneFocusRadioButton : RadioButton
         if(hc && ShowFocusCues) return;
         if(!hc && FlatStyle!=FlatStyle.Flat) return;
         float scale=Math.Max(0.1f,Height/32f);
-        LenovoFocusInk.Draw(e.Graphics,LenovoFocusInk.Inset(ClientRectangle,scale,3f),scale,
-            Checked?LenovoFocusRole.Selected:LenovoFocusRole.Neutral,hc,
+        LenovoFocusInk.DrawGeometry(e.Graphics,LenovoFocusInk.Inset(ClientRectangle,scale,3f),scale,
+            FocusGeometry,hc,
             Checked?SystemColors.HighlightText:SystemColors.ControlText,
             Checked?SystemColors.Highlight:SystemColors.Control);
     }
@@ -3896,8 +3955,7 @@ public sealed class LenovoActionButton : LenovoFocusButton
             if (InlineAction) LenovoInteractionPalette.DrawInlineUnderline(e.Graphics,ClientRectangle,Text,Font,TextAlign==ContentAlignment.MiddleLeft);
             else LenovoInteractionPalette.DrawHoverFrame(e.Graphics,ClientRectangle,PreserveSelection ? 1 : 0);
         }
-        PaintModernFocus(e,BackColor.ToArgb()==LenovoInteractionPalette.Active.ToArgb()?LenovoFocusRole.Primary:
-            PreserveSelection?LenovoFocusRole.Selected:LenovoFocusRole.Neutral);
+        PaintModernFocus(e,LenovoFocusRole.Neutral,InlineAction?LenovoFocusGeometry.Brackets:FocusGeometry);
     }
 }
 
@@ -3925,7 +3983,7 @@ public sealed class LenovoHoverGlyphButton : LenovoFocusButton
                 TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|
                 TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.PreserveGraphicsClipping);
         }
-        PaintModernFocus(e,LenovoFocusRole.Neutral);
+        PaintModernFocus(e,LenovoFocusRole.Neutral,LenovoFocusGeometry.Circle);
     }
 }
 
@@ -4013,7 +4071,7 @@ public sealed class LenovoAuxiliaryCloseButton : LenovoFocusButton
         Rectangle textBounds=ClientRectangle;
         textBounds.Offset(GetGlyphOffset(e.Graphics));
         TextRenderer.DrawText(e.Graphics,Text,Font,textBounds,ForeColor,GlyphFlags);
-        if (!SuppressNativeFocusOutline) PaintModernFocus(e,LenovoFocusRole.Neutral);
+        if (!SuppressNativeFocusOutline) PaintModernFocus(e,LenovoFocusRole.Neutral,LenovoFocusGeometry.Circle);
     }
 }
 
@@ -4956,11 +5014,11 @@ public static class LenovoSettingsInk
         TextRenderer.DrawText(g,subtitle ?? "",subtitleFont,new Rectangle(bounds.X,top+h,bounds.Width,h),secondaryInk,flags);
     }
 
-    public static void DrawFocus(Graphics g, Rectangle bounds, Color fg, Color bg, bool selected)
+    public static void DrawFocus(Graphics g, Rectangle bounds, Color fg, Color bg, LenovoFocusGeometry geometry)
     {
         bounds.Inflate(-Px(g.DpiX,3),-Px(g.DpiX,3));
-        LenovoFocusInk.Draw(g,bounds,Math.Max(1f,g.DpiX/96f),
-            selected?LenovoFocusRole.Selected:LenovoFocusRole.Neutral,SystemInformation.HighContrast,fg,bg);
+        LenovoFocusInk.DrawGeometry(g,bounds,Math.Max(1f,g.DpiX/96f),
+            geometry,SystemInformation.HighContrast,fg,bg);
     }
 }
 
@@ -5023,7 +5081,7 @@ public sealed class LenovoHeaderIconButton : LenovoFocusButton
             }
         }
         finally { e.Graphics.Restore(saved); }
-        PaintModernFocus(e,LenovoFocusRole.Neutral);
+        PaintModernFocus(e,LenovoFocusRole.Neutral,LenovoFocusGeometry.Circle);
     }
 }
 
@@ -5093,8 +5151,10 @@ public sealed class LenovoCustomizeButton : Button
             LenovoInteractionPalette.DrawInlineUnderline(e.Graphics,ClientRectangle,Text,Font);
         if (Enabled && Focused && ShowFocusCues) {
             float scale=Math.Max(1f,e.Graphics.DpiX/96f);
-            LenovoFocusInk.Draw(e.Graphics,LenovoFocusInk.Inset(ClientRectangle,scale,3f),scale,
-                LenovoFocusRole.Neutral,SystemInformation.HighContrast,ink,bg);
+            bool hc=SystemInformation.HighContrast;
+            Rectangle focus=hc?LenovoFocusInk.Inset(ClientRectangle,scale,3f):
+                LenovoFocusInk.InlineBounds(e.Graphics,ClientRectangle,Text,Font,false,scale);
+            LenovoFocusInk.DrawGeometry(e.Graphics,focus,scale,LenovoFocusGeometry.Brackets,hc,ink,bg);
         }
     }
 }
@@ -5186,7 +5246,7 @@ public sealed class LenovoSettingsActionButton : Button
             if (Separator) using (Pen p = new Pen(hc ? SystemColors.ControlDark : Color.FromArgb(57,57,57),px))
                 g.DrawLine(p,LenovoSettingsInk.Px(dpi,44),Height-px,Math.Max(0,Width-LenovoSettingsInk.Px(dpi,12)),Height-px);
         }
-        if (Enabled && Focused && ShowFocusCues) LenovoSettingsInk.DrawFocus(g,ClientRectangle,fg,bg,LanguageSelected);
+        if (Enabled && Focused && ShowFocusCues) LenovoSettingsInk.DrawFocus(g,ClientRectangle,fg,bg,language?LenovoFocusGeometry.Contour:LenovoFocusGeometry.Corners);
     }
 }
 
@@ -5257,11 +5317,17 @@ public sealed class LenovoSettingsToggle : CheckBox
             int pad=LenovoSettingsInk.Px(g.DpiX,3), d=Math.Max(1,h-2*pad);
             using (Brush brush=new SolidBrush(hc ? SystemColors.ControlText : Enabled ? Color.White : Color.FromArgb(155,155,155)))
                 g.FillEllipse(brush,Checked ? r.Right-pad-d : r.Left+pad,r.Top+pad,d,d);
+            if(!hc && Enabled && Focused) {
+                Rectangle focus=r;
+                focus.Inflate(LenovoSettingsInk.Px(g.DpiX,3),LenovoSettingsInk.Px(g.DpiX,3));
+                focus.Intersect(LenovoFocusInk.Inset(ClientRectangle,Math.Max(1f,g.DpiX/96f),1f));
+                LenovoFocusInk.DrawGeometry(g,focus,Math.Max(1f,g.DpiX/96f),LenovoFocusGeometry.Capsule,false,SystemColors.ControlText,bg);
+            }
         }
         // The settings switch is the initial keyboard target even after a
         // mouse-open. Show its real focus immediately, without changing the
         // system's cue policy or the focus state of any other control.
-        if (Enabled && Focused) LenovoSettingsInk.DrawFocus(g,ClientRectangle,SystemColors.ControlText,bg,Checked);
+        if (hc && Enabled && Focused) LenovoSettingsInk.DrawFocus(g,ClientRectangle,SystemColors.ControlText,bg,LenovoFocusGeometry.Contour);
     }
 }
 
@@ -5558,8 +5624,9 @@ public sealed class LenovoSceneNavigationTab : Button
         }
         if(Focused && Enabled) {
             int vertical=Math.Max(2,(int)Math.Round(3*scale));
-            var focus=new Rectangle(margin,vertical,Width-2*margin,Height-2*vertical);
-            LenovoFocusInk.Draw(e.Graphics,focus,scale,Selected?LenovoFocusRole.Selected:LenovoFocusRole.Neutral,hc,ink,surface);
+            var focus=hc?new Rectangle(margin,vertical,Width-2*margin,Height-2*vertical):
+                LenovoFocusInk.Inset(ClientRectangle,scale,3f);
+            LenovoFocusInk.DrawGeometry(e.Graphics,focus,scale,LenovoFocusGeometry.Tab,hc,ink,surface);
         }
     }
 }
@@ -5660,8 +5727,8 @@ public sealed class LenovoSceneActionButton : Button
         TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(left+side+gap,0,textWidth,Height),ink,flags);
         if(Enabled && hot && !down) LenovoInteractionPalette.DrawHoverFrame(e.Graphics,ClientRectangle,0);
         if(Enabled && Focused) {
-            LenovoFocusInk.Draw(e.Graphics,LenovoFocusInk.Inset(ClientRectangle,scale,3f),scale,
-                PrimaryAction?LenovoFocusRole.Primary:Emphasized?LenovoFocusRole.Selected:LenovoFocusRole.Neutral,hc,ink,surface);
+            LenovoFocusInk.DrawGeometry(e.Graphics,LenovoFocusInk.Inset(ClientRectangle,scale,3f),scale,
+                LenovoFocusGeometry.Contour,hc,ink,surface);
         }
     }
 }
@@ -6087,8 +6154,8 @@ public sealed class LenovoSceneTargetSelector : Button
         }
         if (field || focus) {
             if(hc) using (var pen=new Pen(border)) g.DrawRectangle(pen,b.Left,b.Top,Math.Max(0,b.Width-1),Math.Max(0,b.Height-1));
-            if (focus) LenovoFocusInk.Draw(g,Rectangle.Inflate(b,-U(3),-U(3)),Height/42f,
-                chosen?LenovoFocusRole.Selected:LenovoFocusRole.Neutral,hc,ink,surface);
+            if (focus) LenovoFocusInk.DrawGeometry(g,Rectangle.Inflate(b,-U(3),-U(3)),Height/42f,
+                field?LenovoFocusGeometry.Contour:LenovoFocusGeometry.Corners,hc,ink,surface);
         }
     }
     protected override void OnPaint(PaintEventArgs e)
@@ -6446,7 +6513,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.5.0'
+$script:AppVersion = '2.0.6.0'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -19644,7 +19711,7 @@ function Add-BootEntryAliasEditor {
 
     # v0.2.30: keep the expanded alias editor, but render it as a
     # flat edit line rather than a full focus rectangle. Only the
-    # bottom rule turns Lenovo-red while the TextBox has focus.
+    # bottom rule turns Satin Silver while the TextBox has focus.
     $editorFrame = New-Object System.Windows.Forms.Panel
     $editorFrame.Name = 'AliasEditorFrame'
     $editorFrame.Location = New-Object Drawing.Point(58, 32)
@@ -19672,8 +19739,22 @@ function Add-BootEntryAliasEditor {
     $aliasUnderline.Name = 'AliasEditorUnderline'
     $aliasUnderline.Location = New-Object Drawing.Point(0, 25)
     $aliasUnderline.Size = New-Object Drawing.Size(318, 1)
-    $aliasUnderline.BackColor = [Drawing.Color]::FromArgb(72,72,72)
+    $aliasUnderline.BackColor = if ([Windows.Forms.SystemInformation]::HighContrast) { [Drawing.SystemColors]::ControlDark } else { [Drawing.Color]::FromArgb(72,72,72) }
     $editorFrame.Controls.Add($aliasUnderline)
+    # Keep the existing child geometry. The parent supplies the extra optical
+    # thickness above its one-design-pixel rule while the native edit has focus.
+    $editorFrame.Add_Paint({
+        param($sender,$eventArgs)
+        $edit=$sender.Controls['AliasEditor'];$line=$sender.Controls['AliasEditorUnderline']
+        if($edit -and $line -and $edit.Focused -and $edit.Enabled -and -not [Windows.Forms.SystemInformation]::HighContrast){
+            $scale=[Math]::Max(1.0,$sender.Height/27.0)
+            $extra=[Math]::Max(0,[int][Math]::Round(1.5*$scale)-$line.Height)
+            if($extra -gt 0){
+                $brush=[Drawing.SolidBrush]::new([LenovoFocusInk]::Ink([LenovoFocusRole]::Neutral))
+                try{$eventArgs.Graphics.FillRectangle($brush,$line.Left,$line.Top-$extra,$line.Width,$extra)}finally{$brush.Dispose()}
+            }
+        }
+    })
 
 
     $clearAlias = New-Object LenovoHoverGlyphButton
@@ -19751,7 +19832,7 @@ function Add-BootEntryAliasEditor {
         param($sender,$eventArgs)
         try {
             $line = $sender.Parent.Controls.Find('AliasEditorUnderline', $false) | Select-Object -First 1
-            if ($line) { $line.BackColor = $script:ColorAccent }
+            if ($line) { $line.BackColor = if ([Windows.Forms.SystemInformation]::HighContrast) { [Drawing.SystemColors]::Highlight } else { [LenovoFocusInk]::Ink([LenovoFocusRole]::Neutral) }; $sender.Parent.Invalidate() }
         } catch { }
     })
     $aliasEditor.Add_Leave({
@@ -19759,7 +19840,7 @@ function Add-BootEntryAliasEditor {
         Hide-ManageAliasFieldTooltip -Owner $sender
         try {
             $line = $sender.Parent.Controls.Find('AliasEditorUnderline', $false) | Select-Object -First 1
-            if ($line) { $line.BackColor = [Drawing.Color]::FromArgb(72,72,72) }
+            if ($line) { $line.BackColor = if ([Windows.Forms.SystemInformation]::HighContrast) { [Drawing.SystemColors]::ControlDark } else { [Drawing.Color]::FromArgb(72,72,72) }; $sender.Parent.Invalidate() }
         } catch { }
     })
     $aliasEditor.Add_TextChanged({
@@ -20358,6 +20439,9 @@ using System.Windows.Forms;
 
 public sealed class LenovoNormalBootKeyboardRow : Panel
 {
+    // This owner also compiles in isolated row-only native tests. Production
+    // initialization binds the shared application focus ink below.
+    public static Color FocusInk = Color.FromArgb(228,230,233);
     public bool ManageKeyboardMode { get; set; }
     public bool ManageSpaceArmed { get; set; }
     private bool keyboardCue = true;
@@ -20477,47 +20561,59 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        if (!KeyboardCueVisible) return;
+        if (!KeyboardCueVisible || !Enabled) return;
         Rectangle r = ClientRectangle;
         r.Inflate(-3, -3);
-        if (r.Width > 0 && r.Height > 0)
-        {
-            using (Brush tint = new SolidBrush(Color.FromArgb(18, 180, 196, 214))) e.Graphics.FillRectangle(tint, r);
-            using (Pen p = new Pen(Color.FromArgb(181, 196, 212), 1.5f)) {
-                if (!ManageMoveUp && !ManageMoveDown) {
-                    e.Graphics.DrawRectangle(p, r);
-                } else {
-                    // Continuous outline; the arrow tips and wings stay inside
-                    // the existing free top/bottom margins, above/below labels.
-                    float scale = Height / 60f;
-                    float cx = (r.Left + r.Right) / 2f;
-                    float half = Math.Min(r.Width / 6f, Math.Max(4f, 7f * scale));
-                    float top = ManageMoveUp ? Math.Max(r.Top, (float)Math.Floor(5f * scale)) : r.Top;
-                    float bottom = ManageMoveDown ? Math.Min(r.Bottom, Height - (float)Math.Floor(5f * scale)) : r.Bottom;
-                    var outline = new System.Collections.Generic.List<PointF>();
-                    outline.Add(new PointF(r.Left, top));
-                    if (ManageMoveUp) {
-                        outline.Add(new PointF(cx-half, top));
-                        outline.Add(new PointF(cx, 1f));
-                        outline.Add(new PointF(cx+half, top));
-                    }
-                    outline.Add(new PointF(r.Right, top));
-                    outline.Add(new PointF(r.Right, bottom));
-                    if (ManageMoveDown) {
-                        outline.Add(new PointF(cx+half, bottom));
-                        outline.Add(new PointF(cx, Height-2f));
-                        outline.Add(new PointF(cx-half, bottom));
-                    }
-                    outline.Add(new PointF(r.Left, bottom));
-                    outline.Add(new PointF(r.Left, top));
-                    e.Graphics.DrawLines(p, outline.ToArray());
+        if (r.Width <= 0 || r.Height <= 0) return;
+        bool hc=SystemInformation.HighContrast;
+        if(!hc) using (Brush tint = new SolidBrush(Color.FromArgb(18,180,196,214))) e.Graphics.FillRectangle(tint,r);
+        float scale=Math.Max(1f,e.Graphics.DpiX/96f);
+        Rectangle cue=ClientRectangle;
+        int inset=Math.Max(2,(int)Math.Round(3f*scale));
+        cue.Inflate(-inset,-inset);
+        if(cue.Width<4 || cue.Height<4) return;
+        float x=cue.Left,y=cue.Top,right=cue.Right-1,bottom=cue.Bottom-1;
+        float a=Math.Min((cue.Width-1)/5f,12f*scale),b=Math.Min((cue.Height-1)/4f,7f*scale);
+        var saved=e.Graphics.Save();
+        try {
+            if(hc) ControlPaint.DrawFocusRectangle(e.Graphics,cue,SystemColors.WindowText,BackColor);
+            e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using(Pen p=new Pen(hc?SystemColors.WindowText:FocusInk,Math.Max(1.5f,1.5f*scale))) {
+                p.StartCap=p.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+                p.LineJoin=System.Drawing.Drawing2D.LineJoin.Round;
+                if(!hc) {
+                    e.Graphics.DrawLines(p,new PointF[]{new PointF(x,y+b),new PointF(x,y),new PointF(x+a,y)});
+                    e.Graphics.DrawLines(p,new PointF[]{new PointF(right-a,y),new PointF(right,y),new PointF(right,y+b)});
+                    e.Graphics.DrawLines(p,new PointF[]{new PointF(x,bottom-b),new PointF(x,bottom),new PointF(x+a,bottom)});
+                    e.Graphics.DrawLines(p,new PointF[]{new PointF(right-a,bottom),new PointF(right,bottom),new PointF(right,bottom-b)});
+                }
+                // Existing directional affordances retain their actual direction
+                // admission and tip coordinates; they no longer join a full frame.
+                // Preserve the established crisp directional tip raster. Corners
+                // remain antialiased; the independent arrows retain legacy joins.
+                e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.None;
+                p.StartCap=System.Drawing.Drawing2D.LineCap.Flat;
+                p.EndCap=System.Drawing.Drawing2D.LineCap.Flat;
+                p.LineJoin=System.Drawing.Drawing2D.LineJoin.Miter;
+                float rowScale=Height/60f,cx=(cue.Left+cue.Right)/2f;
+                float half=Math.Min(cue.Width/6f,Math.Max(4f,7f*rowScale));
+                if(ManageMoveUp) {
+                    float top=Math.Max(cue.Top,(float)Math.Floor(5f*rowScale));
+                    e.Graphics.DrawLines(p,new PointF[]{new PointF(cx-half,top),new PointF(cx,1f),new PointF(cx+half,top)});
+                }
+                if(ManageMoveDown) {
+                    float low=Math.Min(cue.Bottom,Height-(float)Math.Floor(5f*rowScale));
+                    e.Graphics.DrawLines(p,new PointF[]{new PointF(cx+half,low),new PointF(cx,Height-2f),new PointF(cx-half,low)});
                 }
             }
-        }
+        } finally { e.Graphics.Restore(saved); }
     }
 }
 '@
     Add-Type -ReferencedAssemblies @('System.Windows.Forms','System.Drawing') -TypeDefinition $keyboardSource -ErrorAction Stop
+    if ('LenovoFocusInk' -as [type]) {
+        [LenovoNormalBootKeyboardRow]::FocusInk = [LenovoFocusInk]::Ink([LenovoFocusRole]::Neutral)
+    }
 }
 
 # One pointer focus owner for custom keyboard rows and native controls. No
@@ -21659,6 +21755,7 @@ function Add-PopupHeaderSection {
     # LBS-14: a real flat Button keeps the status visually label-like while
     # providing native Enter/Space activation and keyboard focus semantics.
     $headerSub = New-Object LenovoFocusButton
+    $headerSub.FocusGeometry = [LenovoFocusGeometry]::Brackets
     $headerSub.Text = ''
     $headerSub.Font = New-Object Drawing.Font('Segoe UI', 9.0, [Drawing.FontStyle]::Regular)
     $headerSub.ForeColor = $script:ColorSecondary
@@ -23333,6 +23430,7 @@ function New-SceneCard {
         foreach($op in @('Edit','Duplicate','Delete')){
             $button=New-SceneUiButton -Text '' -X ($groupLeft+($buttonWidth+$gap)*$i) -Y 152 -Width $buttonWidth -Height $buttonWidth
             $button.Name='SceneAction-'+$op
+            $button.FocusGeometry=[LenovoFocusGeometry]::Circle
             $button.BackColor=$card.BackColor
             $button.ForeColor=if($hc){[Drawing.SystemColors]::ControlText}else{[LenovoInteractionPalette]::Normal}
             $button.FlatAppearance.BorderSize=0
@@ -23928,7 +24026,7 @@ function New-SceneEditorForm {
         if($edit -and $edit.Enabled -and $edit.Focused -and -not [Windows.Forms.SystemInformation]::HighContrast){
             $scale=[single]($sender.Height/32.0)
             $bounds=[LenovoFocusInk]::Inset($sender.ClientRectangle,$scale,2.0)
-            [LenovoFocusInk]::Draw($eventArgs.Graphics,$bounds,$scale,[LenovoFocusRole]::Neutral,$false,$edit.ForeColor,$sender.BackColor)
+            [LenovoFocusInk]::DrawGeometry($eventArgs.Graphics,$bounds,$scale,[LenovoFocusGeometry]::Underline,$false,$edit.ForeColor,$sender.BackColor)
         }
     })
     $name.Add_GotFocus({$this.Parent.Invalidate()})
@@ -23946,6 +24044,7 @@ function New-SceneEditorForm {
     foreach($key in @('none','work','game','terminal','usb','tools','star')){
         $radio=New-Object LenovoSceneFocusRadioButton
         $radio.AlwaysShowFocusedCue=$true
+        $radio.FocusGeometry=[LenovoFocusGeometry]::Circle
         $radio.Name='SceneSymbol-'+$key;$radio.Tag=$key
         $radio.AccessibleName=Get-LocalizedString -Key ('Scenes.Icon.'+$key)
         $radio.Appearance=[Windows.Forms.Appearance]::Button

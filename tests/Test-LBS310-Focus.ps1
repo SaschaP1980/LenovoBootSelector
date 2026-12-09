@@ -132,7 +132,39 @@ function Get-RelativeLuminance([Drawing.Color]$Color){
     }
     return 0.2126*$v[0]+0.7152*$v[1]+0.0722*$v[2]
 }
-function Get-RoleFocusCoverage($Idle,$Focused,[Drawing.Color]$Ink,[double]$Scale){
+function Test-SatinInk([Drawing.Color]$Pixel,[Drawing.Color]$Ink){
+    return ([Math]::Abs([int]$Pixel.R-$Ink.R) -le 8 -and [Math]::Abs([int]$Pixel.G-$Ink.G) -le 8 -and [Math]::Abs([int]$Pixel.B-$Ink.B) -le 8)
+}
+function Get-RingFocusCoverage($Idle,$Focused,[Drawing.Color]$Ink){
+    # Curved 1.25px strokes are partially composited. Count only pixels
+    # attributable to silver over the captured idle background, with actual
+    # 3:1 contrast, and require a near-exact core in addition to all quadrants.
+    $hits=@(0,0,0,0);$min=100.0;$core=0
+    $cx=($Focused.Width-1)/2.0;$cy=($Focused.Height-1)/2.0
+    for($y=2;$y -lt $Focused.Height-2;$y++){
+        for($x=2;$x -lt $Focused.Width-2;$x++){
+            $p=$Focused.GetPixel($x,$y);$q=$Idle.GetPixel($x,$y)
+            if(($p.G-$q.G) -lt 35 -or ($Ink.G-$q.G) -le 0){continue}
+            $alpha=($p.G-$q.G)/[double]($Ink.G-$q.G)
+            if($alpha -lt 0.5 -or $alpha -gt 1.05){continue}
+            if([Math]::Abs($p.R-($q.R+$alpha*($Ink.R-$q.R))) -gt 8 -or [Math]::Abs($p.B-($q.B+$alpha*($Ink.B-$q.B))) -gt 8){continue}
+            $a=Get-RelativeLuminance $p;$b=Get-RelativeLuminance $q
+            $contrast=([Math]::Max($a,$b)+0.05)/([Math]::Min($a,$b)+0.05)
+            if($contrast -lt 3.0){continue}
+            $index=2*[int]($y -gt $cy)+[int]($x -gt $cx)
+            $hits[$index]++
+            if(Test-SatinInk $p $Ink){$core++}
+            $min=[Math]::Min($min,$contrast)
+        }
+    }
+    $minimum=if(($hits|Measure-Object -Minimum).Minimum -gt 0 -and $core -gt 0){1.0}else{0.0}
+    $maximum=if(($hits|Measure-Object -Maximum).Maximum -gt 0){1.0}else{0.0}
+    return [pscustomobject]@{Minimum=$minimum;Maximum=$maximum;Contrast=if($maximum -gt 0){$min}else{0.0};Edges=($hits -join ',');Core=$core}
+}
+function Get-RoleFocusCoverage($Idle,$Focused,[Drawing.Color]$Ink,[double]$Scale,$Control){
+    if($Control -is [LenovoHeaderIconButton] -or $Control -is [LenovoSettingsToggle]){
+        return Get-RingFocusCoverage $Idle $Focused $Ink
+    }
     $ratios=@();$contrasts=@()
     foreach($side in @('top','bottom','left','right')){
         $horizontal=$side -in @('top','bottom')
@@ -147,7 +179,7 @@ function Get-RoleFocusCoverage($Idle,$Focused,[Drawing.Color]$Ink,[double]$Scale
                 $x=if($horizontal){$i}else{$fixed}
                 $y=if($horizontal){$fixed}else{$i}
                 $p=$Focused.GetPixel($x,$y);$q=$Idle.GetPixel($x,$y)
-                if($p.ToArgb() -eq $Ink.ToArgb() -and $p.ToArgb() -ne $q.ToArgb()){
+                if((Test-SatinInk $p $Ink) -and -not (Test-SatinInk $q $Ink) -and ($p.G-$q.G) -ge 35){
                     $hit++
                     $a=Get-RelativeLuminance $p;$b=Get-RelativeLuminance $q
                     $min=[Math]::Min($min,([Math]::Max($a,$b)+0.05)/([Math]::Min($a,$b)+0.05))
@@ -185,7 +217,7 @@ function Set-FocusCueState($Form,[bool]$Visible){
 foreach($scale in @(1.0,2.5)){
     $form=[Windows.Forms.Form]::new()
     $form.StartPosition='Manual';$form.Location=[Drawing.Point]::new(20,20)
-    $form.ClientSize=[Drawing.Size]::new([int](250*$scale),[int](240*$scale))
+    $form.ClientSize=[Drawing.Size]::new([int](250*$scale),[int](252*$scale))
     $form.BackColor=[Drawing.Color]::FromArgb(31,31,31)
     $form.TopMost=$true;$form.ShowInTaskbar=$false
     $font=[Drawing.Font]::new('Segoe UI',[single]10)
@@ -216,7 +248,9 @@ foreach($scale in @(1.0,2.5)){
                 $c.FlatAppearance.MouseOverBackColor=[Drawing.Color]::FromArgb(41,41,41)
             }
             $c.Text=if($i -lt 3){'Test action'}else{''}
-            $c.Bounds=[Drawing.Rectangle]::new([int](8*$scale),[int]((32+40*$i)*$scale),[int](220*$scale),[int](32*$scale))
+            $w=if($i -eq 3){34}elseif($i -eq 4){64}else{220}
+            $h=if($i -eq 3){34}elseif($i -eq 4){52}else{32}
+            $c.Bounds=[Drawing.Rectangle]::new([int](8*$scale),[int]((32+40*$i)*$scale),[int]($w*$scale),[int]($h*$scale))
             $form.Controls.Add($c)
         }
         $form.Show();$form.Activate();[Windows.Forms.Application]::DoEvents()
@@ -230,15 +264,15 @@ foreach($scale in @(1.0,2.5)){
                 [void]$c.Focus();Set-FocusCueState $form $true
                 $focused=Get-FocusRaster $c $true
                 try{
-                    $coverage=Get-RoleFocusCoverage $idle $focused $ink $scale
+                    $coverage=Get-RoleFocusCoverage $idle $focused $ink $scale $c
                     $cueProp=[Windows.Forms.Control].GetProperty('ShowFocusCues',[Reflection.BindingFlags]'Instance,NonPublic')
                     Write-Host "LBS310 OWNER RASTER scale=$scale control=$($c.Name) edges=$($coverage.Edges) contrast=$($coverage.Contrast) cue=$($cueProp.GetValue($c,$null))"
-                    Assert-Focus "$scale/$($c.Name) continuous native perimeter with actual contrast" ($coverage.Minimum -ge 0.9 -and $coverage.Contrast -ge 3.0 -and $cueProp.GetValue($c,$null))
+                    Assert-Focus "$scale/$($c.Name) native shape-specific cue with actual contrast" ($coverage.Minimum -ge 0.9 -and $coverage.Contrast -ge 3.0 -and $cueProp.GetValue($c,$null))
                 }finally{$focused.Dispose()}
                 Set-FocusCueState $form $false
                 $hidden=Get-FocusRaster $c $true
                 try{
-                    $coverage=Get-RoleFocusCoverage $idle $hidden $ink $scale
+                    $coverage=Get-RoleFocusCoverage $idle $hidden $ink $scale $c
                     $expected=$c -is [LenovoSettingsToggle]
                     $visible=if($expected){$coverage.Minimum -ge 0.9 -and $coverage.Contrast -ge 3.0}else{$coverage.Maximum -eq 0}
                     Write-Host "LBS310 OWNER HIDDEN scale=$scale control=$($c.Name) edges=$($coverage.Edges) cue=$($cueProp.GetValue($c,$null)) stockCue=$($cueProp.GetValue($sink,$null))"
@@ -255,9 +289,9 @@ foreach($scale in @(1.0,2.5)){
                     [void]$c.Focus();Set-FocusCueState $form $true
                     $both=Get-FocusRaster $c $true
                     try{
-                        $coverage=Get-RoleFocusCoverage $hover $both $ink $scale
+                        $coverage=Get-RoleFocusCoverage $hover $both $ink $scale $c
                         Write-Host "LBS310 OWNER HOVER scale=$scale control=$($c.Name) edges=$($coverage.Edges) contrast=$($coverage.Contrast)"
-                        Assert-Focus "$scale/$($c.Name) independent pointer hover and focus role" ($coverage.Minimum -ge 0.9 -and $coverage.Contrast -ge 3.0)
+                        Assert-Focus "$scale/$($c.Name) independent pointer hover and Satin Silver focus" ($coverage.Minimum -ge 0.9 -and $coverage.Contrast -ge 3.0)
                     }finally{$both.Dispose()}
                 }finally{$hover.Dispose()}
                 [Windows.Forms.Cursor]::Position=$form.PointToScreen([Drawing.Point]::new([int](245*$scale),[int](10*$scale)))

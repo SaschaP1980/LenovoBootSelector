@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.6.0 - Refine keyboard focus with Adaptive Satin (LBS-310)
+
+- Use a single Satin Silver focus ink and control-shaped indicators: circular glyphs, switch capsules, curved tab edges, row corners, framed actions and selectors, text-field underlines and inline brackets.
+- Preserve Premium Satin material, semantic colors, existing hover and selection, native focus and caret, contextual reorder cues, activation, modal restoration, High Contrast and native recovery fallbacks.
+- Qualify actual native controls, focus/hover contrast, contextual geometry and real switch screen capture without changing layout, boot intent, persistence or privilege boundaries. Physical owner acceptance remains separate.
+
 ## v2.0.5.0 - Modernize keyboard focus indicators (LBS-310)
 
 - Replace regular-theme dotted button and selector focus outlines with thin continuous rounded perimeters in neutral silver, warm selected and light primary roles. Preserve native focus, activation, selection, hover, pressed and disabled ownership.

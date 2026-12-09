@@ -571,8 +571,20 @@ try {
         $cg=$Control.CreateGraphics()
         try {
             $p=[LenovoSettingsInk]::Px($cg.DpiX,3)
-            $x0=$p; $y0=$p; $x1=$bm.Width-$p-1; $y1=$bm.Height-$p-1
-            if ($x1-$x0 -lt 5 -or $y1-$y0 -lt 5) { throw 'LBS260 insufficient screen geometry for unchanged perimeter threshold' }
+            $hc=[Windows.Forms.SystemInformation]::HighContrast
+            if($hc){
+                $x0=$p;$y0=$p;$x1=$bm.Width-$p-1;$y1=$bm.Height-$p-1
+            }else{
+                # Independent measurement of the actual centered toggle track;
+                # the focus capsule is outside the track, not at host corners.
+                $tw=[Math]::Min($bm.Width-4,[LenovoSettingsInk]::Px($cg.DpiX,38))
+                $th=[Math]::Min($bm.Height-4,[LenovoSettingsInk]::Px($cg.DpiX,22))
+                $x0=[Math]::Max(1,[int][Math]::Floor(($bm.Width-$tw)/2)-$p)
+                $y0=[Math]::Max(1,[int][Math]::Floor(($bm.Height-$th)/2)-$p)
+                $x1=[Math]::Min($bm.Width-2,[int][Math]::Floor(($bm.Width-$tw)/2)+$tw+$p-1)
+                $y1=[Math]::Min($bm.Height-2,[int][Math]::Floor(($bm.Height-$th)/2)+$th+$p-1)
+            }
+            if ($x1-$x0 -lt 5 -or $y1-$y0 -lt 5) { throw 'LBS260 insufficient screen geometry for shape-specific focus threshold' }
             $points=@([Drawing.Point]::new(1,1),[Drawing.Point]::new($bm.Width-2,1),[Drawing.Point]::new(1,$bm.Height-2),[Drawing.Point]::new($bm.Width-2,$bm.Height-2),[Drawing.Point]::new([int]($bm.Width/2),[int]($bm.Height/2)))
             $hitsBefore=@(foreach ($point in $points) { [Lbs229Native]::Hit(($bounds.X+$point.X),($bounds.Y+$point.Y)) })
             $g.CopyFromScreen($bounds.Location,[Drawing.Point]::Empty,$Control.ClientSize)
@@ -589,13 +601,31 @@ try {
             $surfaceValid=($bg -in $expectedColors) -and (@($corners | Where-Object { $_ -ne $bg }).Count -eq 0)
             $hitValid=@(($hitsBefore+$hitsAfter) | Where-Object { $_ -ne $Control.Handle }).Count -eq 0
             $top=0;$bottom=0;$left=0;$right=0
-            for ($x=$x0+1;$x -lt $x1;$x++) {
-                if ($bm.GetPixel($x,$y0).ToArgb() -ne $bg) { $top++ }
-                if ($bm.GetPixel($x,$y1).ToArgb() -ne $bg) { $bottom++ }
-            }
-            for ($y=$y0+1;$y -lt $y1;$y++) {
-                if ($bm.GetPixel($x0,$y).ToArgb() -ne $bg) { $left++ }
-                if ($bm.GetPixel($x1,$y).ToArgb() -ne $bg) { $right++ }
+            if($hc){
+                for ($x=$x0+1;$x -lt $x1;$x++) {
+                    if ($bm.GetPixel($x,$y0).ToArgb() -ne $bg) { $top++ }
+                    if ($bm.GetPixel($x,$y1).ToArgb() -ne $bg) { $bottom++ }
+                }
+                for ($y=$y0+1;$y -lt $y1;$y++) {
+                    if ($bm.GetPixel($x0,$y).ToArgb() -ne $bg) { $left++ }
+                    if ($bm.GetPixel($x1,$y).ToArgb() -ne $bg) { $right++ }
+                }
+            }else{
+                $cx=($x0+$x1)/2.0;$cy=($y0+$y1)/2.0
+                $dx=[Math]::Max(2,[int](($x1-$x0)/4));$dy=[Math]::Max(2,[int](($y1-$y0)/5))
+                $tol=[Math]::Max(1,[int][Math]::Round($cg.DpiX/96.0))
+                # Only silver-family pixels in narrow exterior cardinal bands
+                # qualify, not the red track, white thumb or host background.
+                for($y=[Math]::Max(0,$y0-$tol);$y -le [Math]::Min($bm.Height-1,$y1+$tol);$y++){
+                    for($x=[Math]::Max(0,$x0-$tol);$x -le [Math]::Min($bm.Width-1,$x1+$tol);$x++){
+                        $pixel=$bm.GetPixel($x,$y)
+                        if($pixel.R -lt 175 -or $pixel.G -lt 177 -or $pixel.B -lt 179 -or [Math]::Abs([int]$pixel.B-$pixel.R) -gt 12){continue}
+                        if([Math]::Abs($x-$cx) -le $dx -and [Math]::Abs($y-$y0) -le $tol){$top++}
+                        if([Math]::Abs($x-$cx) -le $dx -and [Math]::Abs($y-$y1) -le $tol){$bottom++}
+                        if([Math]::Abs($y-$cy) -le $dy -and [Math]::Abs($x-$x0) -le $tol){$left++}
+                        if([Math]::Abs($y-$cy) -le $dy -and [Math]::Abs($x-$x1) -le $tol){$right++}
+                    }
+                }
             }
             $present=$top -ge 4 -and $bottom -ge 4 -and $left -ge 4 -and $right -ge 4
             $valid=$surfaceValid -and $hitValid
