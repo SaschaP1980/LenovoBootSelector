@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.2.0 - Harmonize Boot Scenes configuration hierarchy (LBS-337)
+
+- Present default startup target, next startup target and power action as three equally weighted configuration groups, with two internal separators and one shared card geometry.
+- Use a neutral circled equals glyph for explicit Keep Unchanged intent; retain category dots for actual boot targets and the existing power glyphs as passive configuration indicators.
+- Extend native scene coverage for localization, DPI, High Contrast, saved and draft cards, and passive power indicators. Preserve storage, execution, firmware and privilege boundaries.
+
 ## v2.0.1.0 - Refine main-view tabs and navigation glyphs (LBS-325)
 
 - Render genuine curved main-view tabs with an open active content edge, a thin red boundary, neutral inactive contour and native interaction states.
