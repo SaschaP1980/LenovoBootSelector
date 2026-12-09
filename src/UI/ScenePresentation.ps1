@@ -58,24 +58,8 @@ function New-SceneEmptyStateGlyph {
     $glyph.BackColor=$script:ColorBackground
     $glyph.Add_Paint({
         param($sender,$eventArgs)
-        $g=$eventArgs.Graphics
-        $saved=$g.Save()
         $color=if ([Windows.Forms.SystemInformation]::HighContrast) {[Drawing.SystemColors]::ControlText} else {$script:ColorSecondary}
-        $pen=[Drawing.Pen]::new($color,[single]2)
-        try {
-            $scale=[single]([Math]::Min($sender.ClientSize.Width,$sender.ClientSize.Height)/36.0)
-            $g.TranslateTransform([single](($sender.ClientSize.Width-36*$scale)/2),[single](($sender.ClientSize.Height-36*$scale)/2))
-            $g.ScaleTransform($scale,$scale)
-            $g.SmoothingMode=[Drawing.Drawing2D.SmoothingMode]::AntiAlias
-            foreach($y in @(5,21)) {
-                foreach($x in @(5,21)) {
-                    $g.DrawEllipse($pen,[single]$x,[single]$y,[single]10,[single]10)
-                }
-            }
-        } finally {
-            $pen.Dispose()
-            $g.Restore($saved)
-        }
+        [LenovoMainViewGlyph]::Draw($eventArgs.Graphics,$true,$sender.ClientRectangle,$color)
     })
     return $glyph
 }
@@ -357,6 +341,16 @@ function Update-SceneMainViewLayout {
     $manage=[bool]$script:IsManageEntriesMode
     $scenes=(-not $manage -and $script:ActiveMainView -ceq 'BootScenes')
     $tabs.Visible=-not $manage
+    # Allocate the rounded physical width once; independent 195-unit rounding
+    # can otherwise make the two children one pixel wider than their parent.
+    $leftWidth=[int][Math]::Round($tabs.ClientSize.Width/2.0)
+    $sceneTab=$tabs.Controls['MainView-BootScenes'];$targetTab=$tabs.Controls['MainView-BootTargets']
+    if($sceneTab -and $targetTab -and $leftWidth -gt 0 -and $tabs.ClientSize.Width -gt $leftWidth){
+        $leftBounds=[Drawing.Rectangle]::new(0,0,$leftWidth,$tabs.ClientSize.Height)
+        $rightBounds=[Drawing.Rectangle]::new($leftWidth,0,($tabs.ClientSize.Width-$leftWidth),$tabs.ClientSize.Height)
+        if($sceneTab.Bounds -ne $leftBounds){$sceneTab.Bounds=$leftBounds}
+        if($targetTab.Bounds -ne $rightBounds){$targetTab.Bounds=$rightBounds}
+    }
     $locked=($script:RestartVerification -or $script:BootNextPendingGuid -or $script:DefaultTargetChangePending -or (Test-MaintenanceBusy))
     foreach ($button in $tabs.Controls) {
         $selected=([string]$button.Tag -ceq $script:ActiveMainView)
@@ -1403,6 +1397,7 @@ function New-StartupViewTrayMenu {
     $root=New-Object Windows.Forms.ToolStripMenuItem
     $root.Name='StartupViewMenu'
     $root.DropDown=New-Object LenovoDropDownMenu
+    $root.DropDown.Name='LenovoStartupViewDropDown'
     $root.DropDown.TargetWidth=220
     Initialize-LenovoMenuAppearance -Menu $root.DropDown
     $root.Add_DropDownOpening({Initialize-LenovoMenuAppearance -Menu $this.DropDown;Update-StartupViewMenuState})
@@ -1410,7 +1405,7 @@ function New-StartupViewTrayMenu {
     foreach($policy in @('BootScenes','BootTargets')){
         $item=New-Object Windows.Forms.ToolStripMenuItem
         $item.Name='StartupView.'+$policy;$item.Tag=$policy
-        $item.Padding=New-LenovoSubmenuActionPadding
+        $item.Padding=[Windows.Forms.Padding]::new(34,4,32,4)
         $item.Add_Click({param($sender,$eventArgs) Set-StartupViewFromUi -Policy $sender.Tag})
         if($policy -ceq 'BootScenes'){$script:StartupScenesMenuItem=$item}else{$script:StartupTargetsMenuItem=$item}
         [void]$root.DropDownItems.Add($item)

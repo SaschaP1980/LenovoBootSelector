@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.1.0 - Refine main-view tabs and navigation glyphs (LBS-325)
+
+- Render genuine curved main-view tabs with an open active content edge, a thin red boundary, neutral inactive contour and native interaction states.
+- Share rounded scene tiles and a three-row dot-and-line target glyph across main tabs, the scene Empty State, startup settings and the scoped tray submenu. Preserve startup policies, scene and boot actions, accessibility and privilege boundaries.
+- Partition the physical tab width without a gap or overlap at fractional DPI and qualify the updated native rendering and input contracts.
+
 ## v2.0.0.24 - Qualify the complete autonomous release process (LBS-322)
 
 - Increase the release version only to qualify the complete autonomous Work-Path, including native test communication, exact qualification status and durable terminal release observation. No functional or release-authority changes.

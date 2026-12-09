@@ -4202,12 +4202,21 @@ public sealed class LenovoMenuRenderer : ToolStripProfessionalRenderer
         // multiply 9pt fonts: render typographic points on the target HDC.
         Rectangle row = FullRowBounds(owner, e.Item);
         Rectangle text;
+        bool startupScenes;
+        bool startupGlyph=LenovoMainViewGlyph.TryGetStartupView(e.Item,out startupScenes);
         if (LenovoLocaleFlags.GetLocale(e.Item) != null)
         {
             // Preserve the full language label and dedicated, DPI-scaled flag.
             text = LenovoLocaleFlags.GetTextBounds(e.Item, row, e.Graphics.DpiX);
             // LBS-117: language labels expose their expanded text rectangle.
             e.TextRectangle = text;
+        }
+        else if (startupGlyph)
+        {
+            float scale=Math.Max(1f,e.Graphics.DpiX/96f);
+            int left=row.Left+Ui(34,scale), right=row.Right-Ui(32,scale);
+            text=new Rectangle(left,row.Top,Math.Max(0,right-left),row.Height);
+            e.TextRectangle=text;
         }
         else
         {
@@ -4231,6 +4240,12 @@ public sealed class LenovoMenuRenderer : ToolStripProfessionalRenderer
                 format.Trimming = StringTrimming.EllipsisCharacter;
                 format.HotkeyPrefix = System.Drawing.Text.HotkeyPrefix.Show;
                 Font font = e.TextFont ?? e.Item.Font;
+                if(startupGlyph) {
+                    float scale=Math.Max(1f,e.Graphics.DpiX/96f);
+                    int side=Ui(16,scale);
+                    var glyphBounds=new Rectangle(row.Left+Ui(10,scale),row.Top+(row.Height-side)/2,side,side);
+                    LenovoMainViewGlyph.Draw(e.Graphics,startupScenes,glyphBounds,((SolidBrush)brush).Color);
+                }
                 e.Graphics.DrawString(e.Text ?? String.Empty, font, brush, text, format);
             }
         }
@@ -5138,26 +5153,118 @@ public static class LenovoSceneCardStyle
 }
 // Native Button keeps activation, tab focus and keyboard dispatch. The
 // visual navigation surface is independent of action-button hover framing.
+// LBS-325: one square, monochrome vector geometry for all main-view consumers.
 public static class LenovoMainViewGlyph
 {
+    public static bool TryGetStartupView(ToolStripItem item, out bool scenes)
+    {
+        scenes=false;
+        if (item==null || item.Owner==null || item.Owner.Name!="LenovoStartupViewDropDown") return false;
+        if (item.Name=="StartupView.BootScenes") { scenes=true; return true; }
+        return item.Name=="StartupView.BootTargets";
+    }
+
     public static void Draw(Graphics g, bool scenes, Rectangle bounds, Color ink)
     {
-        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+        float side=Math.Min(bounds.Width,bounds.Height);
+        if (side<=0) return;
+        var saved=g.Save();
+        try {
+            g.SetClip(bounds,CombineMode.Intersect);
+            g.TranslateTransform(bounds.Left+(bounds.Width-side)/2f,bounds.Top+(bounds.Height-side)/2f);
+            g.ScaleTransform(side/16f,side/16f);
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var pen=new Pen(ink,1.3f)) {
+                pen.StartCap=pen.EndCap=LineCap.Round;
+                pen.LineJoin=LineJoin.Round;
+                if(scenes) {
+                    for(int y=0;y<2;y++) for(int x=0;x<2;x++) {
+                        float left=1.5f+x*7.5f, top=1.5f+y*7.5f, size=5.5f, diameter=2.4f;
+                        using(var tile=new GraphicsPath()) {
+                            tile.AddArc(left,top,diameter,diameter,180,90);
+                            tile.AddArc(left+size-diameter,top,diameter,diameter,270,90);
+                            tile.AddArc(left+size-diameter,top+size-diameter,diameter,diameter,0,90);
+                            tile.AddArc(left,top+size-diameter,diameter,diameter,90,90);
+                            tile.CloseFigure();
+                            g.DrawPath(pen,tile);
+                        }
+                    }
+                } else {
+                    using(var dot=new SolidBrush(ink))
+                        for(int i=0;i<3;i++) {
+                            float y=3f+5f*i;
+                            g.FillEllipse(dot,1.1f,y-1.1f,2.2f,2.2f);
+                            g.DrawLine(pen,5.5f,y,14.4f,y);
+                        }
+                }
+            }
+        } finally { g.Restore(saved); }
+    }
+}
+
+// Paint only: native Button owns all hit testing, focus, selection and activation.
+public static class LenovoMainViewTabStyle
+{
+    public static Color Surface(Color content, bool selected, bool enabled, bool hot, bool pressed, bool hc)
+    {
+        if (selected) return hc ? SystemColors.Window : content;
+        if (hc) return enabled && (hot||pressed) ? SystemColors.ControlLight : SystemColors.Control;
+        Color idle=Color.FromArgb(25,25,25);
+        if (!enabled) return idle;
+        return pressed ? Color.FromArgb(42,42,42) : hot ? LenovoInteractionPalette.Tint(idle) : idle;
+    }
+
+    public static Color Ink(Color normal, bool selected, bool enabled, bool hot, bool pressed, bool hc)
+    {
+        if (hc) return !enabled ? SystemColors.GrayText : selected ? SystemColors.WindowText : SystemColors.ControlText;
+        if (!enabled) return LenovoInteractionPalette.Disabled;
+        if (pressed) return LenovoInteractionPalette.Normal;
+        return hot ? LenovoInteractionPalette.Hover : normal;
+    }
+
+    public static void DrawSurface(Graphics g, Rectangle bounds, Color content, bool selected,
+                                   bool enabled, bool hot, bool pressed, bool hc)
+    {
+        if(bounds.Width<4 || bounds.Height<4) return;
+        float scale=Math.Max(0.1f,bounds.Height/28f);
+        int line=Math.Max(1,(int)Math.Round(scale));
+        float w=bounds.Width,h=bounds.Height,top=line/2f,bottom=h-line/2f;
+        float shoulder=Math.Min(w/4f,14f*scale);
+        Color boundary=hc?SystemColors.Highlight:LenovoInteractionPalette.Active;
+        Color neutral=hc?SystemColors.ControlDark:Color.FromArgb(82,82,82);
+        Color backdrop=hc?SystemColors.Control:Color.FromArgb(25,25,25);
+        Color surface=Surface(content,selected,enabled,hot,pressed,hc);
         var saved=g.Save();
         try {
             g.TranslateTransform(bounds.Left,bounds.Top);
-            g.ScaleTransform(bounds.Width/16f,bounds.Height/16f);
+            g.SetClip(new Rectangle(0,0,bounds.Width,bounds.Height),CombineMode.Intersect);
+            using(var background=new SolidBrush(backdrop)) g.FillRectangle(background,0,0,w,h);
             g.SmoothingMode=SmoothingMode.AntiAlias;
-            using(var pen=new Pen(ink,1.3f)) {
-                if(scenes) {
-                    for(int y=0;y<2;y++) for(int x=0;x<2;x++)
-                        g.DrawRectangle(pen,1+x*8,1+y*8,6,6);
-                } else {
-                    g.DrawRectangle(pen,1,2,14,12);
-                    g.DrawLine(pen,1,9,15,9);
-                    g.DrawLine(pen,4,11.5f,6,11.5f);
-                    g.DrawLine(pen,10,11.5f,12,11.5f);
+            using(var contour=new GraphicsPath())
+            using(var fill=new SolidBrush(surface))
+            using(var pen=new Pen(selected?boundary:neutral,line)) {
+                contour.StartFigure();
+                contour.AddBezier(0,bottom,shoulder*0.50f,bottom,shoulder*0.50f,top,shoulder,top);
+                contour.AddLine(shoulder,top,w-shoulder,top);
+                contour.AddBezier(w-shoulder,top,w-shoulder*0.50f,top,w-shoulder*0.50f,bottom,w,bottom);
+                // Fill closes the path; its stroke is deliberately open at the content edge.
+                g.FillPath(fill,contour);
+                if(selected) {
+                    // Fill the final device-pixel row explicitly to avoid a translucent seam.
+                    g.SmoothingMode=SmoothingMode.None;
+                    g.FillRectangle(fill,0,h-line,w,line);
+                    g.SmoothingMode=SmoothingMode.AntiAlias;
                 }
+                g.DrawPath(pen,contour);
+                // Keep the straight top edge device-pixel crisp; only the
+                // curved shoulders require antialiasing.
+                g.SmoothingMode=SmoothingMode.None;
+                using(var topInk=new SolidBrush(selected?boundary:neutral))
+                    g.FillRectangle(topInk,shoulder,0,Math.Max(0,w-2*shoulder),line);
+            }
+            if(!selected) {
+                g.SmoothingMode=SmoothingMode.None;
+                using(var brush=new SolidBrush(boundary)) g.FillRectangle(brush,0,h-line,w,line);
             }
         } finally { g.Restore(saved); }
     }
@@ -5211,28 +5318,27 @@ public sealed class LenovoSceneNavigationTab : Button
     protected override void OnPaint(PaintEventArgs e) {
         bool hc=SystemInformation.HighContrast;
         float scale=Math.Max(0.1f,Height/28f);
-        int underline=Math.Max(1,(int)Math.Round(3*scale));
-        int contentHeight=Math.Max(1,Height-underline);
-        Color surface=hc?SystemColors.Control:BackColor;
-        if(Enabled && (hot||pressed)) surface=hc?SystemColors.ControlLight:Color.FromArgb(42,42,42);
-        Color ink=hc?(Enabled?SystemColors.ControlText:SystemColors.GrayText):
-            (Enabled?ForeColor:LenovoInteractionPalette.Disabled);
-        e.Graphics.Clear(surface);
+        Color surface=LenovoMainViewTabStyle.Surface(BackColor,Selected,Enabled,hot,pressed,hc);
+        Color ink=LenovoMainViewTabStyle.Ink(ForeColor,Selected,Enabled,hot,pressed,hc);
+        LenovoMainViewTabStyle.DrawSurface(e.Graphics,ClientRectangle,BackColor,Selected,Enabled,hot,pressed,hc);
         int side=Math.Max(1,(int)Math.Round(15*scale));
         int gap=Math.Max(1,(int)Math.Round(6*scale));
+        int margin=Math.Max(1,(int)Math.Round(14*scale));
+        int contentHeight=Math.Max(1,Height-2*Math.Max(1,(int)Math.Round(scale)));
         var flags=TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis;
-        int textWidth=Math.Min(Math.Max(1,Width-side-gap-8),TextRenderer.MeasureText(e.Graphics,Text,Font,new Size(Width,contentHeight),flags).Width);
-        int left=Math.Max(0,(Width-side-gap-textWidth)/2);
-        int top=Math.Max(0,(contentHeight-side)/2);
-        LenovoMainViewGlyph.Draw(e.Graphics,IsSceneTab,new Rectangle(left,top,side,side),ink);
-        TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(left+side+gap,0,textWidth,contentHeight),ink,flags);
-        if(Focused && Enabled) {
-            var focus=new Rectangle(3,3,Math.Max(1,Width-6),Math.Max(1,contentHeight-6));
-            ControlPaint.DrawFocusRectangle(e.Graphics,focus,ink,surface);
+        int available=Math.Max(0,Width-2*margin-side-gap);
+        int textWidth=Math.Min(available,TextRenderer.MeasureText(e.Graphics,Text,Font,new Size(32767,contentHeight),flags).Width);
+        if(textWidth>0) {
+            int left=(Width-side-gap-textWidth)/2;
+            int top=Math.Max(0,(Height-side)/2);
+            LenovoMainViewGlyph.Draw(e.Graphics,IsSceneTab,new Rectangle(left,top,side,side),ink);
+            TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(left+side+gap,(Height-contentHeight)/2,textWidth,contentHeight),ink,flags);
         }
-        Color line=hc?(Selected?SystemColors.Highlight:SystemColors.ControlDark):
-            (Selected?LenovoInteractionPalette.Active:Color.FromArgb(48,48,48));
-        using(var brush=new SolidBrush(line)) e.Graphics.FillRectangle(brush,0,contentHeight,Width,underline);
+        if(Focused && Enabled) {
+            int vertical=Math.Max(2,(int)Math.Round(3*scale));
+            var focus=new Rectangle(margin,vertical,Width-2*margin,Height-2*vertical);
+            if(focus.Width>0 && focus.Height>0) ControlPaint.DrawFocusRectangle(e.Graphics,focus,ink,surface);
+        }
     }
 }
 
@@ -6080,7 +6186,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.0.24'
+$script:AppVersion = '2.0.1.0'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -22451,24 +22557,8 @@ function New-SceneEmptyStateGlyph {
     $glyph.BackColor=$script:ColorBackground
     $glyph.Add_Paint({
         param($sender,$eventArgs)
-        $g=$eventArgs.Graphics
-        $saved=$g.Save()
         $color=if ([Windows.Forms.SystemInformation]::HighContrast) {[Drawing.SystemColors]::ControlText} else {$script:ColorSecondary}
-        $pen=[Drawing.Pen]::new($color,[single]2)
-        try {
-            $scale=[single]([Math]::Min($sender.ClientSize.Width,$sender.ClientSize.Height)/36.0)
-            $g.TranslateTransform([single](($sender.ClientSize.Width-36*$scale)/2),[single](($sender.ClientSize.Height-36*$scale)/2))
-            $g.ScaleTransform($scale,$scale)
-            $g.SmoothingMode=[Drawing.Drawing2D.SmoothingMode]::AntiAlias
-            foreach($y in @(5,21)) {
-                foreach($x in @(5,21)) {
-                    $g.DrawEllipse($pen,[single]$x,[single]$y,[single]10,[single]10)
-                }
-            }
-        } finally {
-            $pen.Dispose()
-            $g.Restore($saved)
-        }
+        [LenovoMainViewGlyph]::Draw($eventArgs.Graphics,$true,$sender.ClientRectangle,$color)
     })
     return $glyph
 }
@@ -22750,6 +22840,16 @@ function Update-SceneMainViewLayout {
     $manage=[bool]$script:IsManageEntriesMode
     $scenes=(-not $manage -and $script:ActiveMainView -ceq 'BootScenes')
     $tabs.Visible=-not $manage
+    # Allocate the rounded physical width once; independent 195-unit rounding
+    # can otherwise make the two children one pixel wider than their parent.
+    $leftWidth=[int][Math]::Round($tabs.ClientSize.Width/2.0)
+    $sceneTab=$tabs.Controls['MainView-BootScenes'];$targetTab=$tabs.Controls['MainView-BootTargets']
+    if($sceneTab -and $targetTab -and $leftWidth -gt 0 -and $tabs.ClientSize.Width -gt $leftWidth){
+        $leftBounds=[Drawing.Rectangle]::new(0,0,$leftWidth,$tabs.ClientSize.Height)
+        $rightBounds=[Drawing.Rectangle]::new($leftWidth,0,($tabs.ClientSize.Width-$leftWidth),$tabs.ClientSize.Height)
+        if($sceneTab.Bounds -ne $leftBounds){$sceneTab.Bounds=$leftBounds}
+        if($targetTab.Bounds -ne $rightBounds){$targetTab.Bounds=$rightBounds}
+    }
     $locked=($script:RestartVerification -or $script:BootNextPendingGuid -or $script:DefaultTargetChangePending -or (Test-MaintenanceBusy))
     foreach ($button in $tabs.Controls) {
         $selected=([string]$button.Tag -ceq $script:ActiveMainView)
@@ -23796,6 +23896,7 @@ function New-StartupViewTrayMenu {
     $root=New-Object Windows.Forms.ToolStripMenuItem
     $root.Name='StartupViewMenu'
     $root.DropDown=New-Object LenovoDropDownMenu
+    $root.DropDown.Name='LenovoStartupViewDropDown'
     $root.DropDown.TargetWidth=220
     Initialize-LenovoMenuAppearance -Menu $root.DropDown
     $root.Add_DropDownOpening({Initialize-LenovoMenuAppearance -Menu $this.DropDown;Update-StartupViewMenuState})
@@ -23803,7 +23904,7 @@ function New-StartupViewTrayMenu {
     foreach($policy in @('BootScenes','BootTargets')){
         $item=New-Object Windows.Forms.ToolStripMenuItem
         $item.Name='StartupView.'+$policy;$item.Tag=$policy
-        $item.Padding=New-LenovoSubmenuActionPadding
+        $item.Padding=[Windows.Forms.Padding]::new(34,4,32,4)
         $item.Add_Click({param($sender,$eventArgs) Set-StartupViewFromUi -Policy $sender.Tag})
         if($policy -ceq 'BootScenes'){$script:StartupScenesMenuItem=$item}else{$script:StartupTargetsMenuItem=$item}
         [void]$root.DropDownItems.Add($item)
