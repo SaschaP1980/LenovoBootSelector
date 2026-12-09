@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-import argparse,json,os,re,sys
+import argparse,json,os,re,sys,time
 
 from release_verification import (
+    EXPECTED_RELEASE_CONTEXTS,
     gh_json,
     git,
     require,
@@ -13,6 +14,82 @@ from release_verification import (
     validate_candidate_statuses,
     validate_release_statuses,
 )
+
+
+def read_release_statuses(repo:str,sha:str,*,read_status=gh_json,wait=time.sleep)->dict:
+    # Combined status can briefly omit a freshly written context. Retry only
+    # missing required contexts on a valid exact-SHA response, never a failure.
+    require(bool(re.fullmatch(r'[0-9a-f]{40}',sha)),'invalid release status SHA')
+    for attempt in range(1,7):
+        payload=read_status(repo,f'commits/{sha}/status')
+        require(isinstance(payload,dict),'malformed release status response')
+        require(payload.get('sha')==sha,'release status response SHA mismatch')
+        rows=payload.get('statuses')
+        require(isinstance(rows,list),'malformed release status response')
+        observed={}
+        for row in rows:
+            require(isinstance(row,dict) and isinstance(row.get('context'),str)
+                    and row.get('state') in ('success','failure','pending','error'),
+                    'malformed release status row')
+            context=row['context']
+            if context in EXPECTED_RELEASE_CONTEXTS:
+                require(context not in observed,f'duplicate release status context: {context}')
+                observed[context]=row['state']
+        failed={key:state for key,state in observed.items() if state!='success'}
+        require(not failed,f'release status contexts not successful: {failed}')
+        missing=sorted(set(EXPECTED_RELEASE_CONTEXTS)-set(observed))
+        if not missing or attempt==6:
+            # One fresh response must independently satisfy the unchanged strict validator.
+            return validate_release_statuses(payload)
+        print(f'RELEASE_STATUS_VISIBILITY_WAIT attempt={attempt}/6 missing={missing}')
+        wait(2)
+    raise RuntimeError('release status visibility read limit exhausted')
+
+
+def self_test_status_visibility()->None:
+    sha='a'*40
+    repo='fixture/repository'
+    good={'sha':sha,'statuses':[{'context':c,'state':'success'} for c in EXPECTED_RELEASE_CONTEXTS]}
+    missing_tag={**good,'statuses':good['statuses'][:-1]}
+    missing_source={**good,'statuses':good['statuses'][1:]}
+
+    def check(name,responses,expected_reads,error=None):
+        reads=[]; waits=[]
+        def fetch(actual_repo,path):
+            require(actual_repo==repo and path==f'commits/{sha}/status','self-test wrong exact-status endpoint')
+            require(len(reads)<len(responses),'self-test unexpected extra read')
+            response=responses[len(reads)]
+            reads.append(path)
+            if isinstance(response,Exception):
+                raise response
+            return response
+        try:
+            result=read_release_statuses(repo,sha,read_status=fetch,wait=waits.append)
+        except RuntimeError as exc:
+            if error is None or error not in str(exc):
+                raise
+        else:
+            require(error is None,f'self-test accepted {name}')
+            require(result==validate_release_statuses(good),f'self-test incorrect complete result: {name}')
+        require(len(reads)==expected_reads,f'self-test incorrect read count: {name}')
+        require(waits==[2]*(expected_reads-1),f'self-test incorrect bounded wait: {name}')
+        print(f'PASS release-status visibility {name}')
+
+    # Reproduce the actual LBS-233 and LBS-337 failure before any fix is applied.
+    check('delayed tag', [missing_tag,good], 2)
+    check('immediate complete', [good], 1)
+    check('persistent missing', [missing_tag]*6, 6, 'release status contexts mismatch')
+    check('alternating missing without union', [missing_tag,missing_source]*3, 6, 'release status contexts mismatch')
+    for state in ('failure','pending','error'):
+        bad={**missing_tag,'statuses':[{'context':EXPECTED_RELEASE_CONTEXTS[0],'state':state}]+missing_tag['statuses'][1:]}
+        check('explicit '+state,[bad,good],1,'release status contexts not successful')
+    check('wrong SHA',[{**good,'sha':'b'*40},good],1,'release status response SHA mismatch')
+    check('missing SHA',[{'statuses':good['statuses']},good],1,'release status response SHA mismatch')
+    check('malformed response',[[],good],1,'malformed release status response')
+    check('malformed rows',[{**good,'statuses':None},good],1,'malformed release status response')
+    check('malformed row',[{**good,'statuses':[None]},good],1,'malformed release status row')
+    check('duplicate required context',[{**good,'statuses':good['statuses']+[good['statuses'][0]]},good],1,'duplicate release status context')
+    check('API error',[RuntimeError('fixture API failure'),good],1,'fixture API failure')
 
 
 def validate_pointer_transition(public_latest:dict, staged_latest:dict, *, previous_version:str, version:str, release:dict, published_utc:str)->dict:
@@ -35,6 +112,7 @@ def validate_pointer_transition(public_latest:dict, staged_latest:dict, *, previ
 
 
 def self_test()->int:
+    self_test_status_visibility()
     release={'file':'LenovoBootMenuTray-v2.0.0.zip','sha256':'abc','size':123}
     public={'version':'1.9.0'}
     staged={
@@ -132,7 +210,7 @@ def main()->int:
         require(isinstance(prs,list) and len(prs)==1 and int(prs[0].get('number',0))==pr_number,
                 f'expected exactly one publication PR, found {len(prs) if isinstance(prs,list) else "invalid"}')
 
-        release_statuses=validate_release_statuses(gh_json(repo,f'commits/{args.final_sha}/status'))
+        release_statuses=read_release_statuses(repo,args.final_sha)
         candidate_gates=validate_candidate_statuses(gh_json(repo,f'commits/{args.candidate_sha}/status'))
 
         source_tag=f'v{args.version}'
