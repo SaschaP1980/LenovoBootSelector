@@ -1,7 +1,9 @@
 {
   "schemaVersion": 2,
-  "version": "2.0.2.1",
-  "releaseProfile": "version-only",
-  "protectedFragmentIntent": [],
+  "version": "2.0.3.0",
+  "releaseProfile": "patch",
+  "protectedFragmentIntent": [
+    "cs:protected override void OnRenderToolStripBackground"
+  ],
   "repositoryDeleteIntent": []
 }

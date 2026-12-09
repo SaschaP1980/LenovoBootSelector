@@ -141,7 +141,8 @@ function Show-FatalMessage([string]$Message, [bool]$AllowRestart = $true) {
         }
         $form.Controls.Add($diagLabel)
 
-        $buttonBar = New-Object System.Windows.Forms.Panel
+        # The recovery path must not depend on successful embedded-type initialization.
+        $buttonBar = if ('LenovoSatinChromePanel' -as [type]) { New-Object LenovoSatinChromePanel } else { New-Object System.Windows.Forms.Panel }
         $buttonBar.Location = New-Object System.Drawing.Point(5, 178)
         $buttonBar.Size = New-Object System.Drawing.Size(555, 64)
         $buttonBar.BackColor = [System.Drawing.Color]::FromArgb(31, 31, 31)

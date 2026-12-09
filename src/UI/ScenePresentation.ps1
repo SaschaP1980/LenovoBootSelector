@@ -485,6 +485,7 @@ function New-SceneCard {
     }
     $glyph=New-Object Windows.Forms.Panel
     $glyph.Name='SceneEditorPreviewGlyph';$glyph.Bounds=[Drawing.Rectangle]::new(8,4,24,28)
+    $glyph.BackColor=[Drawing.Color]::Transparent
     $glyph.TabStop=$false;$glyph.AccessibleRole=[Windows.Forms.AccessibleRole]::Graphic
     $glyph.Add_Paint({
         param($sender,$eventArgs)
@@ -1107,7 +1108,7 @@ function New-SceneEditorForm {
     $tip=[Windows.Forms.ToolTip]::new()
     $resources=@($regular,$bold,$small,$heading,$glyphFont,$targetFont,$previewFont,$tip)
     $form.Add_Disposed({foreach($resource in $resources){$resource.Dispose()}}.GetNewClosure())
-    $header=New-Object Windows.Forms.Panel
+    $header=if ('LenovoSatinChromePanel' -as [type]) { New-Object LenovoSatinChromePanel } else { New-Object Windows.Forms.Panel }
     $header.Name='SceneEditorHeader';$header.Bounds=[Drawing.Rectangle]::new(0,0,390,46);$header.BackColor=$headerColor
     $body.Controls.Add($header)
     $accent=New-Object Windows.Forms.Panel
@@ -1249,7 +1250,7 @@ function New-SceneEditorForm {
     $previewPowerGlyph=$preview.Controls['SceneEditorPreviewPowerGlyph']
     $previewPower=$preview.Controls['SceneEditorPreviewPower']
     $body.Controls.Add($preview)
-    $footer=New-Object Windows.Forms.Panel
+    $footer=if ('LenovoSatinChromePanel' -as [type]) { New-Object LenovoSatinChromePanel } else { New-Object Windows.Forms.Panel }
     $footer.Name='SceneEditorFooter';$footer.Bounds=[Drawing.Rectangle]::new(0,644,390,46)
     $footer.BackColor=if($hc){[Drawing.SystemColors]::Control}else{[Drawing.Color]::FromArgb(16,16,16)}
     $body.Controls.Add($footer)
