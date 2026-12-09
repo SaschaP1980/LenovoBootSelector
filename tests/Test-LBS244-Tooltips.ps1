@@ -21,7 +21,13 @@ $form.Controls.Add($b)
 $auto = New-LenovoDarkTooltip -Animate
 $manual = New-LenovoDarkTooltip -InitialDelay 0 -ReshowDelay 0 -AutoPopDelay 3500
 $aux = New-LenovoDarkTooltip -Animate
+$editor = New-LenovoDarkTooltip -NativeDefaults
+$native = [Windows.Forms.ToolTip]::new()
 try {
+    if($editor.InitialDelay -ne $native.InitialDelay -or $editor.ReshowDelay -ne $native.ReshowDelay -or $editor.AutoPopDelay -ne $native.AutoPopDelay -or $editor.ShowAlways -ne $native.ShowAlways -or $editor.UseAnimation -ne $native.UseAnimation -or $editor.UseFading -ne $native.UseFading -or $editor.StripAmpersands -ne $native.StripAmpersands -or $editor.OwnerDraw -ne (-not [Windows.Forms.SystemInformation]::HighContrast)){
+        throw 'LBS343 RED editor tooltip changed native defaults or fallback'
+    }
+    Write-Host 'PASS LBS343 editor tooltip preserves native default timing and ownership policy'
     Assert-Lbs244 'three independently owned instances' ($auto -ne $manual -and $manual -ne $aux -and $auto -ne $aux)
     Assert-Lbs244 'automatic native delay and animation retained' ($auto.InitialDelay -eq 350 -and $auto.ReshowDelay -eq 100 -and $auto.AutoPopDelay -eq 8000 -and $auto.UseAnimation -and $auto.UseFading)
     Assert-Lbs244 'manual native timing retained' ($manual.InitialDelay -eq 0 -and $manual.ReshowDelay -eq 0 -and $manual.AutoPopDelay -eq 3500 -and -not $manual.UseAnimation -and -not $manual.UseFading)
@@ -44,8 +50,9 @@ try {
         $graphics = [Drawing.Graphics]::FromImage($image)
         try {
             [LenovoDarkTooltip]::PaintHint($graphics,[Drawing.Rectangle]::new([Drawing.Point]::Empty,$long),$longText,$scale)
-            Assert-Lbs244 "actual dark raster at $scale" ($image.GetPixel(2,2).ToArgb() -eq [Drawing.Color]::FromArgb(28,28,28).ToArgb())
-            Assert-Lbs244 "actual border raster at $scale" ($image.GetPixel(0,0).ToArgb() -eq [Drawing.Color]::FromArgb(76,76,76).ToArgb())
+            $top=$image.GetPixel(2,2);$bottom=$image.GetPixel(2,$image.Height-3)
+            Assert-Lbs244 "actual restrained graphite raster at $scale" ($top.R -ge 36 -and $top.R -le 38 -and $bottom.R -ge 32 -and $bottom.R -le 34 -and $top.R -gt $bottom.R -and $top.R-$top.G -eq 1 -and $top.G-$top.B -eq 1 -and $bottom.R-$bottom.G -eq 1 -and $bottom.G-$bottom.B -eq 1)
+            Assert-Lbs244 "actual softer border raster at $scale" ($image.GetPixel(0,0).ToArgb() -eq [Drawing.Color]::FromArgb(60,59,58).ToArgb())
             $foundInk = $false
             for ($y=7;$y -lt $image.Height-7 -and -not $foundInk;$y+=2) {
                 for ($x=8;$x -lt $image.Width-8;$x+=2) {
@@ -74,6 +81,6 @@ try {
     $aux.Dispose()
     Assert-Lbs244 'auxiliary disposal leaves automatic registration' ($auto.GetToolTip($b) -eq 'Retained registration')
 }
-finally { $manual.Dispose(); $auto.Dispose(); $aux.Dispose(); $form.Dispose() }
+finally { $native.Dispose(); $editor.Dispose(); $manual.Dispose(); $auto.Dispose(); $aux.Dispose(); $form.Dispose() }
 if ($script:checks -ne 23) { throw "LBS244 unexpected assertion count: $script:checks" }
 Write-Host "LBS244 TOOLTIP TOTAL $script:checks/23"

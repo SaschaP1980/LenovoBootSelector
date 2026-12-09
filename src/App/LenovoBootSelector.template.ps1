@@ -230,7 +230,7 @@ public static class LenovoSatinMaterial
     {
         if (highContrast || bounds.Width<2 || bounds.Height<2)
             return new SolidBrush(surface);
-        int lift=role==LenovoSatinRole.Card?22:role==LenovoSatinRole.Action?18:role==LenovoSatinRole.Tab?14:22;
+        int lift=role==LenovoSatinRole.Card?22:role==LenovoSatinRole.Action?18:role==LenovoSatinRole.Tab?14:14;
         float depth=role==LenovoSatinRole.Card?0.24f:role==LenovoSatinRole.Action?0.88f:role==LenovoSatinRole.Tab?0.82f:0.10f;
         var brush=new LinearGradientBrush(bounds,Lift(surface,lift),surface,LinearGradientMode.Vertical);
         try {
@@ -244,9 +244,16 @@ public static class LenovoSatinMaterial
 
     public static Brush CreateEdgeBrush(Rectangle bounds, Color lowerEdge, bool highContrast)
     {
+        return CreateEdgeBrush(bounds,lowerEdge,36,highContrast);
+    }
+
+    // Neutral contours may use a restrained role-specific lift; semantic
+    // hover/pressed/disabled and system-owned edges retain their prior path.
+    public static Brush CreateEdgeBrush(Rectangle bounds, Color lowerEdge, int lift, bool highContrast)
+    {
         if (highContrast || bounds.Width<2 || bounds.Height<2)
             return new SolidBrush(lowerEdge);
-        return new LinearGradientBrush(bounds,Lift(lowerEdge,36),lowerEdge,LinearGradientMode.Vertical);
+        return new LinearGradientBrush(bounds,Lift(lowerEdge,lift),lowerEdge,LinearGradientMode.Vertical);
     }
 
     // Native buttons keep native text, borders, default and focus paint.
@@ -2398,8 +2405,10 @@ public sealed class LenovoSceneActionButton : Button
             bool satin=!hc && Enabled && tactile && !PrimaryAction && !down;
             using(var brush=LenovoSatinMaterial.CreateSurfaceBrush(ClientRectangle,surface,LenovoSatinRole.Action,!satin)) e.Graphics.FillPath(brush,path);
             if(!Enabled || hc || (tactile && !PrimaryAction)) {
-                Color edge=hc?SystemColors.ControlText:Enabled?FlatAppearance.BorderColor:Color.FromArgb(65,65,65);
-                using(var brush=LenovoSatinMaterial.CreateEdgeBrush(ClientRectangle,edge,!satin))
+                bool quietExecute=satin && !hot && Parent is LenovoScenePreviewCard && Glyph=="play";
+                Color edge=hc?SystemColors.ControlText:!Enabled?Color.FromArgb(65,65,65):
+                    quietExecute?Color.FromArgb(62,62,62):FlatAppearance.BorderColor;
+                using(var brush=LenovoSatinMaterial.CreateEdgeBrush(ClientRectangle,edge,quietExecute?12:36,!satin))
                 using(var pen=new Pen(brush)) e.Graphics.DrawPath(pen,path);
             }
         }
@@ -2580,13 +2589,13 @@ public sealed class LenovoScenePreviewCard : Panel
     {
         base.OnPaint(e);
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-        Color border=SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(80,80,80);
+        Color border=SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(62,62,62);
         using(var path=CardPath())
-        using(var edge=LenovoSatinMaterial.CreateEdgeBrush(ClientRectangle,border,SystemInformation.HighContrast))
+        using(var edge=LenovoSatinMaterial.CreateEdgeBrush(ClientRectangle,border,24,SystemInformation.HighContrast))
         using(var pen=new Pen(edge)) e.Graphics.DrawPath(pen,path);
         if (!ShowDividers) return;
         int inset=(int)Math.Round(8*designScale);
-        using(var pen=new Pen(SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(65,65,65))) {
+        using(var pen=new Pen(SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(49,49,49))) {
             e.Graphics.DrawLine(pen,inset,DividerY,Math.Max(inset,Width-inset),DividerY);
             e.Graphics.DrawLine(pen,inset,StatusDividerY,Math.Max(inset,Width-inset),StatusDividerY);
         }
@@ -3385,7 +3394,7 @@ $script:ManageEntriesButton = $null
 $script:ManageEntriesMenuItem = $null
 
 # Reference palette from the supplied visual example.
-$script:ColorHeader = [Drawing.Color]::FromArgb(0, 0, 0)        # #000000
+$script:ColorHeader = [Drawing.Color]::FromArgb(25, 25, 25)     # #191919; shared graphite chrome
 $script:ColorBackground = [Drawing.Color]::FromArgb(31, 31, 31) # #1F1F1F
 $script:ColorRow = [Drawing.Color]::FromArgb(31, 31, 31)
 $script:ColorHover = [Drawing.Color]::FromArgb(41, 41, 41)

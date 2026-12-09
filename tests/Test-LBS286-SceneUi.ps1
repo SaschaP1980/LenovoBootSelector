@@ -790,6 +790,20 @@ function Invoke-Lbs337CardTests {
                                     throw "FAIL LBS338 actual card satin gradient locale=$locale scale=$scale span=$span"
                                 }
                                 Write-Host "PASS LBS338 actual card satin gradient locale=$locale scale=$scale span=$span"
+                                # Actual separators and perimeter remain visible,
+                                # but their contrast is below the v2.0.3.0 tokens.
+                                $divider=$bmp.GetPixel($x,$tile.StatusDividerY)
+                                $outer=$bmp.GetPixel(0,[int][Math]::Round($tile.Height/2))
+                                $execute=$buttons[0]
+                                $actionRaster=[Drawing.Bitmap]::new($execute.Width,$execute.Height)
+                                try {
+                                    $execute.DrawToBitmap($actionRaster,$execute.ClientRectangle)
+                                    $actionEdge=$actionRaster.GetPixel([int][Math]::Round($execute.Width/2),0)
+                                    if($divider.R -ne 49 -or $outer.R -le $bg.R -or $outer.R -ge 98 -or $actionEdge.R -le $bg.R -or $actionEdge.R -ge 100){
+                                        throw "LBS343 RED quiet contours locale=$locale scale=$scale span=$span divider=$divider outer=$outer execute=$actionEdge"
+                                    }
+                                    Write-Host "PASS LBS343 quieter contours locale=$locale scale=$scale span=$span divider=$divider outer=$outer execute=$actionEdge"
+                                }finally{$actionRaster.Dispose()}
                             }
                             $values[0].DrawToBitmap($keep,$values[0].ClientRectangle)
                             $g=[Drawing.Graphics]::FromImage($expectedGlyph)
