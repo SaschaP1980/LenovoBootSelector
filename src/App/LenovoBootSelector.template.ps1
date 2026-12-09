@@ -2054,6 +2054,8 @@ public static class LenovoSceneCardStyle
     public const int WideWidthDesign = 358;
     public const int HeightDesign = 184;
     public const int GapDesign = 8;
+    public const int ValueGlyphSlotDesign = 16;
+    public const int ValueTextInsetDesign = 20;
 }
 // Native Button keeps activation, tab focus and keyboard dispatch. The
 // visual navigation surface is independent of action-button hover framing.
@@ -2447,7 +2449,6 @@ public sealed class LenovoScenePreviewCard : Panel
     public int CornerRadius { get { return Math.Max(1,(int)Math.Round(LenovoSceneCardStyle.CornerRadiusDesign*designScale)); } }
     public bool ShowDividers { get; set; }
     public int DividerY { get { return (int)Math.Round(36*designScale); } }
-    public int PowerDividerY { get { return (int)Math.Round(116*designScale); } }
     public int StatusDividerY { get { return (int)Math.Round(148*designScale); } }
     private GraphicsPath CardPath()
     {
@@ -2480,7 +2481,6 @@ public sealed class LenovoScenePreviewCard : Panel
         int inset=(int)Math.Round(8*designScale);
         using(var pen=new Pen(SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(65,65,65))) {
             e.Graphics.DrawLine(pen,inset,DividerY,Math.Max(inset,Width-inset),DividerY);
-            e.Graphics.DrawLine(pen,inset,PowerDividerY,Math.Max(inset,Width-inset),PowerDividerY);
             e.Graphics.DrawLine(pen,inset,StatusDividerY,Math.Max(inset,Width-inset),StatusDividerY);
         }
     }
@@ -2532,29 +2532,55 @@ public static class LenovoSceneChoiceSurface
     }
 }
 
-// One target-value renderer shared by saved and draft scene cards. The
-// native label's full Text and accessibility remain authoritative.
+// One passive value renderer shared by saved and draft scene cards.
+// Keep unchanged is an explicit intent, not the absence of a category color.
 public sealed class LenovoSceneTargetValueLabel : Label
 {
     private Color dotAccent=Color.Empty;
+    private bool keepUnchanged;
     public Color DotAccent { get { return dotAccent; } set { dotAccent=value; Invalidate(); } }
+    public bool KeepUnchanged { get { return keepUnchanged; } set { keepUnchanged=value; Invalidate(); } }
     public LenovoSceneTargetValueLabel() {
         SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
-        AutoSize=false; AutoEllipsis=true; UseMnemonic=false; TextAlign=ContentAlignment.MiddleLeft;
+        AutoSize=false; AutoEllipsis=true; UseMnemonic=false; TextAlign=ContentAlignment.MiddleLeft; TabStop=false;
+    }
+    public static void DrawKeepUnchanged(Graphics g, Rectangle bounds, bool highContrast) {
+        float side=Math.Min(bounds.Width,bounds.Height);
+        if(side<=0) return;
+        Color ink=highContrast?SystemColors.WindowText:Color.FromArgb(184,184,184);
+        var state=g.Save();
+        try {
+            g.SetClip(bounds,CombineMode.Intersect);
+            g.TranslateTransform(bounds.Left+(bounds.Width-side)/2f,bounds.Top+(bounds.Height-side)/2f);
+            g.ScaleTransform(side/16f,side/16f);
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var pen=new Pen(ink,1.4f)) {
+                pen.StartCap=pen.EndCap=LineCap.Round;
+                g.DrawEllipse(pen,2,2,12,12);
+                g.DrawLine(pen,5.3f,6.5f,10.7f,6.5f);
+                g.DrawLine(pen,5.3f,9.5f,10.7f,9.5f);
+            }
+        }finally{g.Restore(state);}
     }
     protected override void OnPaint(PaintEventArgs e) {
-        if(dotAccent.IsEmpty) { base.OnPaint(e); return; }
         var card=Parent as LenovoScenePreviewCard;
         double scale=card==null?1:card.DesignScale;
-        int side=Math.Max(1,(int)Math.Round(8*scale)), gap=Math.Max(1,(int)Math.Round(5*scale));
-        Color ink=SystemInformation.HighContrast?SystemColors.WindowText:dotAccent;
-        var state=e.Graphics.Save();
-        try {
-            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-            using(var brush=new SolidBrush(ink)) e.Graphics.FillEllipse(brush,0,(Height-side)/2f,side,side);
-        }finally{e.Graphics.Restore(state);}
-        TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(side+gap,0,Math.Max(1,Width-side-gap),Height),
-            ForeColor,TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+        int slot=Math.Max(1,(int)Math.Round(LenovoSceneCardStyle.ValueGlyphSlotDesign*scale));
+        int inset=Math.Max(1,(int)Math.Round(LenovoSceneCardStyle.ValueTextInsetDesign*scale));
+        bool hc=SystemInformation.HighContrast;
+        if(keepUnchanged) {
+            DrawKeepUnchanged(e.Graphics,new Rectangle(0,0,slot,Height),hc);
+        } else if(!dotAccent.IsEmpty) {
+            int side=Math.Max(1,(int)Math.Round(8*scale));
+            Color ink=hc?SystemColors.WindowText:dotAccent;
+            var state=e.Graphics.Save();
+            try {
+                e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+                using(var brush=new SolidBrush(ink)) e.Graphics.FillEllipse(brush,(slot-side)/2f,(Height-side)/2f,side,side);
+            }finally{e.Graphics.Restore(state);}
+        }
+        TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(inset,0,Math.Max(1,Width-inset),Height),
+            hc?SystemColors.WindowText:ForeColor,TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
     }
 }
 

@@ -468,10 +468,9 @@ function New-SceneCard {
     $card.ShowDividers=($Mode -ne 'Reserved')
     $card.TabStop=$false
     $titleFont=[Drawing.Font]::new('Segoe UI Semibold',[single]10,[Drawing.FontStyle]::Regular)
-    $nextFont=[Drawing.Font]::new('Segoe UI Semibold',[single]9.5,[Drawing.FontStyle]::Regular)
     $bodyFont=[Drawing.Font]::new('Segoe UI',[single]9)
     $smallFont=[Drawing.Font]::new('Segoe UI',[single]8.5)
-    $fonts=@($titleFont,$nextFont,$bodyFont,$smallFont)
+    $fonts=@($titleFont,$bodyFont,$smallFont)
     $card.Add_Disposed({foreach($font in $fonts){$font.Dispose()}}.GetNewClosure())
     if($Mode -eq 'Reserved'){
         $text=Get-LocalizedString -Key $(if($Operation -eq 'Duplicate'){'Scenes.EditorTitle.Duplicate'}else{'Scenes.New'})
@@ -497,17 +496,22 @@ function New-SceneCard {
     [void](Add-SceneEditorLabel $card 'SceneEditorPreviewDefaultLabel' (Get-LocalizedString -Key 'Scenes.Default') $smallFont $secondary 8 40 ($Width-16) 16)
     [void](Add-SceneEditorLabel $card 'SceneEditorPreviewDefault' '' $bodyFont $primary 8 56 ($Width-16) 16)
     [void](Add-SceneEditorLabel $card 'SceneEditorPreviewNextLabel' (Get-LocalizedString -Key 'Scenes.Next') $smallFont $secondary 8 76 ($Width-16) 16)
-    [void](Add-SceneEditorLabel $card 'SceneEditorPreviewNext' '' $nextFont $primary 8 92 ($Width-16) 20)
+    [void](Add-SceneEditorLabel $card 'SceneEditorPreviewNext' '' $bodyFont $primary 8 92 ($Width-16) 16)
+    [void](Add-SceneEditorLabel $card 'SceneEditorPreviewPowerLabel' (Get-LocalizedString -Key 'Scenes.Card.PowerLabel') $smallFont $secondary 8 112 ($Width-16) 16)
+    $valueInset=[LenovoSceneCardStyle]::ValueTextInsetDesign
     $powerGlyph=New-Object Windows.Forms.Panel
-    $powerGlyph.Name='SceneEditorPreviewPowerGlyph';$powerGlyph.Bounds=[Drawing.Rectangle]::new(8,124,24,16)
+    $powerGlyph.Name='SceneEditorPreviewPowerGlyph';$powerGlyph.Bounds=[Drawing.Rectangle]::new(8,128,[LenovoSceneCardStyle]::ValueGlyphSlotDesign,16)
     $powerGlyph.TabStop=$false;$powerGlyph.AccessibleRole=[Windows.Forms.AccessibleRole]::Graphic
+    $powerGlyph.Cursor=[Windows.Forms.Cursors]::Default
     $powerGlyph.Add_Paint({
         param($sender,$eventArgs)
         $ink=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}else{$script:ColorPrimary}
-        Paint-SceneEditorGlyph -Icon ([string]$sender.Tag) -Graphics $eventArgs.Graphics -Size $sender.ClientSize -Ink $ink -GlyphFactor 1.15
+        Paint-SceneEditorGlyph -Icon ([string]$sender.Tag) -Graphics $eventArgs.Graphics -Size $sender.ClientSize -Ink $ink -GlyphFactor 1.65
     })
     $card.Controls.Add($powerGlyph)
-    [void](Add-SceneEditorLabel $card 'SceneEditorPreviewPower' '' $bodyFont $primary 36 124 ($Width-44) 16)
+    $powerValue=Add-SceneEditorLabel $card 'SceneEditorPreviewPower' '' $bodyFont $primary (8+$valueInset) 128 ($Width-16-$valueInset) 16
+    $powerValue.TabStop=$false;$powerValue.Cursor=[Windows.Forms.Cursors]::Default
+    $powerValue.TextAlign=[Drawing.ContentAlignment]::MiddleLeft
     # Status is not a per-card execution verdict. The draft's local change
     # state is displayed beside the editor preview heading instead.
     if($Mode -ceq 'Saved' -and -not $Management){
@@ -570,7 +574,7 @@ function New-SceneCard {
 }
 
 function Set-SceneCardContent {
-    param([LenovoScenePreviewCard]$Card,[string]$Title,[string]$Icon,[string]$DefaultText,[string]$NextText,[string]$PowerAction,[Windows.Forms.ToolTip]$ToolTip,[Drawing.Color]$DefaultAccent=[Drawing.Color]::Empty,[Drawing.Color]$NextAccent=[Drawing.Color]::Empty)
+    param([LenovoScenePreviewCard]$Card,[string]$Title,[string]$Icon,[string]$DefaultText,[string]$NextText,[string]$PowerAction,[Windows.Forms.ToolTip]$ToolTip,[Drawing.Color]$DefaultAccent=[Drawing.Color]::Empty,[Drawing.Color]$NextAccent=[Drawing.Color]::Empty,[switch]$DefaultKeepUnchanged)
     $labels=$Card.Controls
     $name=$labels['SceneEditorPreviewName'];$glyph=$labels['SceneEditorPreviewGlyph']
     $hasIcon=$Icon -cnotin @('','none')
@@ -582,16 +586,17 @@ function Set-SceneCardContent {
     $name.ForeColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}elseif($Title){$script:ColorPrimary}else{$script:ColorSecondary}
     $labels['SceneEditorPreviewDefault'].Text=$DefaultText
     $labels['SceneEditorPreviewDefault'].DotAccent=$DefaultAccent
+    $labels['SceneEditorPreviewDefault'].KeepUnchanged=[bool]$DefaultKeepUnchanged
     $labels['SceneEditorPreviewNext'].Text=$NextText
     $labels['SceneEditorPreviewNext'].DotAccent=$NextAccent
     $power=$labels['SceneEditorPreviewPower'];$powerGlyph=$labels['SceneEditorPreviewPowerGlyph']
     $power.Text=if($PowerAction -cin @('Restart','Shutdown')){Get-LocalizedString -Key ('Scenes.Power.'+$PowerAction)}else{'—'}
-    $powerGlyph.Tag=$PowerAction.ToLowerInvariant();$powerGlyph.Visible=($PowerAction -cin @('Restart','Shutdown'));$powerGlyph.Invalidate()
+    $powerGlyph.Tag=$PowerAction.ToLowerInvariant();$powerGlyph.Visible=($PowerAction -cin @('Restart','Shutdown'));$powerGlyph.AccessibleName=$power.Text;$powerGlyph.Invalidate()
     foreach($label in @($name,$labels['SceneEditorPreviewDefault'],$labels['SceneEditorPreviewNext'],$power)){
         $label.AccessibleName=$label.Text
         if($ToolTip){$ToolTip.SetToolTip($label,$label.Text)}
     }
-    $Card.Text=$name.Text+[Environment]::NewLine+(Get-LocalizedString -Key 'Scenes.DefaultSummary' -Values @{Target=$DefaultText})+[Environment]::NewLine+(Get-LocalizedString -Key 'Scenes.NextSummary' -Values @{Target=$NextText})+[Environment]::NewLine+$power.Text
+    $Card.Text=$name.Text+[Environment]::NewLine+(Get-LocalizedString -Key 'Scenes.DefaultSummary' -Values @{Target=$DefaultText})+[Environment]::NewLine+(Get-LocalizedString -Key 'Scenes.NextSummary' -Values @{Target=$NextText})+[Environment]::NewLine+$labels['SceneEditorPreviewPowerLabel'].Text+': '+$power.Text
     $Card.AccessibleName=$Card.Text
     if($ToolTip){$ToolTip.SetToolTip($Card,$Card.Text)}
 }
@@ -602,7 +607,7 @@ function New-SceneTile {
     $tile.Tag=$Scene.id
     $default=if($Scene.defaultIntent -ceq 'KeepUnchanged'){Get-LocalizedString -Key 'Scenes.EditorKeepDefault'}else{Get-SceneTargetText -Guid $Scene.defaultTarget}
     $defaultAccent=if($Scene.defaultIntent -ceq 'KeepUnchanged'){[Drawing.Color]::Empty}else{Get-SceneTargetAccent -Guid $Scene.defaultTarget}
-    Set-SceneCardContent -Card $tile -Title $Scene.name -Icon $Scene.icon -DefaultText $default -NextText (Get-SceneTargetText -Guid $Scene.nextTarget) -PowerAction $Scene.powerAction -ToolTip $script:BootTypeToolTip -DefaultAccent $defaultAccent -NextAccent (Get-SceneTargetAccent -Guid $Scene.nextTarget)
+    Set-SceneCardContent -Card $tile -Title $Scene.name -Icon $Scene.icon -DefaultText $default -NextText (Get-SceneTargetText -Guid $Scene.nextTarget) -PowerAction $Scene.powerAction -ToolTip $script:BootTypeToolTip -DefaultAccent $defaultAccent -NextAccent (Get-SceneTargetAccent -Guid $Scene.nextTarget) -DefaultKeepUnchanged:($Scene.defaultIntent -ceq 'KeepUnchanged')
     Set-PopupControlPhysicalScale -Control $tile -Scale $Scale -UseStoredBaseline $false
     $tile.DesignScale=$Scale
     $tile.AccessibleDescription=if (-not $Management) {Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'}else{Get-LocalizedString -Key 'Scenes.StoredOnly'}
@@ -1044,7 +1049,7 @@ function Update-SceneEditorPreview {
     $nextText=if($next){$next.Title+$(if($next.Hidden){' ('+(Get-LocalizedString -Key 'Scenes.EditorHidden')+')'}else{''})}else{'—'}
     $defaultAccent=if($default -and $default.Guid){$default.DisplayAccent}else{[Drawing.Color]::Empty}
     $nextAccent=if($next -and $next.Guid){$next.DisplayAccent}else{[Drawing.Color]::Empty}
-    Set-SceneCardContent -Card $state.Preview -Title $name -Icon $state.SelectedIcon -DefaultText $defaultText -NextText $nextText -PowerAction $state.SelectedPowerAction -ToolTip $state.ToolTip -DefaultAccent $defaultAccent -NextAccent $nextAccent
+    Set-SceneCardContent -Card $state.Preview -Title $name -Icon $state.SelectedIcon -DefaultText $defaultText -NextText $nextText -PowerAction $state.SelectedPowerAction -ToolTip $state.ToolTip -DefaultAccent $defaultAccent -NextAccent $nextAccent -DefaultKeepUnchanged:($null -ne $default -and -not $default.Guid)
     foreach($combo in @($state.Default,$state.Next)){
         $fullText=if($combo.SelectedItem){[string]$combo.SelectedItem.Label}else{''}
         $combo.AccessibleDescription=$fullText

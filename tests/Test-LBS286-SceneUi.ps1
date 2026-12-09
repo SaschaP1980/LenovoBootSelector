@@ -1,6 +1,6 @@
 ﻿#requires -version 5.1
 # LBS-286: native production WinForms scene paths, isolated files and no hardware.
-param([switch]$Lbs327Only,[switch]$Lbs325Only)
+param([switch]$Lbs327Only,[switch]$Lbs325Only,[switch]$Lbs337Only)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -564,6 +564,105 @@ function Invoke-Lbs327ResultTests {
     }
 }
 
+# LBS-337: production card consumers and a separately counted raster group.
+function Assert-Lbs337([bool]$Value,[string]$Name) {
+    if(-not $Value){throw "FAIL LBS337 $Name"}
+    $script:Lbs337Checks++;Write-Host "PASS LBS337 $Name"
+}
+
+function Test-Lbs337GlyphShape($Bitmap,[Drawing.Color]$Background) {
+    # Observe the ring at its outer extrema and both short interior bars.
+    # Scan windows instead of individual anti-aliased edge pixels.
+    $s=$Bitmap.Height/16.0
+    $regions=@(@(6,1,10,4),@(1,6,4,10),@(12,6,15,10),@(6,12,10,15),@(6,5,10,8),@(6,9,10,11))
+    foreach($region in $regions){
+        $found=$false
+        for($y=[int][Math]::Floor($region[1]*$s);$y -lt [int][Math]::Ceiling($region[3]*$s);$y++){
+            for($x=[int][Math]::Floor($region[0]*$s);$x -lt [int][Math]::Ceiling($region[2]*$s);$x++){
+                $pixel=$Bitmap.GetPixel($x,$y)
+                if(([Math]::Abs($pixel.R-$Background.R)+[Math]::Abs($pixel.G-$Background.G)+[Math]::Abs($pixel.B-$Background.B)) -gt 40){$found=$true}
+            }
+        }
+        if(-not $found){return $false}
+    }
+    # Corners and the ring-to-bar interior gap remain background, not a dot.
+    return ($Bitmap.GetPixel(0,0).ToArgb() -eq $Background.ToArgb() -and $Bitmap.GetPixel([int][Math]::Floor(8*$s),[int][Math]::Floor(4*$s)).ToArgb() -eq $Background.ToArgb())
+}
+
+function Invoke-Lbs337CardTests {
+    $script:Lbs337Checks=0
+    $oldLocale=$script:UiLocale;$oldAliases=$script:EntryAliases
+    $a='{aaaaaaaa-1111-1111-1111-111111111111}';$b='{bbbbbbbb-2222-2222-2222-222222222222}'
+    try {
+        $script:EntryAliases=@{};$script:EntryAliases[$b]=('Long alias '+('W'*80))
+        foreach($locale in @('en-US','de-DE')){
+            [void](Set-ActiveLocale -Locale $locale)
+            foreach($scale in @(1.0,2.5)){
+                foreach($span in @(1,2)){
+                    $action=if($span -eq 1){'Restart'}else{'Shutdown'}
+                    $record=New-LocalSceneRecord -Name ('W'*40) -Icon game -DefaultIntent KeepUnchanged -NextTarget $b -Span $span -PowerAction $action
+                    $width=if($span -eq 1){175}else{358}
+                    $tile=New-SceneTile -Scene $record -X 0 -Y 0 -Width $width -Scale $scale
+                    $editor=New-SceneEditorForm -Operation Edit -Scene $record
+                    try{
+                        $area=[Drawing.Rectangle]::new(0,0,1100,850)
+                        Set-LenovoDialogDpiLayout -Form $editor -Scale $scale -WorkingArea $area
+                        Complete-SceneEditorDpiLayout -Form $editor -Scale $scale -WorkingArea $area
+                        $draft=$editor.Tag.Preview
+                        $names=@('Default','Next','Power')
+                        $expected=@((Get-LocalizedString -Key 'Scenes.Default'),(Get-LocalizedString -Key 'Scenes.Next'),$(if($locale -ceq 'de-DE'){'Energieaktion'}else{'Power action'}))
+                        $labelNames=@(foreach($name in $names){'SceneEditorPreview'+$name+'Label'})
+                        $valueNames=@(foreach($name in $names){'SceneEditorPreview'+$name})
+                        $labels=@(foreach($name in $labelNames){$tile.Controls[$name]})
+                        $values=@(foreach($name in $valueNames){$tile.Controls[$name]})
+                        $glyph=$tile.Controls['SceneEditorPreviewPowerGlyph']
+                        $ok=$tile.Size -eq $draft.Size
+                        for($i=0;$i -lt 3;$i++){
+                            $ok=$ok -and $labels[$i].Text -ceq $expected[$i] -and $labels[$i].AccessibleName -ceq $expected[$i] -and $labels[$i].Font.Equals($labels[0].Font) -and $labels[$i].ForeColor -eq $labels[0].ForeColor -and $values[$i].Font.Equals($values[0].Font) -and $values[$i].ForeColor -eq $values[0].ForeColor -and $labels[$i].Bottom -eq $values[$i].Top -and $labels[$i].Bounds -eq $draft.Controls[$labelNames[$i]].Bounds -and $values[$i].Bounds -eq $draft.Controls[$valueNames[$i]].Bounds
+                        }
+                        Assert-Lbs337 ($ok -and $labels[1].Top-$values[0].Bottom -eq [int][Math]::Round(4*$scale) -and $labels[2].Top-$values[1].Bottom -eq [int][Math]::Round(4*$scale) -and $glyph.Left -eq $values[0].Left -and $values[2].Left-$values[0].Left -eq [int][Math]::Round([LenovoSceneCardStyle]::ValueTextInsetDesign*$scale)) "$locale $scale span $span equal localized hierarchy, spacing and text slot"
+                        Assert-Lbs337 ($values[0].KeepUnchanged -and $values[0].DotAccent.IsEmpty -and $draft.Controls[$valueNames[0]].KeepUnchanged -and -not $values[1].KeepUnchanged -and -not $values[1].DotAccent.IsEmpty -and $values[2].Text -ceq (Get-LocalizedString -Key ('Scenes.Power.'+$action)) -and $values[2].AccessibleName -ceq $values[2].Text -and $glyph.Tag -ceq $action.ToLowerInvariant() -and $tile.Controls['SceneEditorPreviewName'].AccessibleName -ceq $record.name -and $values[1].AccessibleName -ceq $values[1].Text -and $values[1].AutoEllipsis -and $values[1].Text.Contains('Long alias')) "$locale $scale span $span explicit keep, actual category, power and full long accessible text"
+                        $buttons=@($tile.Controls | Where-Object {$_ -is [Windows.Forms.Button]})
+                        Assert-Lbs337 ($buttons.Count -eq 1 -and $buttons[0].Name -ceq 'SceneExecuteButton' -and $buttons[0].TabStop -and -not $glyph.TabStop -and -not $values[2].TabStop -and $glyph.Cursor -eq [Windows.Forms.Cursors]::Default -and $values[2].Cursor -eq [Windows.Forms.Cursors]::Default -and @($draft.Controls | Where-Object {$_ -is [Windows.Forms.Button] -and $_.Enabled}).Count -eq 0 -and $buttons[0].Top -gt $tile.StatusDividerY -and $buttons[0].Bottom -lt $tile.Height) "$locale $scale span $span sole native action and passive power intent"
+                        $bmp=[Drawing.Bitmap]::new($tile.Width,$tile.Height)
+                        $keep=[Drawing.Bitmap]::new($values[0].Width,$values[0].Height)
+                        $expectedGlyph=[Drawing.Bitmap]::new($values[0].Width,$values[0].Height)
+                        try{
+                            $tile.DrawToBitmap($bmp,$tile.ClientRectangle)
+                            $x=$tile.Width-[int][Math]::Round(12*$scale)
+                            $bg=$tile.BackColor
+                            $middle=[int][Math]::Round(116*$scale)
+                            Assert-Lbs337 ($bmp.GetPixel($x,$tile.DividerY).ToArgb() -ne $bg.ToArgb() -and $bmp.GetPixel($x,$tile.StatusDividerY).ToArgb() -ne $bg.ToArgb() -and $bmp.GetPixel($x,$middle).ToArgb() -eq $bg.ToArgb() -and -not $tile.PSObject.Properties['PowerDividerY']) "$locale $scale span $span actual two separators"
+                            $values[0].DrawToBitmap($keep,$values[0].ClientRectangle)
+                            $g=[Drawing.Graphics]::FromImage($expectedGlyph)
+                            $slot=[int][Math]::Round([LenovoSceneCardStyle]::ValueGlyphSlotDesign*$scale)
+                            try{
+                                $g.Clear($bg)
+                                [LenovoSceneTargetValueLabel]::DrawKeepUnchanged($g,[Drawing.Rectangle]::new(0,0,$slot,$keep.Height),[Windows.Forms.SystemInformation]::HighContrast)
+                            }finally{$g.Dispose()}
+                            Assert-Lbs337 ((Test-Lbs325GlyphParity $keep $expectedGlyph ([Drawing.Rectangle]::new(0,0,$slot,$keep.Height))) -and (Test-Lbs337GlyphShape $expectedGlyph $bg)) "$locale $scale span $span actual circled equals raster matches vector renderer"
+                        }finally{$bmp.Dispose();$keep.Dispose();$expectedGlyph.Dispose()}
+                        $editor.Tag.Default.SelectedIndex=1
+                        Assert-Lbs337 (-not $editor.Tag.PreviewDefault.KeepUnchanged -and -not $editor.Tag.PreviewDefault.DotAccent.IsEmpty -and $editor.Tag.Save.Enabled -and $tile.Controls[$valueNames[0]].KeepUnchanged -and $record.defaultIntent -ceq 'KeepUnchanged' -and $null -eq $record.defaultTarget) "$locale $scale span $span draft transition does not mutate saved intent"
+                    }finally{$editor.Dispose();$tile.Dispose()}
+                }
+                $side=[int][Math]::Round(16*$scale)
+                foreach($highContrast in @($false,$true)){
+                    $bmp=[Drawing.Bitmap]::new($side,$side)
+                    try{
+                        $g=[Drawing.Graphics]::FromImage($bmp)
+                        $bg=if($highContrast){[Drawing.SystemColors]::Window}else{[Drawing.Color]::FromArgb(28,28,28)}
+                        try{$g.Clear($bg);[LenovoSceneTargetValueLabel]::DrawKeepUnchanged($g,[Drawing.Rectangle]::new(0,0,$side,$side),$highContrast)}finally{$g.Dispose()}
+                        Assert-Lbs337 (Test-Lbs337GlyphShape $bmp $bg) "$locale $scale explicit system-color=$highContrast keep vector geometry"
+                    }finally{$bmp.Dispose()}
+                }
+            }
+        }
+        Write-Host "LBS337 CARD TOTAL $script:Lbs337Checks/56"
+        if($script:Lbs337Checks -ne 56){throw 'Unexpected LBS337 card total'}
+    }finally{$script:EntryAliases=$oldAliases;[void](Set-ActiveLocale -Locale $oldLocale)}
+}
+
 if($Lbs327Only){Invoke-Lbs327ResultTests;return}
 
 $dir=Join-Path ([IO.Path]::GetTempPath()) ('lbs286-ui-'+[guid]::NewGuid().ToString('N'))
@@ -576,6 +675,8 @@ try {
     $script:CurrentEntries=@([pscustomobject]@{Guid=$a;Title='Windows';Subtitle=(Get-LocalizedString -Key 'Boot.UsbChecking');Symbol=[string][char]0x25CF;Accent=$script:ColorBlue},[pscustomobject]@{Guid=$b;Title='Linux';Subtitle='Linux inventory';Symbol=[string][char]0x25CF;Accent=$script:ColorCyan})
     $script:EntryOrder=@($b,$a)
     $script:HiddenEntryGuids=@($b)
+    if($Lbs337Only){Invoke-Lbs337CardTests;return}
+    if(-not $Lbs325Only){Invoke-Lbs337CardTests}
     Invoke-Lbs325InputTests
     $script:Popup=New-PopupForm -TargetScale 1
     $script:Popup.Show();[Windows.Forms.Application]::DoEvents()
@@ -676,7 +777,7 @@ try {
         Assert-Ui ($editor.Tag.Name.MaxLength -eq 40 -and $editor.Tag.Name.BackColor -ne [Drawing.SystemColors]::Window) 'Scene editor dark bounded name input'
         Assert-Ui (@($editor.Tag.Symbols).Count -eq 7 -and @($editor.Tag.Symbols | Where-Object Checked).Count -eq 1 -and $editor.Tag.SelectedIcon -ceq 'none') 'Scene editor exposes seven mutually exclusive native symbols'
         Assert-Ui (-not $editor.Tag.Save.Enabled -and $editor.Tag.Default.SelectedIndex -eq 0 -and $editor.Tag.Next.SelectedIndex -eq -1) 'Scene editor requires explicit next target'
-        Assert-Ui ($editor.Tag.PreviewDefault.DotAccent.IsEmpty -and $editor.Tag.PreviewNext.DotAccent.IsEmpty) 'UX45 keep and unselected values have no category dot'
+        Assert-Ui ($editor.Tag.PreviewDefault.DotAccent.IsEmpty -and $editor.Tag.PreviewDefault.KeepUnchanged -and $editor.Tag.PreviewNext.DotAccent.IsEmpty -and -not $editor.Tag.PreviewNext.KeepUnchanged) 'LBS337 explicit keep differs from an unselected target without a category dot'
         $editor.Tag.Name.Text='Gaming'
         Assert-Ui ((Get-UiControl $editor 'SceneEditorCounter').Text -ceq '6 / 40') 'Scene editor counter follows name'
         $symbol=Get-UiControl $editor 'SceneSymbol-game'
@@ -722,14 +823,14 @@ try {
         try{
             $editor.Tag.PreviewNext.DrawToBitmap($dotBitmap,[Drawing.Rectangle]::new(0,0,$dotBitmap.Width,$dotBitmap.Height))
             $dotPixels=0
-            for($y=4;$y -lt $dotBitmap.Height-3;$y++){for($x=0;$x -lt 9;$x++){if($dotBitmap.GetPixel($x,$y).ToArgb() -eq $expectedInk.ToArgb()){$dotPixels++}}}
+            for($y=4;$y -lt $dotBitmap.Height-3;$y++){for($x=0;$x -lt [LenovoSceneCardStyle]::ValueGlyphSlotDesign;$x++){if($dotBitmap.GetPixel($x,$y).ToArgb() -eq $expectedInk.ToArgb()){$dotPixels++}}}
             Assert-Ui ($dotPixels -ge 5) 'UX45 hidden target category dot in actual draft raster'
         }finally{$dotBitmap.Dispose()}
-        Assert-Ui ($editor.Tag.PreviewNext.DotAccent -eq $expectedInk -and $editor.Tag.PreviewDefault.DotAccent.IsEmpty) 'UX45 draft uses exact hidden selector color with keep dot-free'
+        Assert-Ui ($editor.Tag.PreviewNext.DotAccent -eq $expectedInk -and $editor.Tag.PreviewDefault.DotAccent.IsEmpty -and $editor.Tag.PreviewDefault.KeepUnchanged) 'LBS337 draft uses exact hidden selector color and explicit neutral keep'
         $editor.Tag.Default.SelectedIndex=2
-        Assert-Ui ($editor.Tag.PreviewDefault.DotAccent -eq $editor.Tag.Default.SelectedItem.DisplayAccent -and $editor.Tag.DefaultHint.Text -ceq (Get-LocalizedString -Key 'Scenes.EditorDefaultSetHint') -and $editor.Tag.PreviewNext.DotAccent -eq $expectedInk) 'UX45-47 concrete standard adds own dot and contextual hint independently'
+        Assert-Ui ($editor.Tag.PreviewDefault.DotAccent -eq $editor.Tag.Default.SelectedItem.DisplayAccent -and -not $editor.Tag.PreviewDefault.KeepUnchanged -and $editor.Tag.DefaultHint.Text -ceq (Get-LocalizedString -Key 'Scenes.EditorDefaultSetHint') -and $editor.Tag.PreviewNext.DotAccent -eq $expectedInk) 'UX45-47 concrete standard adds own dot and contextual hint independently'
         $editor.Tag.Default.SelectedIndex=0
-        Assert-Ui ($editor.Tag.PreviewDefault.DotAccent.IsEmpty -and $editor.Tag.DefaultHint.Text -ceq (Get-LocalizedString -Key 'Scenes.EditorDefaultHint')) 'UX47 reverting standard clears dot and restores keep guidance'
+        Assert-Ui ($editor.Tag.PreviewDefault.DotAccent.IsEmpty -and $editor.Tag.PreviewDefault.KeepUnchanged -and $editor.Tag.DefaultHint.Text -ceq (Get-LocalizedString -Key 'Scenes.EditorDefaultHint')) 'UX47 reverting standard clears dot and restores keep guidance'
         $sep=Get-UiControl $editor 'SceneEditorPreviewDivider'
         $heading=Get-UiControl $editor 'SceneEditorPreviewTitle'
         Assert-Ui ($sep.Top -gt $editor.Tag.PowerHint.Bottom -and $heading.Top-$sep.Bottom -ge 4 -and $editor.Tag.Preview.Top -gt $heading.Bottom -and $editor.Tag.Preview.Bottom -lt $editor.Tag.Save.Parent.Top) 'UX48 preview separator and spacing retain complete card and footer'
@@ -745,9 +846,9 @@ try {
             }
         }
         Assert-Ui ($roundedOk -and [LenovoSceneChoiceSurface]::RadiusDesign -eq 4 -and $symbol -is [Windows.Forms.RadioButton] -and $editor.Tag.Default -is [LenovoSceneTargetSelector]) 'UX46 native rounded choice corners retain control types'
-        Assert-Ui ($editor.Tag.PreviewGlyph.Tag -ceq 'game' -and $editor.Tag.PreviewGlyph.Visible -and $editor.Tag.PreviewTitle.Text -ceq 'Gaming' -and $editor.Tag.Preview.Controls.Count -eq 11 -and $editor.Tag.PreviewGlyph.Width -eq 24) 'Scene editor live preview renders selected symbol and structured title'
+        Assert-Ui ($editor.Tag.PreviewGlyph.Tag -ceq 'game' -and $editor.Tag.PreviewGlyph.Visible -and $editor.Tag.PreviewTitle.Text -ceq 'Gaming' -and $editor.Tag.Preview.Controls.Count -eq 12 -and $editor.Tag.PreviewGlyph.Width -eq 24) 'Scene editor live preview renders selected symbol and structured title'
         Assert-Ui ($editor.Tag.Preview -is [LenovoScenePreviewCard] -and $editor.Tag.Preview.CornerRadius -eq 6 -and $editor.Tag.PreviewGlyph.Bottom -lt $editor.Tag.Preview.DividerY) 'Scene preview rounded corner and separated glyph geometry'
-        Assert-Ui ($editor.Tag.PreviewDefault.Bottom -lt (Get-UiControl $editor 'SceneEditorPreviewNextLabel').Top -and $editor.Tag.PreviewNext.Bottom -lt $editor.Tag.Preview.PowerDividerY -and $editor.Tag.PreviewPowerGlyph.Top -gt $editor.Tag.Preview.PowerDividerY -and $editor.Tag.PreviewNext.Font.Size -gt $editor.Tag.PreviewPower.Font.Size -and -not $editor.Tag.PreviewPower.Font.Bold -and $editor.Tag.PreviewPowerGlyph.Tag -ceq 'restart') 'Scene preview has spaced default and next groups and a distinct power glyph row'
+        Assert-Ui ($editor.Tag.PreviewDefault.Bottom -lt (Get-UiControl $editor 'SceneEditorPreviewNextLabel').Top -and $editor.Tag.PreviewNext.Bottom -lt (Get-UiControl $editor 'SceneEditorPreviewPowerLabel').Top -and $editor.Tag.PreviewPowerGlyph.Top -eq $editor.Tag.PreviewPower.Top -and $editor.Tag.PreviewNext.Font.Equals($editor.Tag.PreviewPower.Font) -and $editor.Tag.PreviewDefault.Font.Equals($editor.Tag.PreviewPower.Font) -and $editor.Tag.PreviewPowerGlyph.Tag -ceq 'restart') 'LBS337 three equivalent spaced configuration groups with passive power glyph'
         $symbol=(Get-UiControl $editor 'SceneSymbol-star');$symbol.Checked=$true
         Assert-Ui ($editor.Tag.PreviewGlyph.Tag -ceq 'star') 'Scene editor preview symbol updates immediately'
         (Get-UiControl $editor 'SceneSymbol-game').Checked=$true
@@ -812,7 +913,15 @@ try {
     Assert-Ui (Test-SceneActionRaster $review $reviewInk -BothHalves) 'UX49 Execute icon and native text raster contain readable ink'
     Assert-Ui ($mode.GetType().Name -ceq 'LenovoSceneActionButton' -and $mode.Glyph -ceq 'edit' -and $mode.Height -eq 28 -and $mode.FlatAppearance.BorderSize -eq 0 -and $mode.TabStop) 'UX36 native Edit is frameless icon text action'
     Assert-Ui ($review.GetType().Name -ceq 'LenovoSceneActionButton' -and $review.Glyph -ceq 'play' -and $review.Height -eq 28 -and $review.AccessibleDescription.Contains((Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'))) 'UX49 accessible Execute with play glyph'
-    Assert-Ui (-not $viewport.Controls[0].Controls['ScenePreviewButton'] -and $review.Text -ceq (Get-LocalizedString -Key 'Scenes.Execute')) 'UX49 no separate Review action despite unknown cached evidence'
+    $script:SceneUiStarts=0
+    $passivePower=$viewport.Controls[0].Controls['SceneEditorPreviewPower']
+    $passiveGlyph=$viewport.Controls[0].Controls['SceneEditorPreviewPowerGlyph']
+    $oldCursor=[Windows.Forms.Cursor]::Position
+    try {
+        [Lbs286OwnerProbe]::ClickAt($passivePower.PointToScreen([Drawing.Point]::new(4,4)))
+        [Lbs286OwnerProbe]::ClickAt($passiveGlyph.PointToScreen([Drawing.Point]::new(4,4)))
+        Assert-Ui (-not $viewport.Controls[0].Controls['ScenePreviewButton'] -and $review.Text -ceq (Get-LocalizedString -Key 'Scenes.Execute') -and $script:SceneUiStarts -eq 0 -and -not $script:ActiveOwnedDialog -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $ctx.Token) 'LBS337 actual passive power text and glyph clicks cannot execute or mutate'
+    }finally{[Windows.Forms.Cursor]::Position=$oldCursor}
     # Historical incomplete records never substitute a review action for Execute.
     $journalPath=Get-SceneExecutionJournalPath
     [IO.File]::WriteAllText($journalPath,'{"stage":"Dispatch"}')
@@ -889,14 +998,14 @@ try {
     $saved=$viewport.Controls[0]
     $savedBounds=@(foreach($k in @('SceneEditorPreviewName','SceneEditorPreviewGlyph','SceneEditorPreviewDefault','SceneEditorPreviewNext','SceneEditorPreviewPower')){$saved.Controls[$k].Bounds.ToString()}) -join '|'
     Assert-Ui ($saved -is [LenovoScenePreviewCard] -and $saved.Size -eq $script:DraftCardBounds -and $savedBounds -ceq $script:DraftCardContentBounds -and $saved.Controls['SceneEditorPreviewPower'].Text -ceq (Get-LocalizedString -Key 'Scenes.Power.Shutdown')) 'UX02 saved and draft share exact content layout and actual power intent'
-    Assert-Ui ($saved.Controls['SceneEditorPreviewDefault'].DotAccent.IsEmpty -and $saved.Controls['SceneEditorPreviewNext'].DotAccent -eq (Get-SceneTargetAccent -Guid $b)) 'UX45 saved card matches draft category and no keep dot'
+    Assert-Ui ($saved.Controls['SceneEditorPreviewDefault'].DotAccent.IsEmpty -and $saved.Controls['SceneEditorPreviewDefault'].KeepUnchanged -and $saved.Controls['SceneEditorPreviewNext'].DotAccent -eq (Get-SceneTargetAccent -Guid $b)) 'LBS337 saved card matches draft category and explicit neutral keep'
     $savedNext=$saved.Controls['SceneEditorPreviewNext']
     $savedInk=$savedNext.DotAccent
     $savedBitmap=[Drawing.Bitmap]::new($savedNext.Width,$savedNext.Height)
     try{
         $savedNext.DrawToBitmap($savedBitmap,[Drawing.Rectangle]::new(0,0,$savedBitmap.Width,$savedBitmap.Height))
         $n=0
-        for($y=4;$y -lt $savedBitmap.Height-3;$y++){for($x=0;$x -lt 9;$x++){if($savedBitmap.GetPixel($x,$y).ToArgb() -eq $savedInk.ToArgb()){$n++}}}
+        for($y=4;$y -lt $savedBitmap.Height-3;$y++){for($x=0;$x -lt [LenovoSceneCardStyle]::ValueGlyphSlotDesign;$x++){if($savedBitmap.GetPixel($x,$y).ToArgb() -eq $savedInk.ToArgb()){$n++}}}
         Assert-Ui ($n -ge 5 -and $savedNext.AccessibleName -ceq $savedNext.Text) 'UX45 saved dot paints actual category without changing accessible text'
     }finally{$savedBitmap.Dispose()}
     $entry=$script:CurrentEntries | Where-Object Guid -eq $b | Select-Object -First 1
@@ -957,8 +1066,8 @@ try {
     Assert-Ui (@($actions | Where-Object {-not $_.Enabled -or -not $_.TabStop -or -not $_.AccessibleName -or $_.AccessibleName.Contains($one)}).Count -eq 0) 'UX13 saved native icon actions retain keyboard and accessibility'
     Assert-Ui (-not $saved.Controls['SceneCardStatus'] -and $saved.AccessibleDescription -ceq (Get-LocalizedString -Key 'Scenes.StoredOnly')) 'UX28 saved card removes redundant visible status but retains accessible limitation'
     $powerLabel=$saved.Controls['SceneEditorPreviewPower']
-    Assert-Ui ($powerLabel.Top-$saved.PowerDividerY -eq 8 -and $saved.StatusDividerY-$powerLabel.Bottom -eq 8 -and $saved.Controls['SceneAction-Edit'].Top -eq 152) 'UX29 equal eight-unit power padding within unchanged card'
-    Assert-Ui ($saved.Controls['SceneEditorPreviewName'].Font.SizeInPoints -eq 10 -and -not $saved.Controls['SceneEditorPreviewName'].Font.Bold -and $saved.Controls['SceneEditorPreviewName'].Left -eq 34 -and $saved.Controls['SceneEditorPreviewName'].Font.Size -gt $saved.Controls['SceneEditorPreviewNext'].Font.Size -and $saved.Controls['SceneEditorPreviewNext'].Font.Size -gt $saved.Controls['SceneEditorPreviewPower'].Font.Size) 'UX27 smaller title and reclaimed width retain typography hierarchy'
+    Assert-Ui ($powerLabel.Top -eq 128 -and $saved.StatusDividerY-$powerLabel.Bottom -eq 4 -and $saved.Controls['SceneAction-Edit'].Top -eq 152 -and -not $saved.PSObject.Properties['PowerDividerY']) 'LBS337 no internal power separator and unchanged management geometry'
+    Assert-Ui ($saved.Controls['SceneEditorPreviewName'].Font.SizeInPoints -eq 10 -and -not $saved.Controls['SceneEditorPreviewName'].Font.Bold -and $saved.Controls['SceneEditorPreviewName'].Left -eq 34 -and $saved.Controls['SceneEditorPreviewName'].Font.Size -gt $saved.Controls['SceneEditorPreviewNext'].Font.Size -and $saved.Controls['SceneEditorPreviewNext'].Font.Equals($saved.Controls['SceneEditorPreviewPower'].Font) -and $saved.Controls['SceneEditorPreviewDefault'].Font.Equals($saved.Controls['SceneEditorPreviewPower'].Font)) 'LBS337 scene identity remains prominent over equivalent values'
     $oldCursor=[Windows.Forms.Cursor]::Position
     try {
         foreach($action in @($actions[0],$actions[2])){
@@ -1188,7 +1297,7 @@ try {
         Assert-Ui ($icons[0].Width -eq 70 -and $icons[0].Height -eq 70 -and [Math]::Abs($icons[0].Left+$icons[2].Right-$probe.Tag.Preview.Width) -le 2 -and $icons[2].Bottom -le $probe.Tag.Preview.Height) 'UX13 centered icon group scales to 250 percent'
         $probe.Tag.Next.SelectedIndex=0
         Assert-Ui ($probe.Tag.PreviewNext.DotAccent -eq $probe.Tag.Next.SelectedItem.DisplayAccent -and $probe.Tag.Preview.DesignScale -eq 2.5 -and $probe.Tag.PreviewNext.Width -gt 300) 'UX45 target color and scale retained at 250 percent'
-        Assert-Ui ($probe.Tag.Preview.Height -eq 460 -and $probe.Tag.PreviewPowerGlyph.Top -gt $probe.Tag.Preview.PowerDividerY -and $probe.Tag.Save.Height -eq 90 -and $probe.Tag.PowerButtons[0].Height -eq 80) 'Scene editor preview and footer preserve scaled spacing at 250 percent'
+        Assert-Ui ($probe.Tag.Preview.Height -eq 460 -and $probe.Tag.PreviewPowerGlyph.Top -eq $probe.Tag.PreviewPower.Top -and $probe.Tag.PreviewPower.Bottom -lt $probe.Tag.Preview.StatusDividerY -and $probe.Tag.Save.Height -eq 90 -and $probe.Tag.PowerButtons[0].Height -eq 80) 'Scene editor preview and footer preserve scaled spacing at 250 percent'
         Assert-Ui ($probe.ClientSize.Height -le $area.Height -and $probe.ClientSize.Width -le $area.Width -and $probe.Tag.Root.AutoScroll -and $probe.Tag.Root.AutoScrollMinSize.Height -eq 1725 -and $probe.Tag.Preview.CornerRadius -eq 15 -and $probe.Tag.Name.Parent.Width -eq 895 -and $probe.Tag.Name.Left -ge 15) 'Scene editor 250 percent layout retains scroll access on constrained work area'
     } finally {$probe.Dispose()}
     # Real target model and alias, not inference from a display name.
