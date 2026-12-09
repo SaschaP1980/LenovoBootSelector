@@ -1,5 +1,9 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.0.24 - Qualify the complete autonomous release process (LBS-322)
+
+- Increase the release version only to qualify the complete autonomous Work-Path, including native test communication, exact qualification status and durable terminal release observation. No functional or release-authority changes.
+
 ## v2.0.0.23 - Qualify release handoff and harden native test communication (LBS-322)
 
 - Qualify the autonomous Work-Path, including verified qualification status delivery and durable terminal failure observation. The initial automatic Candidate passed Development Completion but was blocked by the native fixture; publication recovery is manually supervised.
