@@ -92,8 +92,30 @@ try {
                 $hc=[Windows.Forms.SystemInformation]::HighContrast
                 $expectedKnob=if ($hc) { [Drawing.SystemColors]::ControlText } else { [Drawing.Color]::White }
                 $expectedTrack=if ($hc) { if ($checked) { [Drawing.SystemColors]::Highlight } else { [Drawing.SystemColors]::ControlDark } } elseif ($checked) { $toggle.AccentColor } else { [Drawing.Color]::FromArgb(85,85,85) }
-                $ok=$knob.ToArgb() -eq $expectedKnob.ToArgb() -and $track.ToArgb() -eq $expectedTrack.ToArgb() -and $x -ge 0 -and $y -ge 0 -and $x+$w -le $toggle.Width -and $y+$h -le $toggle.Height
-                Write-Host "LBS247 TOGGLE RASTER dpi=$($c.Dpi) checked=$checked result=$ok"
+                # LBS-338: only the normal, enabled off track receives Satin.
+                # Independently rasterize the shared material at its intended
+                # track bounds, not the toggle's actual painted pixels.
+                $materialOk=$true
+                if (-not $hc -and -not $checked) {
+                    $reference=[Drawing.Bitmap]::new($toggle.Width,$toggle.Height)
+                    try {
+                        $reference.SetResolution([single]$c.Dpi,[single]$c.Dpi)
+                        $rg=[Drawing.Graphics]::FromImage($reference)
+                        try {
+                            $bounds=[Drawing.Rectangle]::new($x,$y,$w,$h)
+                            $brush=[LenovoSatinMaterial]::CreateSurfaceBrush($bounds,$expectedTrack,[LenovoSatinRole]::Action,$false)
+                            try { $rg.FillRectangle($brush,$bounds) } finally { $brush.Dispose() }
+                        } finally { $rg.Dispose() }
+                        $expectedTrack=$reference.GetPixel($right,$mid)
+                        $upper=$y+[int][Math]::Floor($h*0.25)
+                        $lower=$y+[int][Math]::Floor($h*0.75)
+                        $upperPixel=$bm.GetPixel($right,$upper)
+                        $lowerPixel=$bm.GetPixel($right,$lower)
+                        $materialOk=$upperPixel.ToArgb() -eq $reference.GetPixel($right,$upper).ToArgb() -and $lowerPixel.ToArgb() -eq $reference.GetPixel($right,$lower).ToArgb() -and $upperPixel.R -gt $lowerPixel.R
+                    } finally { $reference.Dispose() }
+                }
+                $ok=$materialOk -and $knob.ToArgb() -eq $expectedKnob.ToArgb() -and $track.ToArgb() -eq $expectedTrack.ToArgb() -and $x -ge 0 -and $y -ge 0 -and $x+$w -le $toggle.Width -and $y+$h -le $toggle.Height
+                Write-Host "LBS247 TOGGLE RASTER dpi=$($c.Dpi) checked=$checked result=$ok track=$track expected=$expectedTrack material=$materialOk"
                 if (-not $ok) { $toggleOk=$false }
             } finally { $paint.Dispose(); $g.Dispose(); $bm.Dispose() }
         }

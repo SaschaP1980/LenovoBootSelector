@@ -215,6 +215,82 @@ public static class LenovoLocaleFlags
 }
 
 // LBS-270: action hover is independent of status, selection and operation ink.
+// LBS-338: bounded, opaque satin material. The caller owns semantic state,
+// geometry, hit testing and paint order. Every brush is owned by its caller.
+public enum LenovoSatinRole { Card, Tab, Action, Chrome }
+
+public static class LenovoSatinMaterial
+{
+    private static Color Lift(Color color, int delta)
+    {
+        return Color.FromArgb(Math.Min(255,color.R+delta),Math.Min(255,color.G+delta),Math.Min(255,color.B+delta));
+    }
+
+    public static Brush CreateSurfaceBrush(Rectangle bounds, Color surface, LenovoSatinRole role, bool highContrast)
+    {
+        if (highContrast || bounds.Width<2 || bounds.Height<2)
+            return new SolidBrush(surface);
+        int lift=role==LenovoSatinRole.Card?22:role==LenovoSatinRole.Action?18:role==LenovoSatinRole.Tab?14:22;
+        float depth=role==LenovoSatinRole.Card?0.24f:role==LenovoSatinRole.Action?0.88f:role==LenovoSatinRole.Tab?0.82f:0.10f;
+        var brush=new LinearGradientBrush(bounds,Lift(surface,lift),surface,LinearGradientMode.Vertical);
+        try {
+            var blend=new ColorBlend(4);
+            blend.Colors=new Color[]{Lift(surface,lift),Lift(surface,lift/2),surface,surface};
+            blend.Positions=new float[]{0f,depth*0.36f,depth,1f};
+            brush.InterpolationColors=blend;
+            return brush;
+        } catch { brush.Dispose(); throw; }
+    }
+
+    public static Brush CreateEdgeBrush(Rectangle bounds, Color lowerEdge, bool highContrast)
+    {
+        if (highContrast || bounds.Width<2 || bounds.Height<2)
+            return new SolidBrush(lowerEdge);
+        return new LinearGradientBrush(bounds,Lift(lowerEdge,36),lowerEdge,LinearGradientMode.Vertical);
+    }
+
+    // Native buttons keep native text, borders, default and focus paint.
+    // The thin inner highlight belongs only to a neutral idle action.
+    public static void DrawNeutralInnerEdge(Graphics g, Rectangle bounds, Color border, int inset)
+    {
+        if (SystemInformation.HighContrast || border.A==0 || border.R!=border.G || border.G!=border.B ||
+            inset<1 || bounds.Width<=2*inset+4 || bounds.Height<=2*inset+4) return;
+        using (var ink=new SolidBrush(Lift(border,24)))
+            g.FillRectangle(ink,bounds.Left+inset+2,bounds.Top+inset,bounds.Width-2*inset-4,1);
+    }
+
+    public static Color RaisedNeutral(Color surface) { return Lift(surface,5); }
+}
+
+// The same noninteractive panel background serves chrome and filled passive
+// summary cards. Native background painting remains authoritative for
+// transparency, background images, and Windows High Contrast.
+public class LenovoSatinSurfacePanel : Panel
+{
+    private readonly LenovoSatinRole materialRole;
+    public LenovoSatinSurfacePanel(LenovoSatinRole role)
+    {
+        materialRole=role;
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+    }
+    protected override void OnSystemColorsChanged(EventArgs e) {
+        base.OnSystemColorsChanged(e); Invalidate(true);
+    }
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        if (SystemInformation.HighContrast || BackColor.A!=255 || BackgroundImage!=null) {
+            base.OnPaintBackground(e);
+            return;
+        }
+        using (var fill=LenovoSatinMaterial.CreateSurfaceBrush(ClientRectangle,BackColor,materialRole,false))
+            e.Graphics.FillRectangle(fill,ClientRectangle);
+    }
+}
+public sealed class LenovoSatinChromePanel : LenovoSatinSurfacePanel
+{
+    public LenovoSatinChromePanel() : base(LenovoSatinRole.Chrome) { }
+}
+
 public static class LenovoInteractionPalette
 {
     public static readonly Color Hover = Color.FromArgb(255,110,102);
@@ -594,6 +670,13 @@ public sealed class LenovoActionButton : Button
             PaintDisabledText(e.Graphics);
         DrawStatusFeedback(e.Graphics);
         PaintDropdownTriangle(e.Graphics);
+        Form owner=FindForm();
+        if (Enabled && !hovered && !keyPressed && !mousePressed && !Focused && !InlineAction &&
+            !PreserveSelection && !feedbackKind.HasValue && FlatStyle==FlatStyle.Flat &&
+            BackColor.R==BackColor.G && BackColor.G==BackColor.B &&
+            (owner==null || owner.AcceptButton!=this) &&
+            (Control.MouseButtons & System.Windows.Forms.MouseButtons.Left)==0)
+            LenovoSatinMaterial.DrawNeutralInnerEdge(e.Graphics,ClientRectangle,FlatAppearance.BorderColor,FlatAppearance.BorderSize);
         if (!Enabled || !hovered || SystemInformation.HighContrast || keyPressed || mousePressed ||
             (Control.MouseButtons & System.Windows.Forms.MouseButtons.Left) != 0) return;
         if (InlineAction) LenovoInteractionPalette.DrawInlineUnderline(e.Graphics,ClientRectangle,Text,Font,TextAlign==ContentAlignment.MiddleLeft);
@@ -969,8 +1052,16 @@ public sealed class LenovoMenuRenderer : ToolStripProfessionalRenderer
             : (submenu ? submenuBg : rootBg);
         GraphicsState ownerState = e.Graphics.Save();
         e.Graphics.ResetClip();
+        Rectangle menuBounds=new Rectangle(Point.Empty,dropDown.ClientRectangle.Size);
         using (Brush bgBrush = new SolidBrush(surface))
-            e.Graphics.FillRectangle(bgBrush, new Rectangle(Point.Empty, dropDown.ClientRectangle.Size));
+            e.Graphics.FillRectangle(bgBrush,menuBounds);
+        // Keep the full menu body matte; the narrow top band never replaces
+        // the independently owned selection/hover surface.
+        if (!SystemInformation.HighContrast && menuBounds.Width>1 && menuBounds.Height>1) {
+            Rectangle band=new Rectangle(0,0,menuBounds.Width,Math.Min(menuBounds.Height,Math.Max(2,(int)Math.Round(6f*e.Graphics.DpiY/96f))));
+            using (Brush sheen=LenovoSatinMaterial.CreateSurfaceBrush(band,surface,LenovoSatinRole.Action,false))
+                e.Graphics.FillRectangle(sheen,band);
+        }
 
         // v0.3.4: Paint the active row in ToolStrip owner coordinates.
         // Per-item renderer Graphics instances are clipped by WinForms to the
@@ -1849,6 +1940,9 @@ public sealed class LenovoSettingsActionButton : Button
             (!Enabled ? LenovoSettingsInk.Muted(false) : Destructive ? Color.FromArgb(239,86,78) : ForeColor);
         if (!hc && Enabled && hovering && !pressed) fg = LenovoInteractionPalette.Hover;
         g.Clear(bg);
+        if (!hc && Enabled && language && !LanguageSelected && !pressed && !hovering && !Focused)
+            using (Brush satin=LenovoSatinMaterial.CreateSurfaceBrush(ClientRectangle,bg,LenovoSatinRole.Action,false))
+                g.FillRectangle(satin,ClientRectangle);
         float dpi = g.DpiX;
         int px = LenovoSettingsInk.Px(dpi,1);
         Rectangle text = LenovoSettingsInk.TextBounds(ClientRectangle,dpi,language);
@@ -1933,7 +2027,9 @@ public sealed class LenovoSettingsToggle : CheckBox
                 path.AddArc(r.Left,r.Top,h,h,90,180);
                 path.AddArc(r.Right-h,r.Top,h,h,270,180);
                 path.CloseFigure();
-                using (Brush brush=new SolidBrush(fill)) g.FillPath(brush,path);
+                using (Brush brush=LenovoSatinMaterial.CreateSurfaceBrush(r,fill,LenovoSatinRole.Action,
+                    hc || Checked || !Enabled || TileHovered))
+                    g.FillPath(brush,path);
                 // Hover belongs to the switch, not its keyboard focus perimeter.
                 if (!hc && Enabled && TileHovered)
                     using (Pen pen=new Pen(LenovoInteractionPalette.Hover,Math.Max(1f,LenovoSettingsInk.Px(g.DpiX,2)))) g.DrawPath(pen,path);
@@ -2147,7 +2243,7 @@ public static class LenovoMainViewTabStyle
             using(var background=new SolidBrush(backdrop)) g.FillRectangle(background,0,0,w,h);
             g.SmoothingMode=SmoothingMode.AntiAlias;
             using(var contour=new GraphicsPath())
-            using(var fill=new SolidBrush(surface))
+            using(var fill=LenovoSatinMaterial.CreateSurfaceBrush(new Rectangle(0,0,bounds.Width,bounds.Height),surface,LenovoSatinRole.Tab,hc))
             using(var pen=new Pen(selected?boundary:neutral,line)) {
                 contour.StartFigure();
                 contour.AddBezier(0,bottom,shoulder*0.50f,bottom,shoulder*0.50f,top,shoulder,top);
@@ -2158,7 +2254,7 @@ public static class LenovoMainViewTabStyle
                 if(selected) {
                     // Fill the final device-pixel row explicitly to avoid a translucent seam.
                     g.SmoothingMode=SmoothingMode.None;
-                    g.FillRectangle(fill,0,h-line,w,line);
+                    using(var seam=new SolidBrush(surface)) g.FillRectangle(seam,0,h-line,w,line);
                     g.SmoothingMode=SmoothingMode.AntiAlias;
                 }
                 g.DrawPath(pen,contour);
@@ -2290,6 +2386,8 @@ public sealed class LenovoSceneActionButton : Button
         Color background=Parent==null?BackColor:Parent.BackColor;
         Color surface=hc?SystemColors.Control:
             (!Enabled?Color.FromArgb(36,36,36):FooterAction?BackColor:Emphasized?Color.FromArgb(48,48,48):background);
+        bool tactile=FooterAction || (Parent is LenovoScenePreviewCard && Glyph=="play");
+        if(!hc && Enabled && tactile && !PrimaryAction) surface=LenovoSatinMaterial.RaisedNeutral(surface);
         if(Enabled && (hot||down)) surface=hc?SystemColors.ControlLight:
             (down?(PrimaryAction?Color.FromArgb(185,30,22):Color.FromArgb(52,52,52)):LenovoInteractionPalette.ButtonHoverSurface(surface));
         Color ink=hc?(Enabled?SystemColors.ControlText:SystemColors.GrayText):
@@ -2297,9 +2395,13 @@ public sealed class LenovoSceneActionButton : Button
         e.Graphics.Clear(background);
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
         using(var path=SurfacePath(4*scale)) {
-            using(var brush=new SolidBrush(surface)) e.Graphics.FillPath(brush,path);
-            if(!Enabled || hc || (FooterAction && !PrimaryAction))
-                using(var pen=new Pen(hc?SystemColors.ControlText:FooterAction&&Enabled?FlatAppearance.BorderColor:Color.FromArgb(65,65,65))) e.Graphics.DrawPath(pen,path);
+            bool satin=!hc && Enabled && tactile && !PrimaryAction && !down;
+            using(var brush=LenovoSatinMaterial.CreateSurfaceBrush(ClientRectangle,surface,LenovoSatinRole.Action,!satin)) e.Graphics.FillPath(brush,path);
+            if(!Enabled || hc || (tactile && !PrimaryAction)) {
+                Color edge=hc?SystemColors.ControlText:Enabled?FlatAppearance.BorderColor:Color.FromArgb(65,65,65);
+                using(var brush=LenovoSatinMaterial.CreateEdgeBrush(ClientRectangle,edge,!satin))
+                using(var pen=new Pen(brush)) e.Graphics.DrawPath(pen,path);
+            }
         }
         int side=Math.Max(1,(int)Math.Round(16*scale));
         int gap=Math.Max(1,(int)Math.Round(6*scale));
@@ -2469,14 +2571,19 @@ public sealed class LenovoScenePreviewCard : Panel
     {
         e.Graphics.Clear(Parent==null?BackColor:Parent.BackColor);
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-        using(var path=CardPath()) using(var fill=new SolidBrush(BackColor)) e.Graphics.FillPath(fill,path);
+        bool hc=SystemInformation.HighContrast;
+        using(var path=CardPath())
+        using(var fill=LenovoSatinMaterial.CreateSurfaceBrush(ClientRectangle,hc?SystemColors.Window:BackColor,LenovoSatinRole.Card,hc))
+            e.Graphics.FillPath(fill,path);
     }
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
         Color border=SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(80,80,80);
-        using(var path=CardPath()) using(var pen=new Pen(border)) e.Graphics.DrawPath(pen,path);
+        using(var path=CardPath())
+        using(var edge=LenovoSatinMaterial.CreateEdgeBrush(ClientRectangle,border,SystemInformation.HighContrast))
+        using(var pen=new Pen(edge)) e.Graphics.DrawPath(pen,path);
         if (!ShowDividers) return;
         int inset=(int)Math.Round(8*designScale);
         using(var pen=new Pen(SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(65,65,65))) {
@@ -2500,13 +2607,13 @@ public static class LenovoSceneChoiceSurface
         p.AddArc(x+w-d,y+h-d,d,d,0,90); p.AddArc(x,y+h-d,d,d,90,90); p.CloseFigure();
         return p;
     }
-    public static void PaintField(Graphics g,Rectangle bounds,Color background,Color fill,Color border,float scale) {
+    public static void PaintField(Graphics g,Rectangle bounds,Color background,Color fill,Color border,float scale,bool satin) {
         var state=g.Save();
         try {
             using(var bg=new SolidBrush(background)) g.FillRectangle(bg,bounds);
             g.SmoothingMode=SmoothingMode.AntiAlias;
             using(var path=Path(bounds,RadiusDesign*scale)) {
-                using(var brush=new SolidBrush(fill)) g.FillPath(brush,path);
+                using(var brush=LenovoSatinMaterial.CreateSurfaceBrush(bounds,fill,LenovoSatinRole.Action,!satin || SystemInformation.HighContrast)) g.FillPath(brush,path);
                 using(var pen=new Pen(border)) g.DrawPath(pen,path);
             }
         }finally{g.Restore(state);}
@@ -2715,7 +2822,7 @@ public sealed class LenovoSceneTargetSelector : Button
         Color ink=hc ? ((chosen || hover) ? SystemColors.HighlightText : SystemColors.WindowText) : PrimaryInk;
         Color secondary=hc ? ink : SecondaryInk;
         Color border=hc?SystemColors.WindowText:(focus?Color.FromArgb(184,184,184):hover?LenovoInteractionPalette.Hover:Color.FromArgb(80,80,80));
-        if(field && !hc) LenovoSceneChoiceSurface.PaintField(g,b,Parent==null?BackColor:Parent.BackColor,surface,border,Height/42f);
+        if(field && !hc) LenovoSceneChoiceSurface.PaintField(g,b,Parent==null?BackColor:Parent.BackColor,surface,border,Height/42f,Enabled && !hover && !focus && !pointerPress);
         else using (var brush=new SolidBrush(surface)) g.FillRectangle(brush,b);
         if (chosen) using (var brush=new SolidBrush(hc ? SystemColors.HighlightText : AccentColor))
             g.FillRectangle(brush,b.Left,b.Top,U(3),b.Height);

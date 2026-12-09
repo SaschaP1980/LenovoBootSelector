@@ -137,7 +137,7 @@ function Initialize-LenovoRegularDialog {
     $Form.BackColor = $Root.BackColor
     $Form.Text = $Title.Text
     $Form.AccessibleName = $Title.Text
-    $header = New-Object Windows.Forms.Panel
+    $header = if ('LenovoSatinChromePanel' -as [type]) { New-Object LenovoSatinChromePanel } else { New-Object Windows.Forms.Panel }
     $header.Name='DialogHeader'
     $header.BackColor=[Drawing.Color]::FromArgb(9,9,9)
     $Title.Name='DialogTitle'
@@ -157,7 +157,7 @@ function Initialize-LenovoRegularDialog {
         $body.Controls.Add($control)
     }
     $viewport.Controls.Add($body)
-    $footer = New-Object Windows.Forms.Panel
+    $footer = if ('LenovoSatinChromePanel' -as [type]) { New-Object LenovoSatinChromePanel } else { New-Object Windows.Forms.Panel }
     $footer.Name='DialogActions'
     $footer.BackColor=[Drawing.Color]::FromArgb(24,24,24)
     # Reparenting a button clears WinForms' accept/cancel reference. Preserve

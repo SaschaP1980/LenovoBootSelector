@@ -1,5 +1,23 @@
 # Test structure
 
+## Premium Satin material contracts (LBS-338)
+
+The existing native scene UI fixture includes independently counted material probes without changing the historical LBS-325/337/286 totals: shared brush 16, rounded field 4 in normal contrast, passive card/chrome panel 4, actual normal card gradient 8, and actual navigation/menu-owner rendering 28 (two locales, two design scales, both navigation rows in idle/hover-surface/disabled states plus root menu background). The navigation fixture injects paint-state colors only and retains existing native pointer/keyboard/action contracts separately. Explicit contrast branches and design-scale rasters do not substitute for a physical High Contrast/DPI session.
+
+## Optional Premium Satin comparison probe (LBS-338)
+
+The native scene UI fixture has a separate, opt-in measurement mode. Use the **same fixture script** in two fresh Windows PowerShell 5.1 processes on the same machine/runner, with separate deterministically prepared source trees for pinned baseline and proposed work. For example, from the Work checkout:
+
+```powershell
+powershell.exe -NoProfile -File tests/Test-LBS286-SceneUi.ps1 -Lbs338BenchmarkOnly -BenchmarkSourceRoot C:\lbs\baseline
+powershell.exe -NoProfile -File tests/Test-LBS286-SceneUi.ps1 -Lbs338BenchmarkOnly -BenchmarkSourceRoot C:\lbs\work
+```
+
+The baseline for LBS-338 is main `8214cf0d0d50557010f6eb1abbf9768970dea9fe` (v2.0.2.0). Both source roots must have their own synchronized generated runtime before the measurement; record exact Git SHAs and verify their runtime hashes independently. The probe emits one `LBS338_POPUP_BENCHMARK` JSON record with manifest version, runtime and template SHA-256, OS/PowerShell version, observed High Contrast, and per-iteration native form construction, Show/DoEvents, full DrawToBitmap, Hide/Show/DoEvents reopen durations plus GDI/USER object counts before, while live, and after disposal. The fixed isolated fixture has two scenes, DE/EN, 1.0/2.5 design scales, one unreported warm-up and five measured iterations per case by default (3–20 configurable). Compare raw samples by matching case and report median/range and resource-count trends; do not treat one measurement as a performance threshold. Run baseline/work in alternating order if practical, under equivalent normal/High Contrast session and display conditions. No threshold or PASS is asserted by this probe.
+
+This is not a measurement of full tray-to-screen startup, actual monitor DPI, production firmware activity or every application surface. The fixture uses temporary settings and the existing action/firmware stubs; it does not dispatch boot or power actions. Optional measurement mode does not change mandatory native assertion totals. A successful measurement and explicit acceptance decision are still required; an unexecuted fixture is NOT RUN.
+
+
 `tests/` contains only the **active canonical tests** and the baseline data they require. Version-specific historical validators are stored separately under [`../tests-history/`](../tests-history/).
 
 ## Verified restart admission (LBS-287)
