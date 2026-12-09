@@ -1,6 +1,6 @@
 ﻿#requires -version 5.1
 # LBS-286: native production WinForms scene paths, isolated files and no hardware.
-param([switch]$Lbs327Only)
+param([switch]$Lbs327Only,[switch]$Lbs325Only)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -34,6 +34,7 @@ using System.Runtime.InteropServices;
 public static class Lbs286OwnerProbe {
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,int message,IntPtr wp,IntPtr lp);
     public static void ClickAt(System.Drawing.Point point) {
         System.Windows.Forms.Cursor.Position=point;
         mouse_event(2,0,0,0,UIntPtr.Zero);
@@ -157,6 +158,276 @@ function Test-SceneEmptyGlyphRaster($Form,[int]$Size) {
         }
         return ($runs -eq 2)
     } finally {$bitmap.Dispose()}
+}
+
+# LBS-325: raster assertions inspect the actual retained Button renderer.
+function Test-Lbs325TabRaster($Bitmap,[bool]$Selected,[bool]$HighContrast,[Drawing.Color]$Content) {
+    $scale=$Bitmap.Height/28.0
+    $mid=[int][Math]::Floor($Bitmap.Width/2)
+    $edge=if($HighContrast){[Drawing.SystemColors]::Highlight}else{[LenovoInteractionPalette]::Active}
+    $neutral=if($HighContrast){[Drawing.SystemColors]::ControlDark}else{[Drawing.Color]::FromArgb(82,82,82)}
+    $expected=if($Selected){$edge}else{$neutral}
+    $bottom=if($Selected){if($HighContrast){[Drawing.SystemColors]::Window}else{$Content}}else{$edge}
+    $topFound=$false
+    for($y=0;$y -lt [Math]::Max(2,[int][Math]::Ceiling(2*$scale));$y++){
+        $pixel=$Bitmap.GetPixel($mid,$y)
+        $distance=[Math]::Abs([int]$pixel.R-[int]$expected.R)+[Math]::Abs([int]$pixel.G-[int]$expected.G)+[Math]::Abs([int]$pixel.B-[int]$expected.B)
+        if($distance -le 96){$topFound=$true}
+    }
+    # The open active bottom must be exactly the content color, not a red underline.
+    $open=$true
+    for($x=[int]($Bitmap.Width/3);$x -lt [int]($Bitmap.Width*2/3);$x++){
+        if($Bitmap.GetPixel($x,$Bitmap.Height-1).ToArgb() -ne $bottom.ToArgb()){$open=$false;break}
+    }
+    $corner=$Bitmap.GetPixel(0,0).ToArgb() -ne $expected.ToArgb()
+    if(-not ($topFound -and $open -and $corner)){
+        $topPixels=@(0..([Math]::Max(2,[int][Math]::Ceiling(2*$scale))-1)|ForEach-Object {$Bitmap.GetPixel($mid,$_).ToArgb()})
+        Write-Host "LBS325 raster diagnostic selected=$Selected size=$($Bitmap.Size) top=$topFound open=$open corner=$corner expected=$($expected.ToArgb()) topPixels=$($topPixels -join ',') bottomExpected=$($bottom.ToArgb()) bottomActual=$($Bitmap.GetPixel($mid,$Bitmap.Height-1).ToArgb())"
+    }
+    return ($topFound -and $open -and $corner)
+}
+function Assert-Lbs325([bool]$Value,[string]$Name) {
+    if(-not $Value){throw "FAIL LBS325 $Name"}
+    $script:Lbs325Checks++;Write-Host "PASS LBS325 $Name"
+}
+function Test-Lbs325ActualTab($Tab) {
+    $bmp=[Drawing.Bitmap]::new($Tab.Width,$Tab.Height)
+    try{
+        $Tab.DrawToBitmap($bmp,$Tab.ClientRectangle)
+        return Test-Lbs325TabRaster $bmp $Tab.Selected ([Windows.Forms.SystemInformation]::HighContrast) $Tab.BackColor
+    }finally{$bmp.Dispose()}
+}
+function Test-Lbs325GlyphParity($Actual,$Expected,[Drawing.Rectangle]$Bounds) {
+    for($y=$Bounds.Top;$y -lt $Bounds.Bottom;$y++){
+        for($x=$Bounds.Left;$x -lt $Bounds.Right;$x++){
+            if($Actual.GetPixel($x,$y).ToArgb() -ne $Expected.GetPixel($x,$y).ToArgb()){return $false}
+        }
+    }
+    return $true
+}
+function Test-Lbs325SettingsGlyphs([double]$Scale) {
+    $flags=[Reflection.BindingFlags]::Instance -bor [Reflection.BindingFlags]::NonPublic
+    $side=[int][Math]::Round(16*$Scale)
+    $dpi=[single](96*$Scale)
+    foreach($code in @('BootScenes','BootTargets')){
+        $button=New-Object LenovoSettingsActionButton
+        $button.StartupViewCode=$code;$button.ChoiceSelected=$false
+        $button.Text=Get-LocalizedString -Key (Get-StartupViewLabelKey $code)
+        $button.BackColor=$script:ColorSurface;$button.ForeColor=$script:ColorPrimary
+        $button.Size=[Drawing.Size]::new([int][Math]::Round(175*$Scale),[int][Math]::Round(32*$Scale))
+        $actual=[Drawing.Bitmap]::new($button.Width,$button.Height)
+        $expected=[Drawing.Bitmap]::new($button.Width,$button.Height)
+        try{
+            $actual.SetResolution($dpi,$dpi);$expected.SetResolution($dpi,$dpi)
+            $bounds=[Drawing.Rectangle]::new([int][Math]::Round(12*$Scale),[int][Math]::Floor(($button.Height-$side)/2),$side,$side)
+            $g=[Drawing.Graphics]::FromImage($actual)
+            try{
+                $args=[Windows.Forms.PaintEventArgs]::new($g,$button.ClientRectangle)
+                [void]$button.GetType().GetMethod('OnPaint',$flags).Invoke($button,@($args))
+            }finally{$g.Dispose()}
+            $g=[Drawing.Graphics]::FromImage($expected)
+            try{
+                $hc=[Windows.Forms.SystemInformation]::HighContrast
+                $g.Clear($(if($hc){[Drawing.SystemColors]::Control}else{$button.BackColor}))
+                $ink=if($hc){[Drawing.SystemColors]::ControlText}else{$button.ForeColor}
+                [LenovoMainViewGlyph]::Draw($g,($code -ceq 'BootScenes'),$bounds,$ink)
+            }finally{$g.Dispose()}
+            if(-not (Test-Lbs325GlyphParity $actual $expected $bounds)){return $false}
+        }finally{$button.Dispose();$actual.Dispose();$expected.Dispose()}
+    }
+    return $true
+}
+function Test-Lbs325TrayGlyphs([double]$Scale) {
+    $oldRoot=$script:StartupViewMenuRoot;$oldScenes=$script:StartupScenesMenuItem;$oldTargets=$script:StartupTargetsMenuItem
+    $root=New-StartupViewTrayMenu
+    try{
+        $menu=$root.DropDown;$menu.AutoSize=$false
+        $menu.Size=[Drawing.Size]::new(700,160)
+        foreach($item in $menu.Items){$item.AutoSize=$false;$item.Size=[Drawing.Size]::new(650,[int][Math]::Round(28*$Scale))}
+        $menu.PerformLayout()
+        $flags=[Reflection.BindingFlags]::Instance -bor [Reflection.BindingFlags]::NonPublic
+        $paint=[Windows.Forms.ToolStripRenderer].GetMethod('OnRenderItemText',$flags)
+        $renderer=New-Object LenovoMenuRenderer
+        $dpi=[single](96*$Scale)
+        $side=[int][Math]::Round(16*$Scale)
+        foreach($item in $menu.Items){
+            $scenes=$false
+            if(-not [LenovoMainViewGlyph]::TryGetStartupView($item,[ref]$scenes) -or $scenes -ne ($item.Tag -ceq 'BootScenes')){Write-Host "LBS325 tray identity diagnostic name=$($item.Name) owner=$($item.Owner.Name) tag=$($item.Tag) scenes=$scenes";return $false}
+            # The isolated, unopened dropdown has no OwnerItem yet; actual
+            # nested dropdowns reserve one additional physical edge pixel.
+            $inset=if($null -ne $menu.OwnerItem){1}else{0}
+            $left=$inset-$item.Bounds.Left
+            $bounds=[Drawing.Rectangle]::new(($left+[int][Math]::Round(10*$Scale)),[int][Math]::Floor(($item.Height-$side)/2),$side,$side)
+            if($bounds.Left -lt 0 -or $bounds.Top -lt 0){Write-Host "LBS325 tray bounds diagnostic item=$($item.Bounds) menu=$($menu.ClientRectangle) glyph=$bounds";return $false}
+            $actual=[Drawing.Bitmap]::new(700,140);$expected=[Drawing.Bitmap]::new(700,140)
+            try{
+                $actual.SetResolution($dpi,$dpi);$expected.SetResolution($dpi,$dpi)
+                $ink=[Drawing.Color]::White;$background=[Drawing.Color]::FromArgb(32,32,32)
+                $g=[Drawing.Graphics]::FromImage($actual)
+                try{
+                    $g.Clear($background)
+                    $args=[Windows.Forms.ToolStripItemTextRenderEventArgs]::new($g,$item,$item.Text,[Drawing.Rectangle]::new(0,0,650,$item.Height),$ink,$item.Font,[Drawing.ContentAlignment]::MiddleLeft)
+                    [void]$paint.Invoke($renderer,@($args))
+                    $textFits=($args.TextRectangle.Left -gt $bounds.Right -and $args.TextRectangle.Width -gt 0)
+                }finally{$g.Dispose()}
+                $g=[Drawing.Graphics]::FromImage($expected)
+                try{$g.Clear($background);[LenovoMainViewGlyph]::Draw($g,$scenes,$bounds,$ink)}finally{$g.Dispose()}
+                $parity=Test-Lbs325GlyphParity $actual $expected $bounds
+                if(-not $textFits -or -not $parity){
+                    $differences=0;$first=''
+                    for($y=$bounds.Top;$y -lt $bounds.Bottom;$y++){for($x=$bounds.Left;$x -lt $bounds.Right;$x++){
+                        $av=$actual.GetPixel($x,$y).ToArgb();$ev=$expected.GetPixel($x,$y).ToArgb()
+                        if($av -ne $ev){$differences++;if(-not $first){$first="x=$x y=$y actual=$av expected=$ev"}}
+                    }}
+                    Write-Host "LBS325 tray paint diagnostic item=$($item.Name) itemBounds=$($item.Bounds) ownerItem=$($menu.OwnerItem.Name) menu=$($menu.ClientRectangle) glyph=$bounds text=$($args.TextRectangle) textFits=$textFits parity=$parity differences=$differences first=$first"
+                    return $false
+                }
+            }finally{$actual.Dispose();$expected.Dispose()}
+        }
+        # A same-named unrelated menu item must never receive this scoped glyph.
+        $other=New-Object Windows.Forms.ToolStripMenuItem('Other')
+        try{$other.Name='StartupView.BootScenes';$otherScene=$false;return (-not [LenovoMainViewGlyph]::TryGetStartupView($other,[ref]$otherScene))}
+        finally{$other.Dispose()}
+    }finally{
+        $root.Dispose()
+        $script:StartupViewMenuRoot=$oldRoot;$script:StartupScenesMenuItem=$oldScenes;$script:StartupTargetsMenuItem=$oldTargets
+    }
+}
+function Invoke-Lbs325InputTests {
+    $script:Lbs325InputChecks=0
+    $oldCursor=[Windows.Forms.Cursor]::Position
+    try{
+        foreach($scale in @(1.0,2.5)){
+            $form=New-Object Windows.Forms.Form
+            $button=New-Object LenovoSceneNavigationTab
+            $other=New-Object Windows.Forms.Button
+            $button.IsSceneTab=$true;$button.Selected=$true;$button.Text='Boot Scenes'
+            $button.ForeColor=$script:ColorPrimary;$button.BackColor=$script:ColorBackground
+            $button.Bounds=[Drawing.Rectangle]::new(4,4,[int][Math]::Round(195*$scale),[int][Math]::Round(28*$scale))
+            $other.Bounds=[Drawing.Rectangle]::new(4,($button.Bottom+5),70,25)
+            $form.StartPosition=[Windows.Forms.FormStartPosition]::Manual
+            $form.Location=[Drawing.Point]::new(20,20)
+            $form.ClientSize=[Drawing.Size]::new(($button.Right+4),($other.Bottom+4))
+            $form.TopMost=$true
+            $form.Controls.Add($button);$form.Controls.Add($other)
+            $script:Lbs325InputClicks=0
+            $button.Add_Click({$script:Lbs325InputClicks++})
+            $before=[Drawing.Bitmap]::new($button.Width,$button.Height)
+            $focused=[Drawing.Bitmap]::new($button.Width,$button.Height)
+            try{
+                $form.Show();$form.Activate();[Windows.Forms.Application]::DoEvents()
+                [void]$other.Focus();[Windows.Forms.Application]::DoEvents()
+                $button.DrawToBitmap($before,$button.ClientRectangle)
+                [void]$button.Focus();[Windows.Forms.Application]::DoEvents()
+                $button.DrawToBitmap($focused,$button.ClientRectangle)
+                $different=-not (Test-Lbs325GlyphParity $before $focused $button.ClientRectangle)
+                if(-not $button.Focused -or -not $different -or $script:Lbs325InputClicks -ne 0){throw "FAIL LBS325 $scale native focus cue or focus-only action"}
+                $script:Lbs325InputChecks++;Write-Host "PASS LBS325 $scale native focus cue without click"
+                $key=[IntPtr]::new([int][Windows.Forms.Keys]::Space)
+                if(-not [Lbs286OwnerProbe]::PostMessage($button.Handle,0x100,$key,[IntPtr]::new(1)) -or -not [Lbs286OwnerProbe]::PostMessage($button.Handle,0x101,$key,[IntPtr]::new(-1073741823))){throw 'LBS325 native key message failed'}
+                [Windows.Forms.Application]::DoEvents()
+                if($script:Lbs325InputClicks -ne 1){throw "FAIL LBS325 $scale native Space activation"}
+                $script:Lbs325InputChecks++;Write-Host "PASS LBS325 $scale native Space activates once"
+                [Lbs286OwnerProbe]::ClickAt($button.PointToScreen([Drawing.Point]::new([int]($button.Width/2),[int]($button.Height/2))))
+                if($script:Lbs325InputClicks -ne 2){throw "FAIL LBS325 $scale native pointer activation"}
+                $script:Lbs325InputChecks++;Write-Host "PASS LBS325 $scale native pointer activates once"
+            }finally{$form.Dispose();$before.Dispose();$focused.Dispose()}
+        }
+        Write-Host "LBS325 INPUT TOTAL $script:Lbs325InputChecks/6"
+        if($script:Lbs325InputChecks -ne 6){throw 'Unexpected LBS325 input total'}
+    }finally{[Windows.Forms.Cursor]::Position=$oldCursor}
+}
+
+function Invoke-Lbs325NavigationTests($Form,$Tabs) {
+    $script:Lbs325Checks=0
+    $oldLocale=$script:UiLocale
+    $oldScale=[double]$Form.Tag
+    $oldView=$script:ActiveMainView
+    $policy=(Get-AppMainViewPreferences).startupView
+    $flags=[Reflection.BindingFlags]::Instance -bor [Reflection.BindingFlags]::NonPublic
+    $scene=$Tabs.Controls['MainView-BootScenes'];$target=$Tabs.Controls['MainView-BootTargets']
+    try{
+        foreach($locale in @('en-US','de-DE')){
+            [void](Set-ActiveLocale -Locale $locale -Persist)
+            foreach($scale in @(1.0,2.5)){
+                [void](Set-PopupDpiLayoutScale -Form $Form -Scale $scale)
+                Update-SceneMainViewLayout -Form $Form
+                $scene.PerformClick()
+                $sceneRaster=Test-Lbs325ActualTab $scene
+                $targetRaster=Test-Lbs325ActualTab $target
+                if(-not ($scene.Selected -and -not $target.Selected -and $sceneRaster -and $targetRaster)){Write-Host "LBS325 selection diagnostic view=$script:ActiveMainView scene=$($scene.Selected) target=$($target.Selected) sceneRaster=$sceneRaster targetRaster=$targetRaster formVisible=$($Form.Visible)"}
+                Assert-Lbs325 ($scene.Selected -and -not $target.Selected -and $sceneRaster -and $targetRaster) "$locale $scale actual open scene contour and inactive baseline"
+                $glyph=Get-UiControl $Form 'SceneEmptyGlyph'
+                $actual=[Drawing.Bitmap]::new($glyph.Width,$glyph.Height)
+                $expected=[Drawing.Bitmap]::new($glyph.Width,$glyph.Height)
+                try{
+                    $glyph.DrawToBitmap($actual,$glyph.ClientRectangle)
+                    $g=[Drawing.Graphics]::FromImage($expected)
+                    try{
+                        $g.Clear($glyph.BackColor)
+                        $ink=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::ControlText}else{$script:ColorSecondary}
+                        [LenovoMainViewGlyph]::Draw($g,$true,$glyph.ClientRectangle,$ink)
+                    }finally{$g.Dispose()}
+                    Assert-Lbs325 ((Test-Lbs325GlyphParity $actual $expected $glyph.ClientRectangle) -and (Test-SceneEmptyGlyphRaster $Form ([int][Math]::Round(36*$scale)))) "$locale $scale actual Empty State matches shared scene geometry"
+                }finally{$actual.Dispose();$expected.Dispose()}
+                $target.PerformClick()
+                Assert-Lbs325 ($target.Selected -and -not $scene.Selected -and (Test-Lbs325ActualTab $target) -and (Test-Lbs325ActualTab $scene) -and $Form.Controls['PopupRoot'].Controls['EntryList'].Visible) "$locale $scale actual target contour and existing view action"
+                $fits=$true
+                foreach($tab in @($scene,$target)){
+                    $g=$tab.CreateGraphics()
+                    try{
+                        $f=[Windows.Forms.TextFormatFlags]::SingleLine -bor [Windows.Forms.TextFormatFlags]::NoPadding -bor [Windows.Forms.TextFormatFlags]::NoPrefix
+                        $needed=[Windows.Forms.TextRenderer]::MeasureText($g,$tab.Text,$tab.Font,[Drawing.Size]::new(32767,$tab.Height),$f).Width
+                        $fits=$fits -and ($needed -le $tab.Width-2*[Math]::Round(14*$scale)-[Math]::Round(15*$scale)-[Math]::Round(6*$scale))
+                    }finally{$g.Dispose()}
+                }
+                Assert-Lbs325 ($fits -and $scene.TabStop -and $target.TabStop -and [Math]::Abs($scene.Width-$target.Width) -le 1 -and $scene.Right -eq $target.Left -and $target.Right -eq $Tabs.ClientSize.Width -and $scene.AccessibleName -ceq $scene.Text -and $target.AccessibleName -ceq $target.Text) "$locale $scale complete localized label and unchanged native equal hit areas"
+                [void]$scene.GetType().GetMethod('OnMouseEnter',$flags).Invoke($scene,@([EventArgs]::Empty))
+                try{Assert-Lbs325 (-not $scene.Selected -and (Test-Lbs325ActualTab $scene) -and $target.Selected) "$locale $scale native hover does not select"}
+                finally{[void]$scene.GetType().GetMethod('OnMouseLeave',$flags).Invoke($scene,@([EventArgs]::Empty))}
+                $scene.Enabled=$false
+                try{
+                    $scene.PerformClick()
+                    Assert-Lbs325 ($target.Selected -and -not $scene.Selected -and (Test-Lbs325ActualTab $scene)) "$locale $scale disabled click has no dispatch"
+                }finally{$scene.Enabled=$true}
+                $hcOk=$true
+                foreach($selected in @($true,$false)){
+                    $bmp=[Drawing.Bitmap]::new($scene.Width,$scene.Height)
+                    try{
+                        $g=[Drawing.Graphics]::FromImage($bmp)
+                        try{[LenovoMainViewTabStyle]::DrawSurface($g,[Drawing.Rectangle]::new(0,0,$bmp.Width,$bmp.Height),$scene.BackColor,$selected,$true,$true,$false,$true)}
+                        finally{$g.Dispose()}
+                        $hcOk=$hcOk -and (Test-Lbs325TabRaster $bmp $selected $true $scene.BackColor)
+                    }finally{$bmp.Dispose()}
+                }
+                Assert-Lbs325 ($hcOk -and [LenovoMainViewTabStyle]::Ink($scene.ForeColor,$false,$false,$true,$true,$true).ToArgb() -eq [Drawing.SystemColors]::GrayText.ToArgb()) "$locale $scale explicit system-color High Contrast renderer"
+                Assert-Lbs325 ((Test-Lbs325SettingsGlyphs $scale)) "$locale $scale actual settings choice uses canonical vector glyphs"
+                Assert-Lbs325 ((Test-Lbs325TrayGlyphs $scale)) "$locale $scale actual scoped tray renderer uses canonical glyphs and reserves text/check space"
+                $hover=[LenovoMainViewTabStyle]::Ink($scene.ForeColor,$false,$true,$true,$false,$false)
+                $pressed=[LenovoMainViewTabStyle]::Ink($scene.ForeColor,$false,$true,$true,$true,$false)
+                Assert-Lbs325 ($hover.ToArgb() -eq [LenovoInteractionPalette]::Hover.ToArgb() -and $pressed.ToArgb() -ne $hover.ToArgb() -and [LenovoMainViewTabStyle]::Surface($scene.BackColor,$true,$true,$true,$true,$false).ToArgb() -eq $scene.BackColor.ToArgb()) "$locale $scale hover and press remain independent without a selected seam"
+            }
+        }
+        $image=[Drawing.Bitmap]::new(64,64)
+        try{
+            $g=[Drawing.Graphics]::FromImage($image)
+            try{
+                $g.Clear([Drawing.Color]::Black)
+                [LenovoMainViewGlyph]::Draw($g,$false,[Drawing.Rectangle]::new(0,0,64,64),[Drawing.Color]::White)
+            }finally{$g.Dispose()}
+            $rows=$true
+            foreach($y in @(12,32,52)){$rows=$rows -and $image.GetPixel(9,$y).R -gt 100 -and $image.GetPixel(16,$y).R -lt 20 -and $image.GetPixel(40,$y).R -gt 100}
+            Assert-Lbs325 ($rows -and $image.GetPixel(40,22).R -lt 20 -and $image.GetPixel(40,42).R -lt 20) 'three separate dot-plus-line rows, not a box'
+        }finally{$image.Dispose()}
+        Assert-Lbs325 ((Get-AppMainViewPreferences).startupView -ceq $policy -and -not (Test-Path (Get-SceneLibraryPath))) 'navigation and rendering do not change startup policy or create a scene library'
+        Write-Host "LBS325 NAVIGATION TOTAL $script:Lbs325Checks/42"
+        if($script:Lbs325Checks -ne 42){throw 'Unexpected LBS325 navigation total'}
+    }finally{
+        [void](Set-ActiveLocale -Locale $oldLocale -Persist)
+        [void](Set-PopupDpiLayoutScale -Form $Form -Scale $oldScale)
+        Invoke-SceneMainViewChange -Form $Form -View $oldView
+        Update-SceneMainViewLayout -Form $Form
+    }
 }
 
 # LBS-327 owns a separately counted focused group inside the retained native UI
@@ -305,10 +576,13 @@ try {
     $script:CurrentEntries=@([pscustomobject]@{Guid=$a;Title='Windows';Subtitle=(Get-LocalizedString -Key 'Boot.UsbChecking');Symbol=[string][char]0x25CF;Accent=$script:ColorBlue},[pscustomobject]@{Guid=$b;Title='Linux';Subtitle='Linux inventory';Symbol=[string][char]0x25CF;Accent=$script:ColorCyan})
     $script:EntryOrder=@($b,$a)
     $script:HiddenEntryGuids=@($b)
+    Invoke-Lbs325InputTests
     $script:Popup=New-PopupForm -TargetScale 1
     $script:Popup.Show();[Windows.Forms.Application]::DoEvents()
     $rootPanel=$script:Popup.Controls['PopupRoot'];$panel=$rootPanel.Controls['SceneLibraryPanel']
     $tabs=$rootPanel.Controls['MainViewTabs'];$viewport=$panel.Controls['SceneTileViewport']
+    Invoke-Lbs325NavigationTests $script:Popup $tabs
+    if($Lbs325Only){return}
     Assert-Ui ($tabs.Visible -and $panel.Visible -and $tabs.Controls.Count -eq 2) 'Actual popup shows two peer tabs and default scene view'
     Assert-Ui (-not $rootPanel.Controls['EntryList'].Visible -and -not $rootPanel.Controls['RestartPanel'].Visible) 'Scene view does not expose manual execution controls'
     Assert-Ui ($rootPanel.Controls['SettingsPanel'].Visible -and -not $rootPanel.Controls['DefaultPanel'].Visible -and -not $rootPanel.Controls['ConfigSectionPanel'].Visible -and $rootPanel.Controls['FooterPanel'].Visible) 'UX30-31 scene view removes redundant configuration rows'
@@ -337,12 +611,10 @@ try {
     try {
         $sceneTab.DrawToBitmap($selectedBitmap,[Drawing.Rectangle]::new(0,0,$selectedBitmap.Width,$selectedBitmap.Height))
         $targetTab.DrawToBitmap($inactiveBitmap,[Drawing.Rectangle]::new(0,0,$inactiveBitmap.Width,$inactiveBitmap.Height))
-        $activeLine=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Highlight}else{[LenovoInteractionPalette]::Active}
-        $inactiveLine=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::ControlDark}else{[Drawing.Color]::FromArgb(48,48,48)}
-        Assert-Ui ($selectedBitmap.GetPixel(90,27).ToArgb() -eq $activeLine.ToArgb() -and $selectedBitmap.GetPixel(90,25).ToArgb() -eq $activeLine.ToArgb() -and $inactiveBitmap.GetPixel(90,27).ToArgb() -eq $inactiveLine.ToArgb() -and $selectedBitmap.GetPixel(0,0).ToArgb() -ne $activeLine.ToArgb()) 'UX32 actual selected underline raster without full red frame'
+        Assert-Ui ((Test-Lbs325TabRaster $selectedBitmap $true ([Windows.Forms.SystemInformation]::HighContrast) $sceneTab.BackColor) -and (Test-Lbs325TabRaster $inactiveBitmap $false ([Windows.Forms.SystemInformation]::HighContrast) $targetTab.BackColor)) 'LBS325 actual curved selected contour with open content edge and inactive baseline'
         [void]$targetTab.GetType().GetMethod('OnMouseEnter',$tabFlags).Invoke($targetTab,@([EventArgs]::Empty))
         $targetTab.DrawToBitmap($inactiveBitmap,[Drawing.Rectangle]::new(0,0,$inactiveBitmap.Width,$inactiveBitmap.Height))
-        Assert-Ui ($inactiveBitmap.GetPixel(0,0).ToArgb() -ne $activeLine.ToArgb() -and $inactiveBitmap.GetPixel(90,27).ToArgb() -eq $inactiveLine.ToArgb()) 'UX32 inactive hover never becomes selected or red framed'
+        Assert-Ui ((Test-Lbs325TabRaster $inactiveBitmap $false ([Windows.Forms.SystemInformation]::HighContrast) $targetTab.BackColor) -and -not $targetTab.Selected) 'LBS325 inactive hover preserves selection and contour'
     } finally {
         [void]$targetTab.GetType().GetMethod('OnMouseLeave',$tabFlags).Invoke($targetTab,@([EventArgs]::Empty))
         $selectedBitmap.Dispose();$inactiveBitmap.Dispose()
@@ -897,7 +1169,10 @@ try {
         $left=$settings.Tag.Body.Controls['ConfigurationAction-startup-scenes']
         $right=$settings.Tag.Body.Controls['ConfigurationAction-startup-targets']
         Assert-Ui ($left -is [LenovoSettingsActionButton] -and $right -is [LenovoSettingsActionButton] -and $left.StartupViewCode -ceq 'BootScenes' -and $right.StartupViewCode -ceq 'BootTargets' -and $left.ChoiceSelected -and -not $right.ChoiceSelected -and -not $settings.Tag.Body.Controls['StartupViewChoice'] -and $left.Right -eq $right.Left) 'Actual settings exposes two shared dark startup choice controls'
-        Assert-Ui ($startupMenu.DropDownItems.Count -eq 2 -and $script:StartupScenesMenuItem.Checked -and -not $script:StartupTargetsMenuItem.Checked -and $left.Text -ceq $script:StartupScenesMenuItem.Text -and $right.Text -ceq $script:StartupTargetsMenuItem.Text) 'Tray startup choices mirror settings labels and selection'
+        $sceneIdentity=$false;$targetIdentity=$true
+        $sceneGlyph=[LenovoMainViewGlyph]::TryGetStartupView($script:StartupScenesMenuItem,[ref]$sceneIdentity)
+        $targetGlyph=[LenovoMainViewGlyph]::TryGetStartupView($script:StartupTargetsMenuItem,[ref]$targetIdentity)
+        Assert-Ui ($sceneGlyph -and $sceneIdentity -and $targetGlyph -and -not $targetIdentity -and $startupMenu.DropDownItems.Count -eq 2 -and $script:StartupScenesMenuItem.Checked -and -not $script:StartupTargetsMenuItem.Checked -and $left.Text -ceq $script:StartupScenesMenuItem.Text -and $right.Text -ceq $script:StartupTargetsMenuItem.Text) 'Tray startup choices mirror settings labels and selection'
         Invoke-ConfigurationPopupAction -Control $right
         Assert-Ui ((Get-AppMainViewPreferences).startupView -ceq 'BootTargets' -and $script:ActiveMainView -ceq 'BootScenes' -and $right.ChoiceSelected -and $script:StartupTargetsMenuItem.Checked) 'Settings control persists next-session policy without switching current view'
         $script:StartupScenesMenuItem.PerformClick()
