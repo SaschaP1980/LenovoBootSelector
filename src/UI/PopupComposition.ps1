@@ -19,7 +19,7 @@ function Add-PopupHeaderSection {
 
     # LBS-174: fixed two-line header geometry. A reserved status row remains
     # in place even when no status is visible; the brand title never moves.
-    $header = New-Object System.Windows.Forms.Panel
+    $header = New-Object LenovoSatinChromePanel
     $header.Location = New-Object Drawing.Point(0, 0)
     $header.Size = New-Object Drawing.Size(390, 60)
     $header.BackColor = $script:ColorHeader
@@ -286,6 +286,22 @@ function Invoke-PopupNavigationRow {
 function Add-PopupNavigationRowHandlers {
     param([Windows.Forms.Control]$Row)
     $hintKey = if ($Row.Name -eq 'DefaultPanel') { 'Tooltip.DefaultNavigation' } else { 'Tooltip.Settings' }
+    # Paint only the neutral idle navigation surface, before its existing
+    # native keyboard cue and scene-view glyph. No interaction state or new
+    # hit target is introduced; hover and modal-owner colors stay authoritative.
+    if ('LenovoSatinMaterial' -as [type]) {
+        $Row.Add_Paint({
+            param($sender,$eventArgs)
+            if ([Windows.Forms.SystemInformation]::HighContrast -or
+                $sender.BackColor -ne $script:ColorSurface -or
+                $sender.KeyboardCueVisible -or $script:ActiveAuxiliaryPopup -or
+                $script:ActiveOwnedDialog -or
+                -not (Test-PopupNavigationRowInteractive -Row $sender)) { return }
+            $brush=[LenovoSatinMaterial]::CreateSurfaceBrush($sender.ClientRectangle,$sender.BackColor,[LenovoSatinRole]::Chrome,$false)
+            try { $eventArgs.Graphics.FillRectangle($brush,$sender.ClientRectangle) }
+            finally { $brush.Dispose() }
+        })
+    }
     foreach ($control in @($Row) + @($Row.Controls)) {
         if ($script:BootTypeToolTip) { $script:BootTypeToolTip.SetToolTip($control,(Get-LocalizedString -Key $hintKey)) }
         $control.Add_MouseEnter({ param($sender,$eventArgs) Set-PopupNavigationRowHover -Control $sender -Hover $true })
@@ -313,7 +329,7 @@ function Add-PopupSettingsSection {
     # v0.2.31: compact lower third with two aligned configuration rows and one
     # action area. The selected next-boot target is shown directly with Restart,
     # so the former duplicate status/footer block is no longer needed.
-    $configSection = New-Object System.Windows.Forms.Panel
+    $configSection = if ('LenovoSatinChromePanel' -as [type]) { New-Object LenovoSatinChromePanel } else { New-Object Windows.Forms.Panel }
     $configSection.Name = 'ConfigSectionPanel'
     $configSection.Location = New-Object Drawing.Point(0, 490)
     $configSection.Size = New-Object Drawing.Size(390, 20)
@@ -454,7 +470,7 @@ function Show-PowerActionMenu {
 function Add-PopupRestartSection {
     param([Parameter(Mandatory=$true)]$Root)
 
-    $restartPanel = New-Object System.Windows.Forms.Panel
+    $restartPanel = if ('LenovoSatinChromePanel' -as [type]) { New-Object LenovoSatinChromePanel } else { New-Object Windows.Forms.Panel }
     $restartPanel.Name = 'RestartPanel'
     $restartPanel.Location = New-Object Drawing.Point(0, 587)
     $restartPanel.Size = New-Object Drawing.Size(390, 65)
@@ -584,7 +600,7 @@ function Add-PopupRestartSection {
     $Root.Controls.Add($restartPanel)
 
     # Dedicated footer height prevents Segoe UI/DPI clipping at the bottom edge.
-    $footerPanel = New-Object System.Windows.Forms.Panel
+    $footerPanel = if ('LenovoSatinChromePanel' -as [type]) { New-Object LenovoSatinChromePanel } else { New-Object Windows.Forms.Panel }
     $footerPanel.Name = 'FooterPanel'
     $footerPanel.Location = New-Object Drawing.Point(0, 652)
     $footerPanel.Size = New-Object Drawing.Size(390, 20)
@@ -697,7 +713,7 @@ function Add-PopupManageEntriesSection {
     $managePanel.Controls.Add($saveManage)
     $script:ManageSaveButton = $saveManage
 
-    $manageFooter = New-Object System.Windows.Forms.Panel
+    $manageFooter = if ('LenovoSatinChromePanel' -as [type]) { New-Object LenovoSatinChromePanel } else { New-Object Windows.Forms.Panel }
     $manageFooter.Location = New-Object Drawing.Point(0, 44)
     $manageFooter.Size = New-Object Drawing.Size(390, 32)
     $manageFooter.BackColor = $script:ColorSurface
@@ -760,7 +776,7 @@ function New-AuxiliaryPopupForm {
     $large = [Drawing.Font]::new('Segoe UI',[single]11.5,[Drawing.FontStyle]::Bold)
     $symbol = [Drawing.Font]::new('Segoe UI Symbol',[single]18.0)
     $tip = New-LenovoDarkTooltip -Animate
-    $header = New-Object Windows.Forms.Panel
+    $header = if ('LenovoSatinChromePanel' -as [type]) { New-Object LenovoSatinChromePanel } else { New-Object Windows.Forms.Panel }
     $header.Name = 'AuxiliaryHeader'
     $header.TabIndex = 1
     $header.BackColor = $script:ColorHeader

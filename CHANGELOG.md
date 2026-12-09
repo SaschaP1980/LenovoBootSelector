@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.3.0 - Premium Satin application material theme (LBS-338)
+
+- Replace the regular dark appearance with a unified graphite Satin material language for scene cards, curved navigation tabs, shared chrome, neutral action surfaces, selector fields and menu backgrounds. Retain the existing matte content roles, semantic colors, passive configuration values and native interaction owners.
+- Extend shared native material rendering to auxiliary and regular dialogs, settings and portable preference summary cards, and optional startup recovery chrome with independent fallback. High Contrast suppresses decorative material effects; OS-owned UI remains native.
+- Add native material and state probes and an isolated comparative popup measurement mode. Preserve scene and preference data, boot intent, firmware, privilege boundaries and startup behavior; owner visual/performance acceptance remains separate.
+
 ## v2.0.2.1 - Harden release status readback (LBS-340)
 
 - Retry only temporarily missing release status contexts on a valid exact commit response, with a bounded six-read limit and two-second intervals. All eight release gates must succeed in one fresh response before activation; explicit failures, malformed responses and exhausted reads still block publication.

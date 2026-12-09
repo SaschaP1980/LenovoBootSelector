@@ -178,10 +178,12 @@ function New-PreferencesViewButton {
 
 function New-PreferencesBlock {
     param([Windows.Forms.Control[]]$Controls,[string]$Kind='Stack',[switch]$Card)
-    $panel=[Windows.Forms.Panel]::new()
+    $panel=if ($Card -and ('LenovoSatinSurfacePanel' -as [type])) {
+        [LenovoSatinSurfacePanel]::new([LenovoSatinRole]::Card)
+    } else { [Windows.Forms.Panel]::new() }
     $panel.TabStop=$false
     $panel.BackColor=if ($Card) {[Drawing.Color]::FromArgb(37,37,37)} else {[Drawing.Color]::Transparent}
-    # A card is a filled summary surface, not a framed box.
+    # A card is a passive filled summary surface, not a framed action.
     $panel.Tag=[pscustomobject]@{Kind=$Kind;Card=[bool]$Card;Items=$Controls}
     for ($i=0;$i -lt $Controls.Count;$i++) {
         $Controls[$i].TabIndex=$i

@@ -114,8 +114,26 @@ function Test-Lbs297Hotfix($Arrow,[string]$Tag) {
             # Require visible pixels on all four edges and actual background
             # margins on all sides, rather than a property the native host resets.
             $allEdges=@($edges | Where-Object {$_.R -ge 95 -and $_.G -ge 95 -and $_.B -ge 95}).Count -eq 4
-            $allMargins=@($margins | Where-Object {$_.ToArgb() -eq $menu.BackColor.ToArgb()}).Count -eq 4
-            Assert-Lbs297Hotfix "$Tag opened menu has contrasting border and distinct padded surface" ($allEdges -and $allMargins -and $menu.BackColor.R -ge 38 -and $selection.ToArgb() -ne $surface.ToArgb())
+            # Only the top padding now has the intentional Satin band.
+            # Compare it to the exact shared material, and all other margins
+            # to the matte menu surface; retain the distinct selection check.
+            $expectedTop=$menu.BackColor
+            if(-not [Windows.Forms.SystemInformation]::HighContrast){
+                $bandHeight=[Math]::Min($image.Height,[Math]::Max(2,[int][Math]::Round(6*$graphics.DpiY/96)))
+                $reference=[Drawing.Bitmap]::new($image.Width,$bandHeight)
+                try{
+                    $reference.SetResolution($graphics.DpiX,$graphics.DpiY)
+                    $rg=[Drawing.Graphics]::FromImage($reference)
+                    try{
+                        $band=[Drawing.Rectangle]::new(0,0,$image.Width,$bandHeight)
+                        $brush=[LenovoSatinMaterial]::CreateSurfaceBrush($band,$menu.BackColor,[LenovoSatinRole]::Action,$false)
+                        try{$rg.FillRectangle($brush,$band)}finally{$brush.Dispose()}
+                    }finally{$rg.Dispose()}
+                    if($edgeWidth -lt $bandHeight){$expectedTop=$reference.GetPixel($midX,$edgeWidth)}
+                }finally{$reference.Dispose()}
+            }
+            $allMargins=($surface.ToArgb() -eq $expectedTop.ToArgb()) -and (@($margins[1..3] | Where-Object {$_.ToArgb() -eq $menu.BackColor.ToArgb()}).Count -eq 3)
+            Assert-Lbs297Hotfix "$Tag opened menu has contrasting border and distinct padded surface" ($allEdges -and $allMargins -and $menu.BackColor.R -ge 38 -and $selection.ToArgb() -ne $surface.ToArgb() -and $selection.ToArgb() -ne $menu.BackColor.ToArgb())
         } finally { $graphics.Dispose() }
     } finally { $image.Dispose() }
     Send-Lbs297Key $menu Enter

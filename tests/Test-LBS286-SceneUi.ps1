@@ -1,11 +1,15 @@
 ﻿#requires -version 5.1
 # LBS-286: native production WinForms scene paths, isolated files and no hardware.
-param([switch]$Lbs327Only,[switch]$Lbs325Only,[switch]$Lbs337Only)
+param([switch]$Lbs327Only,[switch]$Lbs325Only,[switch]$Lbs337Only,
+      [switch]$Lbs338BenchmarkOnly,[string]$BenchmarkSourceRoot,
+      [ValidateRange(3,20)][int]$BenchmarkIterations=5)
+if($BenchmarkSourceRoot -and -not $Lbs338BenchmarkOnly){throw 'BenchmarkSourceRoot requires Lbs338BenchmarkOnly'}
+if($Lbs338BenchmarkOnly -and ($Lbs327Only -or $Lbs325Only -or $Lbs337Only)){throw 'Benchmark mode is independent of focused assertion modes'}
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
-$root=Split-Path -Parent $PSScriptRoot
+$root=if($Lbs338BenchmarkOnly -and $BenchmarkSourceRoot){(Resolve-Path -LiteralPath $BenchmarkSourceRoot).Path}else{Split-Path -Parent $PSScriptRoot}
 $template=[IO.File]::ReadAllText((Join-Path $root 'src\App\LenovoBootSelector.template.ps1'))
 $prefix='Add-Type -TypeDefinition @"'
 $begin=$template.IndexOf($prefix,[StringComparison]::Ordinal)+$prefix.Length
@@ -229,6 +233,12 @@ function Test-Lbs325SettingsGlyphs([double]$Scale) {
             try{
                 $hc=[Windows.Forms.SystemInformation]::HighContrast
                 $g.Clear($(if($hc){[Drawing.SystemColors]::Control}else{$button.BackColor}))
+                # The idle choice now uses the shared Satin action surface. Keep
+                # exact pixel parity for the canonical glyph over that material.
+                if(-not $hc){
+                    $brush=[LenovoSatinMaterial]::CreateSurfaceBrush($button.ClientRectangle,$button.BackColor,[LenovoSatinRole]::Action,$false)
+                    try{$g.FillRectangle($brush,$button.ClientRectangle)}finally{$brush.Dispose()}
+                }
                 $ink=if($hc){[Drawing.SystemColors]::ControlText}else{$button.ForeColor}
                 [LenovoMainViewGlyph]::Draw($g,($code -ceq 'BootScenes'),$bounds,$ink)
             }finally{$g.Dispose()}
@@ -338,8 +348,58 @@ function Invoke-Lbs325InputTests {
     }finally{[Windows.Forms.Cursor]::Position=$oldCursor}
 }
 
+# LBS-338: actual navigation consumers and menu owner paint, independent of
+# LBS-325's fixed assertion total. Explicit paint-state injection is limited
+# to the temporary fixture; existing native input tests own interaction.
+function Invoke-Lbs338NavigationMaterialTests($Form,$TargetTab,[double]$Scale,[string]$Locale) {
+    $oldDefault=$script:DefaultInteractionEnabled
+    $rootPanel=$Form.Controls['PopupRoot']
+    [void]$TargetTab.Focus()
+    try{
+        $script:DefaultInteractionEnabled=$true
+        foreach($row in @($rootPanel.Controls['SettingsPanel'],$rootPanel.Controls['DefaultPanel'])){
+            $oldBack=$row.BackColor;$oldEnabled=$row.Enabled
+            try{
+                foreach($state in @('Idle','HoverSurface','Disabled')){
+                    $row.Enabled=($state -ne 'Disabled')
+                    $row.BackColor=if($state -eq 'HoverSurface'){[LenovoInteractionPalette]::Tint($script:ColorSurface)}else{$script:ColorSurface}
+                    if($row.KeyboardCueVisible){throw 'LBS338 expected unfocused navigation row'}
+                    $bmp=[Drawing.Bitmap]::new($row.Width,$row.Height)
+                    try{
+                        $row.DrawToBitmap($bmp,$row.ClientRectangle)
+                        $top=$bmp.GetPixel(2,1);$body=$bmp.GetPixel(2,[int][Math]::Floor($row.Height/2))
+                        $satin=$state -eq 'Idle' -and -not [Windows.Forms.SystemInformation]::HighContrast
+                        $ok=if($satin){$top.R -gt $body.R -and $body.ToArgb() -eq $row.BackColor.ToArgb()}else{$top.ToArgb() -eq $row.BackColor.ToArgb() -and $body.ToArgb() -eq $row.BackColor.ToArgb()}
+                        if(-not $ok){throw "FAIL LBS338 navigation $($row.Name) locale=$Locale scale=$Scale state=$state top=$top body=$body"}
+                        $script:Lbs338NavigationChecks++
+                        Write-Host "PASS LBS338 navigation $($row.Name) locale=$Locale scale=$Scale state=$state"
+                    }finally{$bmp.Dispose()}
+                }
+            }finally{$row.BackColor=$oldBack;$row.Enabled=$oldEnabled}
+        }
+        $menu=[Windows.Forms.ToolStripDropDown]::new()
+        $menu.AutoSize=$false
+        $menu.Size=[Drawing.Size]::new([int](160*$Scale),[int](60*$Scale))
+        $bmp=[Drawing.Bitmap]::new($menu.ClientSize.Width,$menu.ClientSize.Height)
+        $bmp.SetResolution([single](96*$Scale),[single](96*$Scale))
+        $g=[Drawing.Graphics]::FromImage($bmp)
+        try{
+            $renderer=[LenovoMenuRenderer]::new()
+            $args=[Windows.Forms.ToolStripRenderEventArgs]::new($g,$menu,$menu.ClientRectangle,$menu.BackColor)
+            $renderer.DrawToolStripBackground($args)
+            $top=$bmp.GetPixel(10,1);$body=$bmp.GetPixel(10,$bmp.Height-2)
+            $base=[Drawing.Color]::FromArgb(22,22,22)
+            $ok=if([Windows.Forms.SystemInformation]::HighContrast){$top.ToArgb() -eq $base.ToArgb()}else{$top.R -gt $body.R}
+            if(-not $ok -or $body.ToArgb() -ne $base.ToArgb()){throw "FAIL LBS338 actual menu background locale=$Locale scale=$Scale top=$top body=$body"}
+            $script:Lbs338NavigationChecks++
+            Write-Host "PASS LBS338 actual menu background locale=$Locale scale=$Scale"
+        }finally{$g.Dispose();$bmp.Dispose();$menu.Dispose()}
+    }finally{$script:DefaultInteractionEnabled=$oldDefault}
+}
+
 function Invoke-Lbs325NavigationTests($Form,$Tabs) {
     $script:Lbs325Checks=0
+    $script:Lbs338NavigationChecks=0
     $oldLocale=$script:UiLocale
     $oldScale=[double]$Form.Tag
     $oldView=$script:ActiveMainView
@@ -371,6 +431,7 @@ function Invoke-Lbs325NavigationTests($Form,$Tabs) {
                     Assert-Lbs325 ((Test-Lbs325GlyphParity $actual $expected $glyph.ClientRectangle) -and (Test-SceneEmptyGlyphRaster $Form ([int][Math]::Round(36*$scale)))) "$locale $scale actual Empty State matches shared scene geometry"
                 }finally{$actual.Dispose();$expected.Dispose()}
                 $target.PerformClick()
+                Invoke-Lbs338NavigationMaterialTests $Form $target $scale $locale
                 Assert-Lbs325 ($target.Selected -and -not $scene.Selected -and (Test-Lbs325ActualTab $target) -and (Test-Lbs325ActualTab $scene) -and $Form.Controls['PopupRoot'].Controls['EntryList'].Visible) "$locale $scale actual target contour and existing view action"
                 $fits=$true
                 foreach($tab in @($scene,$target)){
@@ -420,6 +481,8 @@ function Invoke-Lbs325NavigationTests($Form,$Tabs) {
             Assert-Lbs325 ($rows -and $image.GetPixel(40,22).R -lt 20 -and $image.GetPixel(40,42).R -lt 20) 'three separate dot-plus-line rows, not a box'
         }finally{$image.Dispose()}
         Assert-Lbs325 ((Get-AppMainViewPreferences).startupView -ceq $policy -and -not (Test-Path (Get-SceneLibraryPath))) 'navigation and rendering do not change startup policy or create a scene library'
+        Write-Host "LBS338 NAVIGATION MATERIAL TOTAL $script:Lbs338NavigationChecks/28"
+        if($script:Lbs338NavigationChecks -ne 28){throw 'Unexpected LBS338 navigation material total'}
         Write-Host "LBS325 NAVIGATION TOTAL $script:Lbs325Checks/42"
         if($script:Lbs325Checks -ne 42){throw 'Unexpected LBS325 navigation total'}
     }finally{
@@ -589,7 +652,93 @@ function Test-Lbs337GlyphShape($Bitmap,[Drawing.Color]$Background) {
     return ($Bitmap.GetPixel(0,0).ToArgb() -eq $Background.ToArgb() -and $Bitmap.GetPixel([int][Math]::Floor(8*$s),[int][Math]::Floor(4*$s)).ToArgb() -eq $Background.ToArgb())
 }
 
+# LBS-338: verify real GDI+ material output in both explicit contrast modes.
+# Actual card consumers are checked in the existing LBS-337 native fixture.
+function Invoke-Lbs338MaterialTests {
+    $baseColor=[Drawing.Color]::FromArgb(25,25,25)
+    $checks=0
+    foreach($scale in @(1.0,2.5)){
+        foreach($role in @([LenovoSatinRole]::Card,[LenovoSatinRole]::Tab,[LenovoSatinRole]::Action,[LenovoSatinRole]::Chrome)){
+            $width=[int][Math]::Round(80*$scale);$height=[int][Math]::Round(60*$scale)
+            $bounds=[Drawing.Rectangle]::new(0,0,$width,$height)
+            $bmp=[Drawing.Bitmap]::new($width,$height)
+            $g=[Drawing.Graphics]::FromImage($bmp)
+            try {
+                foreach($hc in @($false,$true)){
+                    $surface=if($hc){[Drawing.SystemColors]::Window}else{$baseColor}
+                    $brush=[LenovoSatinMaterial]::CreateSurfaceBrush($bounds,$surface,$role,$hc)
+                    try {$g.FillRectangle($brush,$bounds)}finally{$brush.Dispose()}
+                    $x=[int]($width/2)
+                    $top=$bmp.GetPixel($x,1)
+                    $bottom=$bmp.GetPixel($x,$height-2)
+                    $ok=if($hc){$top.ToArgb() -eq $surface.ToArgb() -and $bottom.ToArgb() -eq $surface.ToArgb()}else{$top.R -gt $bottom.R -and $bottom.ToArgb() -eq $surface.ToArgb()}
+                    if(-not $ok){throw "FAIL LBS338 material role=$role scale=$scale highContrast=$hc top=$top bottom=$bottom"}
+                    $checks++
+                    Write-Host "PASS LBS338 material role=$role scale=$scale highContrast=$hc"
+                }
+            }finally{$g.Dispose();$bmp.Dispose()}
+        }
+    }
+    # The rounded selector field has the same idle material while an explicit
+    # non-satin state remains flat; preserve the parent-colored outside corner.
+    # This fixture does not toggle the Windows High Contrast setting.
+    if(-not [Windows.Forms.SystemInformation]::HighContrast){
+        $fieldChecks=0
+        foreach($scale in @(1.0,2.5)){
+            $width=[int][Math]::Round(160*$scale);$height=[int][Math]::Round(42*$scale)
+            $bounds=[Drawing.Rectangle]::new(0,0,$width,$height)
+            $parent=[Drawing.Color]::FromArgb(18,18,18)
+            $edge=[Drawing.Color]::FromArgb(80,80,80)
+            $bmp=[Drawing.Bitmap]::new($width,$height)
+            $g=[Drawing.Graphics]::FromImage($bmp)
+            try {
+                foreach($satin in @($true,$false)){
+                    [LenovoSceneChoiceSurface]::PaintField($g,$bounds,$parent,$baseColor,$edge,[single]$scale,$satin)
+                    $x=[int]($width/2);$top=$bmp.GetPixel($x,[int][Math]::Ceiling(3*$scale))
+                    $bottom=$bmp.GetPixel($x,$height-[int][Math]::Ceiling(3*$scale))
+                    $ok=if($satin){$top.R -gt $bottom.R}else{$top.ToArgb() -eq $baseColor.ToArgb() -and $bottom.ToArgb() -eq $baseColor.ToArgb()}
+                    if(-not $ok -or $bmp.GetPixel(0,0).ToArgb() -ne $parent.ToArgb()){throw "FAIL LBS338 rounded field scale=$scale satin=$satin"}
+                    $fieldChecks++
+                    Write-Host "PASS LBS338 rounded field scale=$scale satin=$satin"
+                }
+            }finally{$g.Dispose();$bmp.Dispose()}
+        }
+        if($fieldChecks -ne 4){throw 'Unexpected LBS338 rounded field total'}
+        Write-Host "LBS338 ROUNDED FIELD TOTAL $fieldChecks/4"
+    }else{Write-Host 'LBS338 ROUNDED FIELD NOT RUN: Windows High Contrast active'}
+    Write-Host "LBS338 MATERIAL TOTAL $checks/16"
+    if($checks -ne 16){throw 'Unexpected LBS338 material total'}
+
+    # Exercise the actual portable-preferences block factory and shared
+    # chrome panel, rather than only painting isolated material brushes.
+    $panelChecks=0
+    foreach($scale in @(1.0,2.5)){
+        $card=New-PreferencesBlock -Controls @() -Card
+        $plain=New-PreferencesBlock -Controls @()
+        $chrome=[LenovoSatinChromePanel]::new()
+        try{
+            if(-not ($card -is [LenovoSatinSurfacePanel]) -or $plain -is [LenovoSatinSurfacePanel] -or $card.TabStop -or $plain.TabStop -or $plain.BackColor -ne [Drawing.Color]::Transparent){throw 'FAIL LBS338 passive preference card ownership'}
+            foreach($surface in @($card,$chrome)){
+                $surface.Size=[Drawing.Size]::new([int](160*$scale),[int](60*$scale))
+                $surface.BackColor=$baseColor
+                $bmp=[Drawing.Bitmap]::new($surface.Width,$surface.Height)
+                try{
+                    $surface.DrawToBitmap($bmp,$surface.ClientRectangle)
+                    $top=$bmp.GetPixel(10,1);$bottom=$bmp.GetPixel(10,$surface.Height-2)
+                    $ok=if([Windows.Forms.SystemInformation]::HighContrast){$top.ToArgb() -eq $baseColor.ToArgb() -and $bottom.ToArgb() -eq $baseColor.ToArgb()}else{$top.R -gt $bottom.R -and $bottom.ToArgb() -eq $baseColor.ToArgb()}
+                    if(-not $ok){throw "FAIL LBS338 native surface=$($surface.GetType().Name) scale=$scale"}
+                    $panelChecks++
+                    Write-Host "PASS LBS338 native surface=$($surface.GetType().Name) scale=$scale"
+                }finally{$bmp.Dispose()}
+            }
+        }finally{$chrome.Dispose();$plain.Dispose();$card.Dispose()}
+    }
+    Write-Host "LBS338 NATIVE SURFACE TOTAL $panelChecks/4"
+    if($panelChecks -ne 4){throw 'Unexpected LBS338 native surface total'}
+}
+
 function Invoke-Lbs337CardTests {
+    Invoke-Lbs338MaterialTests
     $script:Lbs337Checks=0
     $oldLocale=$script:UiLocale;$oldAliases=$script:EntryAliases
     $a='{aaaaaaaa-1111-1111-1111-111111111111}';$b='{bbbbbbbb-2222-2222-2222-222222222222}'
@@ -633,6 +782,15 @@ function Invoke-Lbs337CardTests {
                             $bg=$tile.BackColor
                             $middle=[int][Math]::Round(116*$scale)
                             Assert-Lbs337 ($bmp.GetPixel($x,$tile.DividerY).ToArgb() -ne $bg.ToArgb() -and $bmp.GetPixel($x,$tile.StatusDividerY).ToArgb() -ne $bg.ToArgb() -and $bmp.GetPixel($x,$middle).ToArgb() -eq $bg.ToArgb() -and -not $tile.PSObject.Properties['PowerDividerY']) "$locale $scale span $span actual two separators"
+                            if(-not [Windows.Forms.SystemInformation]::HighContrast){
+                                $edgeX=$tile.Width-[int][Math]::Round(4*$scale)
+                                $topPixel=$bmp.GetPixel($edgeX,[int][Math]::Round(8*$scale))
+                                $bodyPixel=$bmp.GetPixel($edgeX,[int][Math]::Round(90*$scale))
+                                if($topPixel.R -le $bodyPixel.R -or $bodyPixel.ToArgb() -ne $bg.ToArgb()){
+                                    throw "FAIL LBS338 actual card satin gradient locale=$locale scale=$scale span=$span"
+                                }
+                                Write-Host "PASS LBS338 actual card satin gradient locale=$locale scale=$scale span=$span"
+                            }
                             $values[0].DrawToBitmap($keep,$values[0].ClientRectangle)
                             $g=[Drawing.Graphics]::FromImage($expectedGlyph)
                             $slot=[int][Math]::Round([LenovoSceneCardStyle]::ValueGlyphSlotDesign*$scale)
@@ -663,6 +821,92 @@ function Invoke-Lbs337CardTests {
     }finally{$script:EntryAliases=$oldAliases;[void](Set-ActiveLocale -Locale $oldLocale)}
 }
 
+# Optional comparison probe. Use this same fixture script in two fresh
+# Windows PowerShell 5.1 processes against separate, built source trees.
+# This measures an isolated native scene popup, not tray-to-screen latency
+# or physical firmware activity. The existing stubs forbid hardware actions.
+function Invoke-Lbs338PopupBenchmark {
+    param([string]$TargetA,[string]$TargetB,[int]$Iterations)
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class Lbs338GuiResourceProbe {
+    [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr process,uint flags);
+}
+'@
+    $process=[Diagnostics.Process]::GetCurrentProcess()
+    try {
+        $path=Get-SceneLibraryPath
+        $context=Get-SceneLibraryContext -Path $path
+        $record=New-LocalSceneRecord -Id '10000000-0000-4000-8000-000000000001' -Name 'Benchmark scene' -Icon game -DefaultIntent KeepUnchanged -NextTarget $TargetA
+        $context=Complete-SceneLibraryChange -Path $path -Context $context -Operation Create -Record $record
+        $record=New-LocalSceneRecord -Id '10000000-0000-4000-8000-000000000002' -Name 'Benchmark wide scene' -Icon work -DefaultIntent SetTarget -DefaultTarget $TargetA -NextTarget $TargetB -Span 2 -PowerAction Shutdown
+        $context=Complete-SceneLibraryChange -Path $path -Context $context -Operation Create -Record $record
+        if($context.Scenes.Count -ne 2){throw 'Benchmark fixture must contain exactly two scenes'}
+        $script:ActiveMainView='BootScenes'
+        $samples=New-Object 'System.Collections.Generic.List[object]'
+        foreach($locale in @('en-US','de-DE')){
+            [void](Set-ActiveLocale -Locale $locale)
+            foreach($scale in @(1.0,2.5)){
+                # Iteration zero is warm-up; raw measured samples follow.
+                for($i=0;$i -le $Iterations;$i++){
+                    $gdiBefore=[Lbs338GuiResourceProbe]::GetGuiResources($process.Handle,0)
+                    $userBefore=[Lbs338GuiResourceProbe]::GetGuiResources($process.Handle,1)
+                    $form=$null;$bitmap=$null
+                    try{
+                        $clock=[Diagnostics.Stopwatch]::StartNew()
+                        $form=New-PopupForm -TargetScale $scale
+                        $script:Popup=$form
+                        $clock.Stop();$constructMs=$clock.Elapsed.TotalMilliseconds
+                        $clock.Restart()
+                        $form.Show();[Windows.Forms.Application]::DoEvents()
+                        $clock.Stop();$showMs=$clock.Elapsed.TotalMilliseconds
+                        $viewport=$form.Controls['PopupRoot'].Controls['SceneLibraryPanel'].Controls['SceneTileViewport']
+                        if(-not $form.Visible -or @($viewport.Controls | Where-Object Name -eq 'SceneTile').Count -ne 2){throw 'Benchmark popup did not show the two expected scene tiles'}
+                        $bitmap=[Drawing.Bitmap]::new($form.ClientSize.Width,$form.ClientSize.Height)
+                        $clock.Restart()
+                        $form.DrawToBitmap($bitmap,$form.ClientRectangle)
+                        $clock.Stop();$paintMs=$clock.Elapsed.TotalMilliseconds
+                        $form.Hide();[Windows.Forms.Application]::DoEvents()
+                        $clock.Restart()
+                        $form.Show();[Windows.Forms.Application]::DoEvents()
+                        $clock.Stop();$reopenMs=$clock.Elapsed.TotalMilliseconds
+                        if(-not $form.Visible){throw 'Benchmark popup did not reopen'}
+                        $gdiLive=[Lbs338GuiResourceProbe]::GetGuiResources($process.Handle,0)
+                        $userLive=[Lbs338GuiResourceProbe]::GetGuiResources($process.Handle,1)
+                    }finally{
+                        if($bitmap){$bitmap.Dispose()}
+                        if($form){$form.Dispose()}
+                        $script:Popup=$null
+                        [Windows.Forms.Application]::DoEvents()
+                    }
+                    $gdiAfter=[Lbs338GuiResourceProbe]::GetGuiResources($process.Handle,0)
+                    $userAfter=[Lbs338GuiResourceProbe]::GetGuiResources($process.Handle,1)
+                    if($i -gt 0){
+                        $samples.Add([pscustomobject]@{
+                            locale=$locale;designScale=$scale;iteration=$i
+                            constructMs=$constructMs;showMs=$showMs;paintMs=$paintMs;reopenMs=$reopenMs
+                            gdiBefore=$gdiBefore;gdiLive=$gdiLive;gdiAfterDispose=$gdiAfter
+                            userBefore=$userBefore;userLive=$userLive;userAfterDispose=$userAfter
+                        })
+                    }
+                }
+            }
+        }
+        if($samples.Count -ne 4*$Iterations){throw 'Incomplete benchmark sample matrix'}
+        $manifest=Get-Content -LiteralPath (Join-Path $root 'bin/version.json') -Raw | ConvertFrom-Json
+        $summary=[ordered]@{
+            schemaVersion=1;fixture='isolated-native-scene-popup';sourceVersion=$manifest.version
+            runtimeSha256=(Get-FileHash -LiteralPath (Join-Path $root 'bin/LenovoBootMenuTray.ps1') -Algorithm SHA256).Hash
+            templateSha256=(Get-FileHash -LiteralPath (Join-Path $root 'src/App/LenovoBootSelector.template.ps1') -Algorithm SHA256).Hash
+            powershellVersion=$PSVersionTable.PSVersion.ToString();osVersion=[Environment]::OSVersion.VersionString
+            highContrast=[Windows.Forms.SystemInformation]::HighContrast
+            iterationsPerCase=$Iterations;warmupsPerCase=1;samples=@($samples.ToArray())
+        }
+        Write-Host ('LBS338_POPUP_BENCHMARK='+($summary | ConvertTo-Json -Depth 6 -Compress))
+    }finally{$process.Dispose()}
+}
+
 if($Lbs327Only){Invoke-Lbs327ResultTests;return}
 
 $dir=Join-Path ([IO.Path]::GetTempPath()) ('lbs286-ui-'+[guid]::NewGuid().ToString('N'))
@@ -675,6 +919,7 @@ try {
     $script:CurrentEntries=@([pscustomobject]@{Guid=$a;Title='Windows';Subtitle=(Get-LocalizedString -Key 'Boot.UsbChecking');Symbol=[string][char]0x25CF;Accent=$script:ColorBlue},[pscustomobject]@{Guid=$b;Title='Linux';Subtitle='Linux inventory';Symbol=[string][char]0x25CF;Accent=$script:ColorCyan})
     $script:EntryOrder=@($b,$a)
     $script:HiddenEntryGuids=@($b)
+    if($Lbs338BenchmarkOnly){Invoke-Lbs338PopupBenchmark -TargetA $a -TargetB $b -Iterations $BenchmarkIterations;return}
     if($Lbs337Only){Invoke-Lbs337CardTests;return}
     if(-not $Lbs325Only){Invoke-Lbs337CardTests}
     Invoke-Lbs325InputTests
