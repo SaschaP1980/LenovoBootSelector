@@ -49,7 +49,24 @@ function Get-ScreenState([Windows.Forms.Button]$Button) {
         $g.CopyFromScreen($Button.PointToScreen([Drawing.Point]::Empty),[Drawing.Point]::Empty,$Button.ClientSize)
         $surface=$bm.GetPixel(1,1).ToArgb()
         $frame=0
-        for ($x=4; $x -lt $bm.Width-4; $x++) { if ($bm.GetPixel($x,3).ToArgb() -ne $surface) { $frame++ } }
+        $scale=[Math]::Max(1.0,$g.DpiX/96.0)
+        $edge=[Math]::Max(1,[int][Math]::Round(2*$scale))
+        $gap=[Math]::Max(2,[int][Math]::Round(5*$scale))
+        $flags=[Windows.Forms.TextFormatFlags]'SingleLine,NoPadding,NoPrefix'
+        $tw=[Math]::Min([Math]::Max(1,$bm.Width-2*$edge),[Windows.Forms.TextRenderer]::MeasureText($g,$Button.Text,$Button.Font,[Drawing.Size]::new(32767,$bm.Height),$flags).Width)
+        $textLeft=[int][Math]::Floor(($bm.Width-$tw)/2)
+        $left=[Math]::Max($edge,$textLeft-$gap);$right=[Math]::Min($bm.Width-$edge,$textLeft+$tw+$gap)-1
+        $counts=@(0,0)
+        for($i=0;$i -lt 2;$i++){
+            $column=if($i -eq 0){$left}else{$right}
+            for($y=2;$y -lt $bm.Height-2;$y++){
+                for($x=[Math]::Max(0,$column-1);$x -le [Math]::Min($bm.Width-1,$column+1);$x++){
+                    $p=$bm.GetPixel($x,$y)
+                    if($p.R -ge 175 -and $p.G -ge 177 -and $p.B -ge 179 -and [Math]::Abs([int]$p.B-$p.R) -le 12){$counts[$i]++}
+                }
+            }
+        }
+        $frame=($counts|Measure-Object -Minimum).Minimum
         $hoverPixels=0
         $hoverInk=[Drawing.Color]::FromArgb(255,110,102).ToArgb()
         for ($y=4;$y -lt $bm.Height-4;$y++) {

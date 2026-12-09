@@ -33,6 +33,7 @@ function Add-PopupHeaderSection {
     # LBS-14: a real flat Button keeps the status visually label-like while
     # providing native Enter/Space activation and keyboard focus semantics.
     $headerSub = New-Object LenovoFocusButton
+    $headerSub.FocusGeometry = [LenovoFocusGeometry]::Brackets
     $headerSub.Text = ''
     $headerSub.Font = New-Object Drawing.Font('Segoe UI', 9.0, [Drawing.FontStyle]::Regular)
     $headerSub.ForeColor = $script:ColorSecondary

@@ -944,19 +944,39 @@ function Test-Lbs310EditorCue($Form,$Target,$Surface,$Sink,[Drawing.Color]$Ink,[
         [void]$Target.Focus()
         $focused=Get-Lbs310EditorBitmap $Form $Target $Surface $true
         try {
+            if($Target -is [LenovoSceneFocusRadioButton]){
+                $hits=@(0,0,0,0);$outer=0
+                $cx=($focused.Width-1)/2.0;$cy=($focused.Height-1)/2.0
+                $radius=[Math]::Min($focused.Width,$focused.Height)/2.0-[Math]::Round(3*$Scale)-0.5
+                for($y=1;$y -lt $focused.Height-1;$y++){
+                    for($x=1;$x -lt $focused.Width-1;$x++){
+                        $p=$focused.GetPixel($x,$y);$q=$idle.GetPixel($x,$y)
+                        if([Math]::Abs([int]$p.R-$Ink.R) -le 8 -and [Math]::Abs([int]$p.G-$Ink.G) -le 8 -and [Math]::Abs([int]$p.B-$Ink.B) -le 8 -and ($p.G-$q.G) -ge 35){
+                            $distance=[Math]::Sqrt(($x-$cx)*($x-$cx)+($y-$cy)*($y-$cy))
+                            if([Math]::Abs($distance-$radius) -le [Math]::Max(2,2*$Scale)){
+                                $hits[2*[int]($y -gt $cy)+[int]($x -gt $cx)]++
+                            }else{$outer++}
+                        }
+                    }
+                }
+                Write-Host "LBS310 EDITOR RASTER $($Target.Name) scale=$Scale circle=$($hits -join ',') outside=$outer"
+                return (($hits|Measure-Object -Minimum).Minimum -gt 0 -and $outer -eq 0)
+            }
             $rates=@()
             foreach($bottom in @($false,$true)){
                 $best=0.0;$left=[int]($focused.Width*0.2);$right=[int]($focused.Width*0.8)
                 for($offset=1;$offset -le [Math]::Min([int]($focused.Height/4),[int](9*$Scale));$offset++){
                     $y=if($bottom){$focused.Height-1-$offset}else{$offset};$count=0
                     for($x=$left;$x -lt $right;$x++){
-                        if($focused.GetPixel($x,$y).ToArgb() -eq $Ink.ToArgb() -and $idle.GetPixel($x,$y).ToArgb() -ne $Ink.ToArgb()){$count++}
+                        $p=$focused.GetPixel($x,$y);$q=$idle.GetPixel($x,$y)
+                        if([Math]::Abs([int]$p.R-$Ink.R) -le 8 -and [Math]::Abs([int]$p.G-$Ink.G) -le 8 -and [Math]::Abs([int]$p.B-$Ink.B) -le 8 -and ($p.G-$q.G) -ge 35){$count++}
                     }
                     $best=[Math]::Max($best,$count/[double]($right-$left))
                 }
                 $rates+=@($best)
             }
             Write-Host "LBS310 EDITOR RASTER $($Target.Name) scale=$Scale top=$($rates[0]) bottom=$($rates[1])"
+            if($Target -is [Windows.Forms.TextBox]){return ($rates[0] -le 0.05 -and $rates[1] -ge 0.9)}
             return ($rates[0] -ge 0.9 -and $rates[1] -ge 0.9)
         }finally{$focused.Dispose()}
     }finally{$idle.Dispose()}

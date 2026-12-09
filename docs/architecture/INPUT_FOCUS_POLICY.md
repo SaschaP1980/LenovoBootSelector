@@ -24,7 +24,7 @@ The Manage list is one Tab zone when the inline editor is closed. A roving nativ
 
 ## Contextual editing cues (LBS-265)
 
-Ctrl on an admitted focused Customize row reveals the existing hover ink of the grip and pencil and continuous up/down contours in the focus border where reorder is possible. The cue is presentation-only, never a synthetic pointer hover or tooltip. Direction availability follows the existing draft order (including hidden targets); one item has no arrows. The cue is cleared on Ctrl release, pointer focus acquisition, lost focus, disabled/hidden rows, alias entry or drag. Reconciliation restores it only for the same eligible GUID; native alias text input and other focus zones retain their prior behavior. No new persisted state, layout space or command owner.
+Ctrl on an admitted focused Customize row reveals the existing hover ink of the grip and pencil and independent up/down chevrons accompanying the four focus corners where reorder is possible. The cue is presentation-only, never a synthetic pointer hover or tooltip. Direction availability follows the existing draft order (including hidden targets); one item has no arrows. The cue is cleared on Ctrl release, pointer focus acquisition, lost focus, disabled/hidden rows, alias entry or drag. Reconciliation restores it only for the same eligible GUID; native alias text input and other focus zones retain their prior behavior. No new persisted state, layout space or command owner.
 
 ## Side-popup owner click dismissal (LBS-267)
 
@@ -34,7 +34,7 @@ The main owner remains natively disabled during the two side popups. A separate 
 
 LBS-262's defect-specific focused native RED/GREEN test observes real WinForms focus after pointer input, subsequent keyboard reorder and draft ownership; the row-paint test observes the actual custom OnPaint output in an isolated bitmap, not a screen-capture substitute for LBS-247 F04. Retain LBS-178, LBS-179, LBS-197, LBS-229, LBS-247, alias, drag, refresh, language and DPI suites. Hosted WinForms qualification does not imply physical owner acceptance or screen-reader certification.
 
-## Focus presentation inventory (LBS-310)
+## Historical focus presentation inventory (LBS-310, v2.0.5.0)
 
 Gold baseline: v2.0.4.0, commit c75737ec89c982e704a48be052fb87f5c75193e8. This update changes the regular-theme focus adornment, not the input owner or activation contract.
 
@@ -57,3 +57,24 @@ Gold baseline: v2.0.4.0, commit c75737ec89c982e704a48be052fb87f5c75193e8. This u
 
 High Contrast retains system/native cues and existing custom system-color branches. The scoped flat-button and radio paint overrides suppress the legacy focus adornment only during regular-theme base painting; actual HWND focus, UI state and accessible roles remain native. No global interception, input replay, new persisted state or change to action admission is introduced. Existing row contours and native caret/underline are intentional distinct focus owners, not omitted migrations.
 
+
+## Current focus presentation inventory (LBS-310, Adaptive Satin v2.0.6.0)
+
+The following supersedes only the regular-theme visual cues in the historical inventory. All input ownership and admission rules above remain authoritative. LenovoFocusInk owns the single regular-theme silver token. Independently compiled LenovoNormalBootKeyboardRow binds that token when the application renderer is loaded; its standalone native-test fallback is the same RGB value. Row corner and chevron paint stays with that row owner.
+
+| Existing focus owner | Adaptive Satin cue |
+| --- | --- |
+| Boot/Manage/default target/navigation row | Four short corners, existing tint, independent directional chevrons |
+| Native framed button, scene action, segmented language/startup/power choice | Rounded contour |
+| Header information/refresh, auxiliary close, scene glyph buttons and symbol radio | Circle |
+| Header actionable status, Customize and inline text action | Short brackets |
+| Settings action tiles, scene dropdown choices | Four short corners |
+| Settings autostart toggle | Capsule around actual switch track; F04 retained |
+| Scene navigation tabs | Curved upper edge and shoulders; no lower seam |
+| Closed scene target selector | Rounded contour |
+| Scene name / inline alias edit | Lower line; native TextBox caret, text selection and editing remain unchanged |
+| Startup recovery button | Shared framed cue when renderer available; existing native fallback |
+| Tray menu, OS file chooser / dialogs | Existing native selected-item / OS cues |
+| Passive content, nonselectable scrollbars, disabled controls | No new cue or focus target |
+
+High Contrast uses the existing native/system-color branches, including the independent row and alias field. No input replay, new keyboard target, global cue override or change to boot, settings, modal, default/cancel, persistence or privileged action admission. Owner acceptance remains separate from hosted raster qualification.

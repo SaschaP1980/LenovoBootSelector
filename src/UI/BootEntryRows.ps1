@@ -987,7 +987,7 @@ function Add-BootEntryAliasEditor {
 
     # v0.2.30: keep the expanded alias editor, but render it as a
     # flat edit line rather than a full focus rectangle. Only the
-    # bottom rule turns Lenovo-red while the TextBox has focus.
+    # bottom rule turns Satin Silver while the TextBox has focus.
     $editorFrame = New-Object System.Windows.Forms.Panel
     $editorFrame.Name = 'AliasEditorFrame'
     $editorFrame.Location = New-Object Drawing.Point(58, 32)
@@ -1015,8 +1015,22 @@ function Add-BootEntryAliasEditor {
     $aliasUnderline.Name = 'AliasEditorUnderline'
     $aliasUnderline.Location = New-Object Drawing.Point(0, 25)
     $aliasUnderline.Size = New-Object Drawing.Size(318, 1)
-    $aliasUnderline.BackColor = [Drawing.Color]::FromArgb(72,72,72)
+    $aliasUnderline.BackColor = if ([Windows.Forms.SystemInformation]::HighContrast) { [Drawing.SystemColors]::ControlDark } else { [Drawing.Color]::FromArgb(72,72,72) }
     $editorFrame.Controls.Add($aliasUnderline)
+    # Keep the existing child geometry. The parent supplies the extra optical
+    # thickness above its one-design-pixel rule while the native edit has focus.
+    $editorFrame.Add_Paint({
+        param($sender,$eventArgs)
+        $edit=$sender.Controls['AliasEditor'];$line=$sender.Controls['AliasEditorUnderline']
+        if($edit -and $line -and $edit.Focused -and $edit.Enabled -and -not [Windows.Forms.SystemInformation]::HighContrast){
+            $scale=[Math]::Max(1.0,$sender.Height/27.0)
+            $extra=[Math]::Max(0,[int][Math]::Round(1.5*$scale)-$line.Height)
+            if($extra -gt 0){
+                $brush=[Drawing.SolidBrush]::new([LenovoFocusInk]::Ink([LenovoFocusRole]::Neutral))
+                try{$eventArgs.Graphics.FillRectangle($brush,$line.Left,$line.Top-$extra,$line.Width,$extra)}finally{$brush.Dispose()}
+            }
+        }
+    })
 
 
     $clearAlias = New-Object LenovoHoverGlyphButton
@@ -1094,7 +1108,7 @@ function Add-BootEntryAliasEditor {
         param($sender,$eventArgs)
         try {
             $line = $sender.Parent.Controls.Find('AliasEditorUnderline', $false) | Select-Object -First 1
-            if ($line) { $line.BackColor = $script:ColorAccent }
+            if ($line) { $line.BackColor = if ([Windows.Forms.SystemInformation]::HighContrast) { [Drawing.SystemColors]::Highlight } else { [LenovoFocusInk]::Ink([LenovoFocusRole]::Neutral) }; $sender.Parent.Invalidate() }
         } catch { }
     })
     $aliasEditor.Add_Leave({
@@ -1102,7 +1116,7 @@ function Add-BootEntryAliasEditor {
         Hide-ManageAliasFieldTooltip -Owner $sender
         try {
             $line = $sender.Parent.Controls.Find('AliasEditorUnderline', $false) | Select-Object -First 1
-            if ($line) { $line.BackColor = [Drawing.Color]::FromArgb(72,72,72) }
+            if ($line) { $line.BackColor = if ([Windows.Forms.SystemInformation]::HighContrast) { [Drawing.SystemColors]::ControlDark } else { [Drawing.Color]::FromArgb(72,72,72) }; $sender.Parent.Invalidate() }
         } catch { }
     })
     $aliasEditor.Add_TextChanged({
@@ -1701,6 +1715,9 @@ using System.Windows.Forms;
 
 public sealed class LenovoNormalBootKeyboardRow : Panel
 {
+    // This owner also compiles in isolated row-only native tests. Production
+    // initialization binds the shared application focus ink below.
+    public static Color FocusInk = Color.FromArgb(228,230,233);
     public bool ManageKeyboardMode { get; set; }
     public bool ManageSpaceArmed { get; set; }
     private bool keyboardCue = true;
@@ -1820,47 +1837,59 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        if (!KeyboardCueVisible) return;
+        if (!KeyboardCueVisible || !Enabled) return;
         Rectangle r = ClientRectangle;
         r.Inflate(-3, -3);
-        if (r.Width > 0 && r.Height > 0)
-        {
-            using (Brush tint = new SolidBrush(Color.FromArgb(18, 180, 196, 214))) e.Graphics.FillRectangle(tint, r);
-            using (Pen p = new Pen(Color.FromArgb(181, 196, 212), 1.5f)) {
-                if (!ManageMoveUp && !ManageMoveDown) {
-                    e.Graphics.DrawRectangle(p, r);
-                } else {
-                    // Continuous outline; the arrow tips and wings stay inside
-                    // the existing free top/bottom margins, above/below labels.
-                    float scale = Height / 60f;
-                    float cx = (r.Left + r.Right) / 2f;
-                    float half = Math.Min(r.Width / 6f, Math.Max(4f, 7f * scale));
-                    float top = ManageMoveUp ? Math.Max(r.Top, (float)Math.Floor(5f * scale)) : r.Top;
-                    float bottom = ManageMoveDown ? Math.Min(r.Bottom, Height - (float)Math.Floor(5f * scale)) : r.Bottom;
-                    var outline = new System.Collections.Generic.List<PointF>();
-                    outline.Add(new PointF(r.Left, top));
-                    if (ManageMoveUp) {
-                        outline.Add(new PointF(cx-half, top));
-                        outline.Add(new PointF(cx, 1f));
-                        outline.Add(new PointF(cx+half, top));
-                    }
-                    outline.Add(new PointF(r.Right, top));
-                    outline.Add(new PointF(r.Right, bottom));
-                    if (ManageMoveDown) {
-                        outline.Add(new PointF(cx+half, bottom));
-                        outline.Add(new PointF(cx, Height-2f));
-                        outline.Add(new PointF(cx-half, bottom));
-                    }
-                    outline.Add(new PointF(r.Left, bottom));
-                    outline.Add(new PointF(r.Left, top));
-                    e.Graphics.DrawLines(p, outline.ToArray());
+        if (r.Width <= 0 || r.Height <= 0) return;
+        bool hc=SystemInformation.HighContrast;
+        if(!hc) using (Brush tint = new SolidBrush(Color.FromArgb(18,180,196,214))) e.Graphics.FillRectangle(tint,r);
+        float scale=Math.Max(1f,e.Graphics.DpiX/96f);
+        Rectangle cue=ClientRectangle;
+        int inset=Math.Max(2,(int)Math.Round(3f*scale));
+        cue.Inflate(-inset,-inset);
+        if(cue.Width<4 || cue.Height<4) return;
+        float x=cue.Left,y=cue.Top,right=cue.Right-1,bottom=cue.Bottom-1;
+        float a=Math.Min((cue.Width-1)/5f,12f*scale),b=Math.Min((cue.Height-1)/4f,7f*scale);
+        var saved=e.Graphics.Save();
+        try {
+            if(hc) ControlPaint.DrawFocusRectangle(e.Graphics,cue,SystemColors.WindowText,BackColor);
+            e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using(Pen p=new Pen(hc?SystemColors.WindowText:FocusInk,Math.Max(1.5f,1.5f*scale))) {
+                p.StartCap=p.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+                p.LineJoin=System.Drawing.Drawing2D.LineJoin.Round;
+                if(!hc) {
+                    e.Graphics.DrawLines(p,new PointF[]{new PointF(x,y+b),new PointF(x,y),new PointF(x+a,y)});
+                    e.Graphics.DrawLines(p,new PointF[]{new PointF(right-a,y),new PointF(right,y),new PointF(right,y+b)});
+                    e.Graphics.DrawLines(p,new PointF[]{new PointF(x,bottom-b),new PointF(x,bottom),new PointF(x+a,bottom)});
+                    e.Graphics.DrawLines(p,new PointF[]{new PointF(right-a,bottom),new PointF(right,bottom),new PointF(right,bottom-b)});
+                }
+                // Existing directional affordances retain their actual direction
+                // admission and tip coordinates; they no longer join a full frame.
+                // Preserve the established crisp directional tip raster. Corners
+                // remain antialiased; the independent arrows retain legacy joins.
+                e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.None;
+                p.StartCap=System.Drawing.Drawing2D.LineCap.Flat;
+                p.EndCap=System.Drawing.Drawing2D.LineCap.Flat;
+                p.LineJoin=System.Drawing.Drawing2D.LineJoin.Miter;
+                float rowScale=Height/60f,cx=(cue.Left+cue.Right)/2f;
+                float half=Math.Min(cue.Width/6f,Math.Max(4f,7f*rowScale));
+                if(ManageMoveUp) {
+                    float top=Math.Max(cue.Top,(float)Math.Floor(5f*rowScale));
+                    e.Graphics.DrawLines(p,new PointF[]{new PointF(cx-half,top),new PointF(cx,1f),new PointF(cx+half,top)});
+                }
+                if(ManageMoveDown) {
+                    float low=Math.Min(cue.Bottom,Height-(float)Math.Floor(5f*rowScale));
+                    e.Graphics.DrawLines(p,new PointF[]{new PointF(cx+half,low),new PointF(cx,Height-2f),new PointF(cx-half,low)});
                 }
             }
-        }
+        } finally { e.Graphics.Restore(saved); }
     }
 }
 '@
     Add-Type -ReferencedAssemblies @('System.Windows.Forms','System.Drawing') -TypeDefinition $keyboardSource -ErrorAction Stop
+    if ('LenovoFocusInk' -as [type]) {
+        [LenovoNormalBootKeyboardRow]::FocusInk = [LenovoFocusInk]::Ink([LenovoFocusRole]::Neutral)
+    }
 }
 
 # One pointer focus owner for custom keyboard rows and native controls. No

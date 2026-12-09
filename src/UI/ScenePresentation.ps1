@@ -538,6 +538,7 @@ function New-SceneCard {
         foreach($op in @('Edit','Duplicate','Delete')){
             $button=New-SceneUiButton -Text '' -X ($groupLeft+($buttonWidth+$gap)*$i) -Y 152 -Width $buttonWidth -Height $buttonWidth
             $button.Name='SceneAction-'+$op
+            $button.FocusGeometry=[LenovoFocusGeometry]::Circle
             $button.BackColor=$card.BackColor
             $button.ForeColor=if($hc){[Drawing.SystemColors]::ControlText}else{[LenovoInteractionPalette]::Normal}
             $button.FlatAppearance.BorderSize=0
@@ -1133,7 +1134,7 @@ function New-SceneEditorForm {
         if($edit -and $edit.Enabled -and $edit.Focused -and -not [Windows.Forms.SystemInformation]::HighContrast){
             $scale=[single]($sender.Height/32.0)
             $bounds=[LenovoFocusInk]::Inset($sender.ClientRectangle,$scale,2.0)
-            [LenovoFocusInk]::Draw($eventArgs.Graphics,$bounds,$scale,[LenovoFocusRole]::Neutral,$false,$edit.ForeColor,$sender.BackColor)
+            [LenovoFocusInk]::DrawGeometry($eventArgs.Graphics,$bounds,$scale,[LenovoFocusGeometry]::Underline,$false,$edit.ForeColor,$sender.BackColor)
         }
     })
     $name.Add_GotFocus({$this.Parent.Invalidate()})
@@ -1151,6 +1152,7 @@ function New-SceneEditorForm {
     foreach($key in @('none','work','game','terminal','usb','tools','star')){
         $radio=New-Object LenovoSceneFocusRadioButton
         $radio.AlwaysShowFocusedCue=$true
+        $radio.FocusGeometry=[LenovoFocusGeometry]::Circle
         $radio.Name='SceneSymbol-'+$key;$radio.Tag=$key
         $radio.AccessibleName=Get-LocalizedString -Key ('Scenes.Icon.'+$key)
         $radio.Appearance=[Windows.Forms.Appearance]::Button
