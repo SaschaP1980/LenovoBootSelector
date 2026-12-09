@@ -1105,7 +1105,7 @@ function New-SceneEditorForm {
     $previewFont=[Drawing.Font]::new('Segoe UI',[single]11,[Drawing.FontStyle]::Bold)
     $heading=[Drawing.Font]::new('Segoe UI',[single]12,[Drawing.FontStyle]::Bold)
     $glyphFont=[Drawing.Font]::new('Segoe UI Symbol',[single]10)
-    $tip=[Windows.Forms.ToolTip]::new()
+    $tip=New-LenovoDarkTooltip -NativeDefaults
     $resources=@($regular,$bold,$small,$heading,$glyphFont,$targetFont,$previewFont,$tip)
     $form.Add_Disposed({foreach($resource in $resources){$resource.Dispose()}}.GetNewClosure())
     $header=if ('LenovoSatinChromePanel' -as [type]) { New-Object LenovoSatinChromePanel } else { New-Object Windows.Forms.Panel }
