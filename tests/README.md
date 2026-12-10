@@ -385,3 +385,7 @@ The existing Adaptive Satin native geometry suite retains 19/19 assertions and a
 ### LBS-353 - readable recovery-ledger comments
 
 The permanent `test_recovery_ledger.py` suite qualifies the V2 collapsed proposal/archive presentation, exact summary projection from the proposed ledger, legacy V1 read compatibility, unchanged 45,000-byte proposal and 28,000-byte segment payload ceilings, UTF-8 and Markdown escaping, mixed predecessor chains, legacy orphan reuse, cross-format duplicate rejection and tampered wrapper rejection. Actual default-branch owner-event and rendered GitHub presentation qualification remain separate from fixture tests and the authority-bootstrap publication.
+
+### v2.0.11.1 - initial-ledger repair regression
+
+The existing recovery-ledger suite exercises the complete owner event for the initial placeholder incident in LBS-304: strict normal reads still reject the malformed active body; an exact bound V2 owner proposal removes only the initial state, preserves the active ID and reconstructs the exact prior bytes through the shared archive-first writer. Negative cases cover dispatched state, wrong JSON types, duplicate or misplaced state, PASS disposition, introduced intent/state and existing Candidate or Release refs. RED: run 48638323089, job 149480676173, canonical main `46ae115b2a5dcbcbe47c2a61e358adcff9b60fc9`, error `machine state without live intent`. The real productive repair and independent archive audit are separate evidence after publication.

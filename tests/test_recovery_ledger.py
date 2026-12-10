@@ -53,6 +53,9 @@ class LedgerApi:
 
     def pages(self, endpoint, key=None):
         self.events.append(("LIST", endpoint))
+        if endpoint.startswith("git/matching-refs/"):
+            prefix="refs/"+endpoint[len("git/matching-refs/"):]
+            return copy.deepcopy([x for x in getattr(self,"refs",[]) if x["ref"].startswith(prefix)])
         return copy.deepcopy([self.active, *self.archives.values(), *([self.command] if self.command else [])])
 
     def post(self, endpoint, body):
@@ -419,6 +422,81 @@ class RecoveryLedgerTests(unittest.TestCase):
         with self.assertRaises(entry.Blocked):
             owner.owner_event(ctx.api,event,env,now=stamp)
         self.assertEqual(len(ctx.api.archives),count)
+
+    def initial_repair_fixture(self):
+        ctx=fixture(6000)
+        manual=ctx.comment["body"][:ctx.comment["body"].index(entry.ENTRY_BEGIN)]
+        manual+="\n### Active recovery facts\n\nInitial nonpublication checkpoint.\n"
+        # Reproduce the exact LBS-304 structural defect without live authority.
+        block=(entry.ENTRY_BEGIN+"\n### Candidate Entry — BLOCKED\nCandidate-Entry: BLOCKED\n\n"
+               "Awaiting exact authorized Development Completion.\n"+
+               ledger.STATE_PREFIX+json.dumps(entry.initial_state(),separators=(",",":"))+"\n"+entry.ENTRY_END)
+        original=manual+block+"\n"
+        ctx.api.active["body"]=original
+        ctx.comment=copy.deepcopy(ctx.api.active)
+        proposed=manual+"### Candidate Entry — BLOCKED\n\nCandidate-Entry: BLOCKED\n\nNo release intent.\n"
+        stamp=dt.datetime(2026,12,9,23,28,1,tzinfo=dt.timezone.utc)
+        env={"GITHUB_REPOSITORY":entry.REPOSITORY,"GITHUB_EVENT_NAME":"issue_comment",
+             "GITHUB_ACTOR_ID":str(entry.OWNER_ID),"GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":A}
+        return ctx,original,proposed,env,stamp
+
+    def send_initial_repair(self,ctx,proposed,env,stamp):
+        command=owner.make_command(ctx.intent["issue"],ctx.intent["comment"],ctx.intent["version"],
+                                   ctx.api.active,proposed)
+        ctx.api.command=dict(ctx.api.active,id=800001,body=command,created_at="2026-12-09T23:28:00Z",
+                             updated_at="2026-12-09T23:28:00Z")
+        event={"action":"created","repository":{"full_name":entry.REPOSITORY},
+               "issue":{"number":ctx.intent["issue"]},"comment":copy.deepcopy(ctx.api.command)}
+        return owner.owner_event(ctx.api,event,env,now=stamp)
+
+    def test_repair_initial_state_without_intent_archives_exact_prior(self):
+        ctx,original,proposed,env,stamp=self.initial_repair_fixture()
+        with self.assertRaises(entry.Blocked):
+            owner.get_intent_state(ctx.api,ctx.intent["issue"],ctx.intent["comment"],original)
+        result=self.send_initial_repair(ctx,proposed,env,stamp)
+        self.assertEqual(result["result"],"PASS")
+        self.assertEqual(ctx.api.active["id"],ctx.intent["comment"])
+        self.assertEqual(owner.get_intent_state(ctx.api,ctx.intent["issue"],ctx.intent["comment"],
+                                                ctx.api.active["body"]),(None,None))
+        self.assertNotIn(ledger.STATE_PREFIX,ctx.api.active["body"])
+        self.assertNotIn("LBS_RELEASE_INTENT=",ctx.api.active["body"])
+        records=list(ledger.history(ctx.api,ctx.intent["issue"],ctx.intent["comment"],
+                                    ledger.head_from(ctx.api.active["body"])))
+        self.assertEqual(len(records),1)
+        self.assertEqual(records[0][1],original)
+        self.assertEqual(records[0][2]["sha256"],ledger.digest(ledger.raw_text(original)))
+        events=[event[0] for event in ctx.api.events]
+        self.assertLess(events.index("POST"),events.index("PATCH"))
+        self.assertEqual(owner.audit(ctx.api,ctx.intent["issue"],ctx.intent["comment"],emit=lambda _:None)["orphanSegments"],0)
+
+    def test_repair_rejects_noninitial_duplicate_authority_and_live_refs(self):
+        for kind in ("dispatched","bool-schema","duplicate","outside-block","pass-disposition","new-intent","new-state","live-ref","release-ref"):
+            with self.subTest(kind=kind):
+                ctx,original,proposed,env,stamp=self.initial_repair_fixture()
+                line=next(x for x in original.splitlines() if x.startswith(ledger.STATE_PREFIX))
+                if kind=="dispatched":
+                    original=original.replace(line,ledger.STATE_PREFIX+ledger.compact(dict(entry.initial_state(),candidateSha=D)))
+                elif kind=="bool-schema":
+                    original=original.replace(line,ledger.STATE_PREFIX+ledger.compact(dict(entry.initial_state(),schemaVersion=True)))
+                elif kind=="duplicate":
+                    original=original.replace(line,line+"\n"+line)
+                elif kind=="outside-block":
+                    original=original.replace(line+"\n","")+line+"\n"
+                elif kind=="pass-disposition":
+                    original=original.replace("Candidate-Entry: BLOCKED","Candidate-Entry: PASS")
+                elif kind=="new-intent":
+                    proposed=proposed+"\nLBS_RELEASE_INTENT="+json.dumps(ctx.intent)+"\n"
+                elif kind=="new-state":
+                    proposed=proposed+"\n"+line+"\n"
+                elif kind=="live-ref":
+                    ctx.api.refs=[{"ref":"refs/heads/candidate/v"+ctx.intent["version"],"object":{"sha":D}}]
+                elif kind=="release-ref":
+                    ctx.api.refs=[{"ref":"refs/heads/release/v"+ctx.intent["version"],"object":{"sha":D}}]
+                ctx.api.active["body"]=original
+                with self.assertRaises(entry.Blocked):
+                    self.send_initial_repair(ctx,proposed,env,stamp)
+                self.assertEqual(ctx.api.active["body"],original)
+                self.assertFalse(any(x[0] in ("POST","PATCH") for x in ctx.api.events))
 
     def test_owner_proposal_cannot_fabricate_machine_evidence(self):
         ctx=fixture(6000)
