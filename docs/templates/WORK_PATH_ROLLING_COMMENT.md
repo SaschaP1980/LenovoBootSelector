@@ -258,7 +258,20 @@ Before Issue closure, perform the explicit Evidence audit and structural consist
 
 Keep the original active comment ID and owner. Measure UTF-8 bytes: soft threshold 40,000; hard limit 65,536. Keep a compact current recovery projection, not an ever-growing transcript. Preserve the existing `LBS_LEDGER_ARCHIVE` machine block unchanged in owner proposals; the shared writer alone advances its verified head. Historical exact UTF-8 bodies are base64-encoded in typed same-Issue segments of at most 28,000 payload bytes, with SHA-256 integrity, source revision provenance, sequence and predecessor links. A logical archived revision is limited to 2 MiB. Over-limit unsupported input fails closed; no truncation of historical bodies. Oversized rendered machine state is represented by a verified archive envelope while the current intent and recovery facts remain active.
 
-Use the owner update contract and CLI in [GitHub How-To](../GITHUB_HOWTO.md#work-path-rolling-recovery-comment). Manual proposals retain bounded active recovery facts and leave headroom for archive metadata. The archive is verified before active PATCH; source digest and updated timestamp are reread, followed by exact active readback. Never directly edit the active comment concurrently with hosted writers or modify historical archive segments. A missing ancestor, corrupt segment, stale source or uncertain mutation requires reconciliation, not blind retry. Audit orphan segments without deleting them. GitHub REST is not atomic compare-and-swap; independent readback is mandatory, not a claim of atomicity. For initial authority installation only, follow the currently installed main contract.
+Use the owner update contract and CLI in [GitHub How-To](../GITHUB_HOWTO.md#work-path-rolling-recovery-comment). LBS-353 requires each newly authored V2 proposal to contain one explicit compact `### Readable update` section. Include the following six single-line fields in order; each value is nonempty, printable and at most 240 UTF-8 bytes. State unavailable or outstanding evidence honestly; do not infer acceptance or PASS. The CLI projects these exact fields into the visible summary, escapes presentation syntax and checks the complete comment body. Update these fields to reflect each new proposal, not historical status. The summary is not a substitute for the full canonical ledger or independent gate evidence.
+
+~~~text
+### Readable update
+
+- Checkpoint: <number or exact stage>
+- Progress: <actual completed work>
+- Tests: <actual passed/expected and unexecuted evidence>
+- Outstanding: <remaining work>
+- Limitations: <blockers/deviations or none observed>
+- Next: <next action>
+~~~
+
+New technical comments use a default-collapsed V2 Markdown presentation envelope. Preserve existing V1 comments byte-for-byte; never retrofit their presentation. New archive summaries show only identity, cycle, sequence, part and kind; do not duplicate progress or claim verification before actual readback. Manual proposals retain bounded active recovery facts and leave headroom for archive metadata. The archive is verified before active PATCH; source digest and updated timestamp are reread, followed by exact active readback. Never directly edit the active comment concurrently with hosted writers or modify historical archive segments. A missing ancestor, corrupt segment, stale source or uncertain mutation requires reconciliation, not blind retry. Audit orphan segments without deleting them. GitHub REST is not atomic compare-and-swap; independent readback is mandatory, not a claim of atomicity. For initial authority installation only, follow the currently installed main contract.
 
 ## Automated Candidate Entry contract (LBS-322)
 

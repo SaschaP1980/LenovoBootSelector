@@ -109,6 +109,15 @@ def fixture(length=60315):
 
 - Originating Work-Chat-ID: `LBS322CHAT112233445566`
 
+### Readable update
+
+- Checkpoint: 2
+- Progress: Focused native qualification completed.
+- Tests: 39/39 focused checks passed.
+- Outstanding: Full hosted qualification.
+- Limitations: No physical acceptance claimed.
+- Next: Inspect exact independently running workflow.
+
 ### Release
 
 Not started.
@@ -456,6 +465,100 @@ class RecoveryLedgerTests(unittest.TestCase):
         with self.assertRaises(entry.Blocked):
             owner.owner_event(ctx.api,event,env,now=stamp)
         self.assertFalse(any(x[0] in ("POST","PATCH") for x in ctx.api.events))
+
+    def test_readable_proposal_exact_projection_and_legacy_compatibility(self):
+        ctx=fixture(6000)
+        proposed=ctx.comment["body"]
+        command=owner.make_command(ctx.intent["issue"],ctx.intent["comment"],ctx.intent["version"],ctx.comment,proposed)
+        meta,decoded=owner.parse_command(command)
+        self.assertEqual(decoded,proposed)
+        self.assertTrue(command.startswith(owner.COMMAND_V2+"\n"))
+        self.assertIn("<details>\n<summary>Technical recovery payload",command)
+        self.assertIn("39/39 focused checks passed",command.split("<details>",1)[0])
+        self.assertNotIn(meta["proposalSha256"],command.split("<details>",1)[0])
+        self.assertIn("Proposed update",command)
+        old="\n".join(ledger.technical_lines(command,owner.COMMAND,owner.COMMAND_V2))
+        self.assertEqual(owner.parse_command(old),(meta,proposed))
+        for bad in (command.replace("39/39","40/40",1),
+                    command.replace("<details>","<details open>",1),
+                    command.replace("</details>","</details>\nExtra",1),
+                    command.replace("Proposed update","Verified update",1),
+                    command.replace("<summary>","<summary>Injected ",1)):
+            with self.assertRaises(entry.Blocked):
+                owner.parse_command(bad)
+
+    def test_readable_proposal_maximum_capacity_and_unicode(self):
+        ctx=fixture(6000)
+        proposed=ctx.comment["body"].replace("Focused native qualification completed.",
+                   "Unicode ä😀 <details> [link](https://example.invalid) @owner")
+        unpadded=proposed
+        proposed+="x"*(owner.PROPOSAL_BYTES-ledger.size(proposed))
+        self.assertEqual(ledger.size(proposed),45000)
+        command=owner.make_command(ctx.intent["issue"],ctx.intent["comment"],ctx.intent["version"],ctx.comment,proposed)
+        self.assertLessEqual(ledger.size(command),ledger.HARD_BYTES)
+        self.assertEqual(owner.parse_command(command)[1],proposed)
+        self.assertNotIn("<details>",command.split("\n\n<details>",1)[0])
+        self.assertIn("&lt;details",command)
+        self.assertIn("&#64;owner",command)
+        # Reject malformed fields independently of the payload-capacity guard.
+        for bad in (unpadded.replace("- Tests:","- Invalid:",1),
+                    unpadded.replace("### Readable update","### Missing update",1),
+                    unpadded.replace("39/39 focused checks passed.","x"*241,1),
+                    unpadded.replace("39/39 focused checks passed.","\u202ePASS",1),
+                    unpadded+"\n### Readable update\n\n- Checkpoint: duplicate\n"):
+            with self.assertRaises(entry.Blocked):
+                owner.make_command(ctx.intent["issue"],ctx.intent["comment"],ctx.intent["version"],ctx.comment,bad)
+
+    def test_mixed_legacy_new_history_and_old_orphan_reuse(self):
+        ctx=fixture()
+        original=ctx.comment["body"]
+        with patch.object(ledger,"segment_body",ledger.legacy_segment_body):
+            self.save(ctx)
+        old_bodies={k:v["body"] for k,v in ctx.api.archives.items()}
+        prior=ctx.comment["body"]
+        self.save(ctx)
+        self.assertTrue(all(ctx.api.archives[k]["body"]==v for k,v in old_bodies.items()))
+        self.assertTrue(any(v["body"].startswith(ledger.SEGMENT_V2+"\n") for v in ctx.api.archives.values()))
+        records=list(ledger.history(ctx.api,ctx.intent["issue"],ctx.intent["comment"],ledger.head_from(ctx.comment["body"])))
+        self.assertEqual(records[-1][1],original)
+        self.assertIn(prior,[v for _,v,_ in records])
+        self.assertEqual(owner.audit(ctx.api,ctx.intent["issue"],ctx.intent["comment"],emit=lambda _:None)["orphanSegments"],0)
+        ctx=fixture()
+        ctx.api.patch_fault="denied"
+        with patch.object(ledger,"segment_body",ledger.legacy_segment_body):
+            with self.assertRaises(entry.Blocked):
+                self.save(ctx)
+        old_bodies={k:v["body"] for k,v in ctx.api.archives.items()}
+        ctx.api.patch_fault=None
+        self.save(ctx)
+        self.assertEqual({k:v["body"] for k,v in ctx.api.archives.items()},old_bodies)
+
+    def test_new_archive_exact_envelope_and_cross_format_duplicate(self):
+        ctx=fixture()
+        ctx.api.patch_fault="denied"
+        with self.assertRaises(entry.Blocked):
+            self.save(ctx)
+        first=ctx.api.archives[min(ctx.api.archives)]
+        body=first["body"]
+        self.assertTrue(body.startswith(ledger.SEGMENT_V2+"\n"))
+        self.assertIn("<details>\n<summary>Archived recovery data",body)
+        lines=ledger.technical_lines(body,ledger.SEGMENT,ledger.SEGMENT_V2)
+        meta=json.loads(lines[1])
+        ref={"id":first["id"],"sequence":meta["sequence"],"part":meta["part"],
+             "sha256":ledger.digest(ledger.raw_text(body))}
+        _,chunk=ledger.parse_segment(body,ctx.intent["issue"],ctx.intent["comment"],ref)
+        self.assertEqual(len(chunk),28000)
+        self.assertLessEqual(ledger.size(body),ledger.HARD_BYTES)
+        bad=body.replace("Archived recovery data","Unexpected data",1)
+        with self.assertRaises(entry.Blocked):
+            ledger.parse_segment(bad,ctx.intent["issue"],ctx.intent["comment"],
+                                 dict(ref,sha256=ledger.digest(ledger.raw_text(bad))))
+        ctx.api.archives[999999]=dict(first,id=999999,body=ledger.legacy_segment_body(meta,chunk))
+        ctx.api.patch_fault=None
+        event_count=len(ctx.api.events)
+        with self.assertRaises(entry.Blocked):
+            self.save(ctx)
+        self.assertFalse(any(x[0]=="PATCH" for x in ctx.api.events[event_count:]))
 
 
 if __name__ == "__main__":

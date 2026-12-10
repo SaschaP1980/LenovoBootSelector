@@ -7,6 +7,7 @@ import base64
 import binascii
 import datetime as dt
 import json
+import html
 import os
 from pathlib import Path
 import re
@@ -16,22 +17,54 @@ from candidate_entry import GitHub, initial_state, read_state, sha, matching_ref
 from candidate_entry_policy import Blocked, OWNER_ID, REPOSITORY, parse_intent, require, strict_json
 from release_common import classify_release_level
 from recovery_ledger import (
-    SOFT_BYTES, HARD_BYTES, SEGMENT, STATE_PREFIX, HEADER_KEYS, VERSION, UTC, compact,
+    SOFT_BYTES, HARD_BYTES, SEGMENT, SEGMENT_V2, STATE_PREFIX, HEADER_KEYS, VERSION, UTC, compact,
     comment_identity, digest, head_from, history, iter_comments, one_active_ledger,
     optional_intent_line, parse_segment, positive, raw_text, recovery_header, size,
-    verify_history, write_ledger,
+    verify_history, write_ledger, is_technical_comment, technical_lines, wrap_technical,
 )
 
 COMMAND = "LBS_LEDGER_UPDATE_V1"
+COMMAND_V2 = "<!-- LBS_LEDGER_UPDATE_V2 -->"
 PROPOSAL_BYTES = 45000
+SUMMARY_FIELDS = ("Checkpoint","Progress","Tests","Outstanding","Limitations","Next")
+SUMMARY_FIELD_BYTES = 240
+SUMMARY_BYTES = 4096
 PROPOSAL_KEYS = {"schemaVersion","issue","ledger","version","sourceSha256","sourceUpdatedUtc",
                  "proposalSha256","proposalBytes"}
 
 
+def readable_summary(proposed: str, meta: dict) -> str:
+    # Project only explicit, bounded, owner-authored fields in the exact proposed
+    # ledger. No inference of PASS, missing tests, acceptance or machine authority.
+    blocks=re.findall(r"(?ms)^### Readable update\n(.*?)(?=^### |^<!-- |\Z)",proposed)
+    require(len(blocks)==1,"one explicit Readable update section is required")
+    rows=blocks[0].strip().splitlines()
+    require(len(rows)==len(SUMMARY_FIELDS),"invalid Readable update field count")
+    values={}
+    for key,row in zip(SUMMARY_FIELDS,rows):
+        prefix="- "+key+": "
+        require(row.startswith(prefix),"invalid Readable update field or order")
+        value=row[len(prefix):]
+        require(bool(value) and value==value.strip() and value.isprintable()
+                and size(value)<=SUMMARY_FIELD_BYTES,"invalid or oversized Readable update field")
+        escaped=re.sub(r"([\\`*_{}\[\]()#+.!|~>-])",r"\\\1",value)
+        values[key]=html.escape(escaped,quote=False).replace("@","&#64;")
+    summary=(f"**Recovery Ledger Update - LBS-{meta['issue']}**\n\n"
+             f"v{meta['version']} · Checkpoint: {values['Checkpoint']} · Proposed update\n\n"+
+             "  \n".join(f"**{key}:** {values[key]}" for key in SUMMARY_FIELDS[1:]))
+    require(size(summary)<=SUMMARY_BYTES,"Readable update summary exceeds safe capacity")
+    return summary
+
+
+def command_body(meta: dict, proposed: str) -> str:
+    payload=COMMAND+"\n"+compact(meta)+"\n"+base64.b64encode(raw_text(proposed)).decode("ascii")
+    return wrap_technical(COMMAND_V2,readable_summary(proposed,meta),
+                          f"Technical recovery payload ({meta['proposalBytes']:,} bytes)",payload)
+
+
 def parse_command(body: str) -> tuple[dict,str]:
     require(size(body)<=HARD_BYTES, "owner proposal exceeds hard comment capacity")
-    lines=body.split("\n")
-    require(len(lines)==3 and lines[0]==COMMAND,"invalid owner ledger command type")
+    lines=technical_lines(body,COMMAND,COMMAND_V2)
     meta=strict_json(lines[1])
     require(type(meta) is dict and set(meta)==PROPOSAL_KEYS and type(meta["schemaVersion"]) is int
             and meta["schemaVersion"]==1 and positive(meta["issue"]) and positive(meta["ledger"])
@@ -48,16 +81,19 @@ def parse_command(body: str) -> tuple[dict,str]:
         raise Blocked("owner ledger proposal encoding invalid") from exc
     require(len(raw)==meta["proposalBytes"] and digest(raw)==meta["proposalSha256"]
             and base64.b64encode(raw).decode("ascii")==lines[2],"owner ledger proposal integrity mismatch")
+    if body.startswith(COMMAND_V2+"\n"):
+        require(command_body(meta,proposed)==body,"owner proposal presentation or summary mismatch")
     return meta,proposed
 
 
 def make_command(issue: int, ledger: int, version: str, current: dict, proposed: str) -> str:
     comment_identity(current,issue,ledger,active=True)
     raw=raw_text(proposed)
+    require(0<len(raw)<=PROPOSAL_BYTES,"owner proposal exceeds original payload capacity")
     meta={"schemaVersion":1,"issue":issue,"ledger":ledger,"version":version,
           "sourceSha256":digest(raw_text(current["body"])),"sourceUpdatedUtc":current.get("updated_at"),
           "proposalSha256":digest(raw),"proposalBytes":len(raw)}
-    body=COMMAND+"\n"+compact(meta)+"\n"+base64.b64encode(raw).decode("ascii")
+    body=command_body(meta,proposed)
     parse_command(body)
     return body
 
@@ -215,14 +251,13 @@ def audit(api, issue: int, ledger: int, *, emit=print) -> dict:
     orphan_count=0
     for row in iter_comments(api,issue):
         body=row.get("body","")
-        if not isinstance(body,str) or not body.startswith(SEGMENT+"\n"):
+        if not isinstance(body,str) or not is_technical_comment(body,SEGMENT,SEGMENT_V2):
             continue
         comment_id=row.get("id")
         if comment_id in reachable:
             continue
         comment_identity(row,issue,comment_id)
-        lines=body.split("\n")
-        require(len(lines)==3,"orphan archive malformed")
+        lines=technical_lines(body,SEGMENT,SEGMENT_V2)
         meta=strict_json(lines[1])
         ref={"id":comment_id,"sha256":digest(raw_text(body)),
              "sequence":meta.get("sequence"),"part":meta.get("part")}
