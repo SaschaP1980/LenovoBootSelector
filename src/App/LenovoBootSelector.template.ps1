@@ -619,6 +619,60 @@ public static class LenovoFocusInk
         bounds.Inflate(-inset,-inset);
         return bounds;
     }
+    // Resolve the real visible client surface in screen coordinates. Only
+    // the two known overlay owners can reserve a scrollbar footprint;
+    // ordinary rows and the scene dropdown's already reserved gutter do not.
+    public static Rectangle VisibleClientBounds(Control control) {
+        if (control==null || control.IsDisposed || !control.Visible) return Rectangle.Empty;
+        if (!control.IsHandleCreated) return control.ClientRectangle;
+        Rectangle visible=control.RectangleToScreen(control.ClientRectangle);
+        for (Control child=control; child.Parent!=null; child=child.Parent) {
+            Control parent=child.Parent;
+            if (!parent.Visible || !parent.IsHandleCreated) return Rectangle.Empty;
+            visible=Rectangle.Intersect(visible,parent.RectangleToScreen(parent.ClientRectangle));
+            if (visible.Width<=0 || visible.Height<=0) return Rectangle.Empty;
+            string overlayName=parent.Name=="EntryList" && child.Name=="EntryContent"?"EntryScroll":
+                parent.Name=="AuxiliaryViewport" && child.Name=="AuxiliaryBody"?"AuxiliaryScroll":null;
+            Control overlay=overlayName==null?null:parent.Controls[overlayName];
+            if (overlay!=null && overlay.Visible && overlay.IsHandleCreated &&
+                parent.Controls.GetChildIndex(overlay)<parent.Controls.GetChildIndex(child)) {
+                Rectangle cover=Rectangle.Intersect(visible,overlay.RectangleToScreen(overlay.ClientRectangle));
+                if (cover.Width>0 && cover.Height>0) {
+                    int leftSpace=cover.Left-visible.Left,rightSpace=visible.Right-cover.Right;
+                    // Current overlay tracks occupy the right edge. Respect
+                    // the measured footprint, even if layout moves it.
+                    if (leftSpace>=rightSpace)
+                        visible=Rectangle.FromLTRB(visible.Left,visible.Top,cover.Left,visible.Bottom);
+                    else
+                        visible=Rectangle.FromLTRB(cover.Right,visible.Top,visible.Right,visible.Bottom);
+                    if (visible.Width<=0 || visible.Height<=0) return Rectangle.Empty;
+                }
+            }
+        }
+        return control.RectangleToClient(visible);
+    }
+    // The independently compiled row paint owner uses the same production
+    // geometry provider without acquiring a new dependency in row-only tests.
+    public static readonly Func<Control,Rectangle> VisibleBoundsProvider=VisibleClientBounds;
+    public static void InvalidateFocusedDescendant(Control control) {
+        if (control==null || control.IsDisposed || !control.ContainsFocus) return;
+        if (control.Focused) { control.Invalidate(); return; }
+        foreach (Control child in control.Controls) {
+            if (child.ContainsFocus) { InvalidateFocusedDescendant(child); break; }
+        }
+    }
+    public static Rectangle ActionContourBounds(Rectangle bounds,float scale,int contentWidth,int contentHeight) {
+        int baseline=Math.Max(1,(int)Math.Round(3f*scale));
+        int preferred=Math.Max(baseline,(int)Math.Round(4f*scale));
+        // Extra separation is admitted only when the centered content has
+        // enough clearance for the complete stroke. Compact controls retain
+        // the previously qualified contour; no content or hit-area resizing.
+        float margin=Math.Min((bounds.Width-contentWidth)/2f,(bounds.Height-contentHeight)/2f);
+        int safe=(int)Math.Floor(margin-Math.Max(.75f,.75f*scale));
+        int inset=Math.Min(preferred,Math.Max(baseline,safe));
+        bounds.Inflate(-inset,-inset);
+        return bounds;
+    }
     public static Rectangle InlineBounds(Graphics g, Rectangle bounds, string text, Font font, bool leftAligned, float scale) {
         int gap=Math.Max(2,(int)Math.Round(5f*scale));
         int edge=Math.Max(1,(int)Math.Round(2f*scale));
@@ -627,7 +681,9 @@ public static class LenovoFocusInk
         int left=leftAligned?bounds.Left+edge:bounds.Left+(bounds.Width-textWidth)/2;
         int x=Math.Max(bounds.Left+edge,left-gap);
         int right=Math.Min(bounds.Right-edge,left+textWidth+gap);
-        int h=Math.Min(bounds.Height-2*edge,Math.Max(4,font.Height+edge));
+        // A short mark around the optical middle of the caption, rather
+        // than a mechanical bracket spanning the full native line height.
+        int h=Math.Min(bounds.Height-2*edge,Math.Max(5,(int)Math.Round(font.Height*.65f)));
         return new Rectangle(x,bounds.Top+(bounds.Height-h)/2,Math.Max(1,right-x),Math.Max(1,h));
     }
     public static void Draw(Graphics g, Rectangle focus, float scale, LenovoFocusRole role,
@@ -644,7 +700,7 @@ public static class LenovoFocusInk
         }
         float x=focus.Left,y=focus.Top,w=focus.Width-1,h=focus.Height-1;
         float right=x+w,bottom=y+h;
-        bool shortInk=geometry==LenovoFocusGeometry.Corners || geometry==LenovoFocusGeometry.Underline || geometry==LenovoFocusGeometry.Brackets;
+        bool shortInk=geometry==LenovoFocusGeometry.Corners || geometry==LenovoFocusGeometry.Underline;
         var state=g.Save();
         try {
             g.SmoothingMode=SmoothingMode.AntiAlias;
@@ -679,9 +735,18 @@ public static class LenovoFocusInk
                         g.DrawLine(pen,x,bottom,right,bottom);
                         break;
                     case LenovoFocusGeometry.Brackets:
-                        float arm=Math.Min(w/8f,3f*scale);
-                        g.DrawLines(pen,new PointF[]{new PointF(x+arm,y),new PointF(x,y),new PointF(x,bottom),new PointF(x+arm,bottom)});
-                        g.DrawLines(pen,new PointF[]{new PointF(right-arm,y),new PointF(right,y),new PointF(right,bottom),new PointF(right-arm,bottom)});
+                        float arm=Math.Min(w/8f,2.5f*scale);
+                        float turn=Math.Min(h/3f,Math.Max(1f,2.5f*scale));
+                        using(var path=new GraphicsPath()) {
+                            path.AddBezier(x+arm,y,x+arm*.35f,y,x,y+turn*.35f,x,y+turn);
+                            path.AddLine(x,y+turn,x,bottom-turn);
+                            path.AddBezier(x,bottom-turn,x,bottom-turn*.35f,x+arm*.35f,bottom,x+arm,bottom);
+                            path.StartFigure();
+                            path.AddBezier(right-arm,y,right-arm*.35f,y,right,y+turn*.35f,right,y+turn);
+                            path.AddLine(right,y+turn,right,bottom-turn);
+                            path.AddBezier(right,bottom-turn,right,bottom-turn*.35f,right-arm*.35f,bottom,right-arm,bottom);
+                            g.DrawPath(pen,path);
+                        }
                         break;
                     default:
                         float diameter=geometry==LenovoFocusGeometry.Capsule?Math.Min(w,h):Math.Min(Math.Min(w,h),Math.Max(2f,4f*scale));
@@ -727,6 +792,13 @@ public class LenovoFocusButton : Button
         Rectangle bounds=geometry==LenovoFocusGeometry.Brackets
             ? LenovoFocusInk.InlineBounds(e.Graphics,ClientRectangle,Text,Font,TextAlign==ContentAlignment.MiddleLeft,scale)
             : LenovoFocusInk.Inset(ClientRectangle,scale,3f);
+        if (geometry==LenovoFocusGeometry.Contour && TextAlign==ContentAlignment.MiddleCenter &&
+            Image==null && !String.IsNullOrEmpty(Text)) {
+            Size text=TextRenderer.MeasureText(e.Graphics,Text,Font,new Size(32767,Math.Max(1,Height)),
+                TextFormatFlags.SingleLine|TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix);
+            bounds=LenovoFocusInk.ActionContourBounds(ClientRectangle,scale,text.Width+Padding.Horizontal,
+                Math.Max(Font.Height,text.Height)+Padding.Vertical);
+        }
         LenovoFocusInk.DrawGeometry(e.Graphics,bounds,scale,geometry,false,ForeColor,BackColor);
     }
     protected override void OnPaint(PaintEventArgs e) {
@@ -2252,7 +2324,10 @@ public sealed class LenovoSettingsActionButton : Button
             if (Separator) using (Pen p = new Pen(hc ? SystemColors.ControlDark : Color.FromArgb(57,57,57),px))
                 g.DrawLine(p,LenovoSettingsInk.Px(dpi,44),Height-px,Math.Max(0,Width-LenovoSettingsInk.Px(dpi,12)),Height-px);
         }
-        if (Enabled && Focused && ShowFocusCues) LenovoSettingsInk.DrawFocus(g,ClientRectangle,fg,bg,language?LenovoFocusGeometry.Contour:LenovoFocusGeometry.Corners);
+        if (Enabled && Focused && ShowFocusCues) {
+            Rectangle cueSurface=language || hc?ClientRectangle:LenovoFocusInk.VisibleClientBounds(this);
+            LenovoSettingsInk.DrawFocus(g,cueSurface,fg,bg,language?LenovoFocusGeometry.Contour:LenovoFocusGeometry.Corners);
+        }
     }
 }
 
@@ -2733,8 +2808,9 @@ public sealed class LenovoSceneActionButton : Button
         TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(left+side+gap,0,textWidth,Height),ink,flags);
         if(Enabled && hot && !down) LenovoInteractionPalette.DrawHoverFrame(e.Graphics,ClientRectangle,0);
         if(Enabled && Focused) {
-            LenovoFocusInk.DrawGeometry(e.Graphics,LenovoFocusInk.Inset(ClientRectangle,scale,3f),scale,
-                LenovoFocusGeometry.Contour,hc,ink,surface);
+            Rectangle focusBounds=hc?LenovoFocusInk.Inset(ClientRectangle,scale,3f):
+                LenovoFocusInk.ActionContourBounds(ClientRectangle,scale,side+gap+textWidth,Math.Max(side,Font.Height));
+            LenovoFocusInk.DrawGeometry(e.Graphics,focusBounds,scale,LenovoFocusGeometry.Contour,hc,ink,surface);
         }
     }
 }

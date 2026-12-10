@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.8.0 - Complete Adaptive Satin focus refinements (LBS-310)
+
+- Align all four row focus corners to the actual visible viewport and overlay scrollbar footprint, with event-driven repaint of the focused descendant and unchanged row, hit, scroll and reorder geometry.
+- Shorten and round inline focus brackets; improve framed-action contour separation where existing content clearance permits, retaining the single Satin Silver ink and semantic hover/selection/default feedback.
+- Add native composed-viewport and action raster qualification while preserving current Premium Satin material, keyboard ownership, accessibility and system/privilege boundaries.
+
 ## v2.0.7.1 - Complete owner-accepted secondary Premium Satin refinements (LBS-345)
 
 - Restore original Lenovo Red brand title; unify all seven localized settings headings and close the visual gaps between headings, graphite bodies and existing choice rows.

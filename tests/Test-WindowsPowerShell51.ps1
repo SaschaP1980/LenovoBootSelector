@@ -158,6 +158,11 @@ $adaptive310Probe = Join-Path $root 'tests\Test-LBS310-AdaptiveSatin.ps1'
 & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File $adaptive310Probe
 if ($LASTEXITCODE -ne 0) { throw 'LBS-310 Adaptive Satin native geometry regression failed' }
 
+# LBS-310 final refinement: actual composed viewport and control paint.
+$refinement310Probe = Join-Path $root 'tests\Test-LBS310-Refinements.ps1'
+& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File $refinement310Probe
+if ($LASTEXITCODE -ne 0) { throw 'LBS-310 final native focus refinement regression failed' }
+
 # LBS-345: secondary row and passive settings-group material.
 $secondary345Probe = Join-Path $root 'tests\Test-LBS345-SecondarySatin.ps1'
 & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File $secondary345Probe
