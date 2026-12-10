@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.11.0 - Make recovery ledger comments readable (LBS-353)
+
+- Present new owner proposals as a bounded readable progress summary with a default-collapsed exact technical payload; present new archive segments as concise collapsed technical records.
+- Preserve existing V1 comments, linked digests, original payload limits, strict owner authorization and mixed-format archive reconstruction and retry reconciliation.
+- Keep product source and publication safety unchanged; qualify the installed owner event separately from authority-bootstrap publication.
+
 ## v2.0.10.0 - Unify pointer and keyboard focus visibility (LBS-355)
 
 - Use a transient application-local input modality owner to suppress keyboard-only Adaptive Satin adornments during pointer interaction and restore them on the first keyboard input without moving native focus.
