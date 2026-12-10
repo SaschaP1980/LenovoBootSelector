@@ -851,6 +851,11 @@ function New-BootEntryInteractionHandlers {
         $script:ManageLastDragUtc = [datetime]::UtcNow
         $script:LastStatusText = Get-LocalizedString -Key 'Manage.OrderChanged'
         Update-PopupRows
+        # A committed pointer drop transfers the keyboard anchor to the
+        # moved logical row, not to the destination or an old focused row.
+        if ($script:Popup -and $script:Popup.ContainsFocus -and -not $script:ManageAliasEditGuid) {
+            Restore-ManageRowFocus -Guid $movedGuid -KeyboardCue:$false
+        }
     }
 
     return [pscustomobject]@{
@@ -1017,12 +1022,20 @@ function Add-BootEntryAliasEditor {
     $aliasUnderline.Size = New-Object Drawing.Size(318, 1)
     $aliasUnderline.BackColor = if ([Windows.Forms.SystemInformation]::HighContrast) { [Drawing.SystemColors]::ControlDark } else { [Drawing.Color]::FromArgb(72,72,72) }
     $editorFrame.Controls.Add($aliasUnderline)
+    $aliasUnderline.Add_Paint({
+        param($sender,$eventArgs)
+        $edit=$sender.Parent.Controls['AliasEditor']
+        if ($edit -and $edit.Focused -and -not [Windows.Forms.SystemInformation]::HighContrast -and -not [LenovoFocusInk]::KeyboardCueVisible($true)) {
+            $brush=[Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(72,72,72))
+            try { $eventArgs.Graphics.FillRectangle($brush,$sender.ClientRectangle) } finally { $brush.Dispose() }
+        }
+    })
     # Keep the existing child geometry. The parent supplies the extra optical
     # thickness above its one-design-pixel rule while the native edit has focus.
     $editorFrame.Add_Paint({
         param($sender,$eventArgs)
         $edit=$sender.Controls['AliasEditor'];$line=$sender.Controls['AliasEditorUnderline']
-        if($edit -and $line -and $edit.Focused -and $edit.Enabled -and -not [Windows.Forms.SystemInformation]::HighContrast){
+        if($edit -and $line -and $edit.Focused -and $edit.Enabled -and [LenovoFocusInk]::KeyboardCueVisible($true) -and -not [Windows.Forms.SystemInformation]::HighContrast){
             $scale=[Math]::Max(1.0,$sender.Height/27.0)
             $extra=[Math]::Max(0,[int][Math]::Round(1.5*$scale)-$line.Height)
             if($extra -gt 0){
@@ -1719,6 +1732,7 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
     // initialization binds the shared application focus ink below.
     public static Color FocusInk = Color.FromArgb(228,230,233);
     public static Func<Control,Rectangle> VisibleFocusBoundsProvider;
+    public static Func<bool,bool> KeyboardVisibilityProvider;
     // Shared material is optional for isolated row-only/recovery fixtures.
     public static Action<Graphics,Rectangle,Color> IdleSurfacePainter;
     public Color SatinIdleColor { get; set; }
@@ -1741,7 +1755,7 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
         if (changed != null) changed(this, EventArgs.Empty);
         Invalidate();
     }
-    public bool KeyboardCueVisible { get { return Focused && keyboardCue; } }
+    public bool KeyboardCueVisible { get { return Focused && (KeyboardVisibilityProvider==null?keyboardCue:KeyboardVisibilityProvider(keyboardCue)); } }
     public bool KeyboardCueEnabled { get { return keyboardCue; } }
 
     public void SetKeyboardCue(bool visible)
@@ -1922,6 +1936,7 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
     if ('LenovoFocusInk' -as [type]) {
         [LenovoNormalBootKeyboardRow]::FocusInk = [LenovoFocusInk]::Ink([LenovoFocusRole]::Neutral)
         [LenovoNormalBootKeyboardRow]::VisibleFocusBoundsProvider = [LenovoFocusInk]::VisibleBoundsProvider
+        [LenovoNormalBootKeyboardRow]::KeyboardVisibilityProvider = [LenovoFocusInk]::KeyboardVisibilityProvider
     }
     if ('LenovoSatinMaterial' -as [type]) {
         [LenovoNormalBootKeyboardRow]::IdleSurfacePainter = [LenovoSatinMaterial]::SecondaryRowPainter
@@ -1933,6 +1948,7 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
 function Set-LenovoPointerFocus {
     param([Windows.Forms.Control]$Control)
     if (-not $Control -or $Control.IsDisposed -or -not $Control.Enabled -or -not $Control.CanFocus) { return }
+    if ('LenovoFocusInk' -as [type]) { [LenovoFocusInk]::NotePointerInput() }
     if ($Control.PSObject.Methods['FocusForPointer']) { [void]$Control.FocusForPointer() }
     else { [void]$Control.Focus() }
 }

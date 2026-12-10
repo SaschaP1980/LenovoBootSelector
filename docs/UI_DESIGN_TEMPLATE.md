@@ -212,3 +212,7 @@ Retain the seven approved geometries and Satin Silver (#E4E6E9). These adjustmen
 - **Framed actions:** prefer 4 design units instead of 3 for inner contour inset when the centered text/glyph dimensions permit complete stroke clearance. Compact actions retain the previous qualified inset, no forced change to text, control geometry, outer border, semantic colors or native default/cancel. High Contrast retains existing system-owned path. Preserve normal-theme single ink and actual contrast requirements.
 
 Physical acceptance remains separate; see the native refinement tests and [focus policy](architecture/INPUT_FOCUS_POLICY.md).
+
+### LBS-355 — input-method-aware Adaptive Satin visibility
+
+The accepted geometry, stroke and Satin Silver ink remain unchanged. In the installed ordinary-theme application the shared transient input-modality owner supersedes the earlier per-control/F04/F10 always-visible presentation exceptions: pointer press and wheel interaction suppress the keyboard-only adornment, the first keyboard input restores it on the actual focused control, and hover does neither. The clicked focus owner (or logical row GUID) remains the native keyboard target. Native caret and selection, semantic feedback, system High Contrast, OS-controlled dialogs and native menu selection retain their respective ownership. See [Input Focus Policy](architecture/INPUT_FOCUS_POLICY.md#lbs-355--application-local-modality-policy). No geometry or action-admission change is intended.

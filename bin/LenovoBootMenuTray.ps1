@@ -3715,6 +3715,67 @@ public enum LenovoFocusGeometry { Contour, Circle, Capsule, Tab, Corners, Underl
 public static class LenovoFocusInk
 {
     public static Color Ink(LenovoFocusRole role) { return Color.FromArgb(228,230,233); }
+
+    // LBS-355: one transient modality owner per application UI thread.
+    // Observe queued application messages without consuming/replaying input
+    // or altering native focus, activation, selection or OS-wide UI state.
+    [ThreadStatic] private static InputModalityFilter modality;
+    private sealed class InputModalityFilter : IMessageFilter {
+        internal bool Pointer;
+        public bool PreFilterMessage(ref Message message) {
+            int id=message.Msg;
+            bool pointer=id==0x201 || id==0x203 || id==0x204 || id==0x206 ||
+                id==0x207 || id==0x209 || id==0x20B || id==0x20D ||
+                id==0x20A || id==0x20E;
+            bool keyboard=id==0x100 || id==0x104;
+            if (!pointer && !keyboard) return false;
+            Control target=Control.FromChildHandle(message.HWnd);
+            if (target!=null && !target.IsDisposed) ChangeModality(pointer,target);
+            return false;
+        }
+    }
+    public static void InstallInputModality() {
+        if (modality!=null) return;
+        modality=new InputModalityFilter();
+        Application.AddMessageFilter(modality);
+    }
+    public static void RemoveInputModality() {
+        if (modality==null) return;
+        Application.RemoveMessageFilter(modality);
+        modality=null;
+    }
+    public static bool KeyboardCueVisible(bool legacy) {
+        return modality==null || SystemInformation.HighContrast ? legacy : !modality.Pointer;
+    }
+    // Bound to independently compiled row types; isolated row-only fixtures
+    // retain their pre-existing local cue policy when no UI filter is installed.
+    public static readonly Func<bool,bool> KeyboardVisibilityProvider=KeyboardCueVisible;
+    public static void NotePointerInput() { ChangeModality(true,null); }
+    private static void ChangeModality(bool pointer, Control target) {
+        if (modality==null || modality.Pointer==pointer) return;
+        modality.Pointer=pointer;
+        foreach (Form form in Application.OpenForms) InvalidateModalityPath(form);
+        // ToolStrip-hosted choices are not necessarily in OpenForms.
+        for (Control c=target;c!=null;c=c.Parent) {
+            if (c.IsDisposed) break;
+            if (c.ContainsFocus) InvalidateModalityPath(c);
+        }
+    }
+    private static void InvalidateModalityPath(Control control) {
+        if (control==null || control.IsDisposed || !control.ContainsFocus) return;
+        if (control.Focused) {
+            control.Invalidate();
+            // The real native editor owns caret/selection. Its parent and
+            // underline sibling own the separate decorative focus cue.
+            if (control is TextBoxBase && control.Parent!=null)
+                control.Parent.Invalidate(true);
+            return;
+        }
+        foreach (Control child in control.Controls) {
+            if (child.ContainsFocus) { InvalidateModalityPath(child); break; }
+        }
+    }
+
     public static Rectangle Inset(Rectangle bounds, float scale, float units) {
         int inset=Math.Max(1,(int)Math.Round(units*scale));
         bounds.Inflate(-inset,-inset);
@@ -3874,7 +3935,7 @@ public class LenovoFocusButton : Button
     public LenovoFocusGeometry FocusGeometry { get; set; }
     private bool paintingNativeBody;
     protected override bool ShowFocusCues {
-        get { return !paintingNativeBody && base.ShowFocusCues; }
+        get { return !paintingNativeBody && LenovoFocusInk.KeyboardCueVisible(base.ShowFocusCues); }
     }
     private bool UsesModernFocus {
         get { return FlatStyle==FlatStyle.Flat && !SystemInformation.HighContrast; }
@@ -3921,14 +3982,14 @@ public sealed class LenovoSceneFocusRadioButton : RadioButton
     public bool AlwaysShowFocusedCue { get; set; }
     public LenovoFocusGeometry FocusGeometry { get; set; }
     protected override bool ShowFocusCues {
-        get { return !paintingNativeBody && base.ShowFocusCues; }
+        get { return !paintingNativeBody && LenovoFocusInk.KeyboardCueVisible(base.ShowFocusCues); }
     }
     protected override void OnPaint(PaintEventArgs e) {
         bool hc=SystemInformation.HighContrast;
         paintingNativeBody=!hc && FlatStyle==FlatStyle.Flat;
         try { base.OnPaint(e); }
         finally { paintingNativeBody=false; }
-        if(!Enabled || !Focused || (!AlwaysShowFocusedCue && !ShowFocusCues)) return;
+        if(!Enabled || !Focused || !LenovoFocusInk.KeyboardCueVisible(AlwaysShowFocusedCue || ShowFocusCues)) return;
         // A symbol's historical always-visible focus is preserved even if
         // the system hides ordinary native cues. Never duplicate a native
         // High Contrast cue that was already painted by RadioButton.
@@ -4120,7 +4181,7 @@ public sealed class LenovoActionButton : LenovoFocusButton
         DrawStatusFeedback(e.Graphics);
         PaintDropdownTriangle(e.Graphics);
         Form owner=FindForm();
-        if (Enabled && !hovered && !keyPressed && !mousePressed && !Focused && !InlineAction &&
+        if (Enabled && !hovered && !keyPressed && !mousePressed && !(Focused && LenovoFocusInk.KeyboardCueVisible(true)) && !InlineAction &&
             !PreserveSelection && !feedbackKind.HasValue && FlatStyle==FlatStyle.Flat &&
             BackColor.R==BackColor.G && BackColor.G==BackColor.B &&
             (owner==null || owner.AcceptButton!=this) &&
@@ -5325,7 +5386,7 @@ public sealed class LenovoCustomizeButton : Button
             TextFormatFlags.PreserveGraphicsClipping);
         if (Enabled && hovering && !pressed && !SystemInformation.HighContrast)
             LenovoInteractionPalette.DrawInlineUnderline(e.Graphics,ClientRectangle,Text,Font);
-        if (Enabled && Focused && ShowFocusCues) {
+        if (Enabled && Focused && LenovoFocusInk.KeyboardCueVisible(ShowFocusCues)) {
             float scale=Math.Max(1f,e.Graphics.DpiX/96f);
             bool hc=SystemInformation.HighContrast;
             Rectangle focus=hc?LenovoFocusInk.Inset(ClientRectangle,scale,3f):
@@ -5399,7 +5460,7 @@ public sealed class LenovoSettingsActionButton : Button
         if (!hc && !language && SecondaryGroupEnd && Parent!=null && Parent.BackColor.A==255)
             LenovoSatinMaterial.PaintGroupEnd(g,ClientRectangle,bg,Parent.BackColor);
         else g.Clear(bg);
-        if (!hc && Enabled && language && !LanguageSelected && !pressed && !hovering && !Focused)
+        if (!hc && Enabled && language && !LanguageSelected && !pressed && !hovering && !(Focused && LenovoFocusInk.KeyboardCueVisible(true)))
             using (Brush satin=LenovoSatinMaterial.CreateSurfaceBrush(ClientRectangle,bg,LenovoSatinRole.Action,false))
                 g.FillRectangle(satin,ClientRectangle);
         float dpi = g.DpiX;
@@ -5425,7 +5486,7 @@ public sealed class LenovoSettingsActionButton : Button
             if (Separator) using (Pen p = new Pen(hc ? SystemColors.ControlDark : Color.FromArgb(57,57,57),px))
                 g.DrawLine(p,LenovoSettingsInk.Px(dpi,44),Height-px,Math.Max(0,Width-LenovoSettingsInk.Px(dpi,12)),Height-px);
         }
-        if (Enabled && Focused && ShowFocusCues) {
+        if (Enabled && Focused && LenovoFocusInk.KeyboardCueVisible(ShowFocusCues)) {
             Rectangle cueSurface=language || hc?ClientRectangle:LenovoFocusInk.VisibleClientBounds(this);
             LenovoSettingsInk.DrawFocus(g,cueSurface,fg,bg,language?LenovoFocusGeometry.Contour:LenovoFocusGeometry.Corners);
         }
@@ -5499,7 +5560,7 @@ public sealed class LenovoSettingsToggle : CheckBox
             int pad=LenovoSettingsInk.Px(g.DpiX,3), d=Math.Max(1,h-2*pad);
             using (Brush brush=new SolidBrush(hc ? SystemColors.ControlText : Enabled ? Color.White : Color.FromArgb(155,155,155)))
                 g.FillEllipse(brush,Checked ? r.Right-pad-d : r.Left+pad,r.Top+pad,d,d);
-            if(!hc && Enabled && Focused) {
+            if(!hc && Enabled && Focused && LenovoFocusInk.KeyboardCueVisible(true)) {
                 Rectangle focus=r;
                 focus.Inflate(LenovoSettingsInk.Px(g.DpiX,3),LenovoSettingsInk.Px(g.DpiX,3));
                 focus.Intersect(LenovoFocusInk.Inset(ClientRectangle,Math.Max(1f,g.DpiX/96f),1f));
@@ -5804,7 +5865,7 @@ public sealed class LenovoSceneNavigationTab : Button
             LenovoMainViewGlyph.Draw(e.Graphics,IsSceneTab,new Rectangle(left,top,side,side),ink);
             TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(left+side+gap,(Height-contentHeight)/2,textWidth,contentHeight),ink,flags);
         }
-        if(Focused && Enabled) {
+        if(Focused && Enabled && LenovoFocusInk.KeyboardCueVisible(true)) {
             int vertical=Math.Max(2,(int)Math.Round(3*scale));
             var focus=hc?new Rectangle(margin,vertical,Width-2*margin,Height-2*vertical):
                 LenovoFocusInk.Inset(ClientRectangle,scale,3f);
@@ -5908,7 +5969,7 @@ public sealed class LenovoSceneActionButton : Button
         } finally { e.Graphics.Restore(saved); }
         TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(left+side+gap,0,textWidth,Height),ink,flags);
         if(Enabled && hot && !down) LenovoInteractionPalette.DrawHoverFrame(e.Graphics,ClientRectangle,0);
-        if(Enabled && Focused) {
+        if(Enabled && Focused && LenovoFocusInk.KeyboardCueVisible(true)) {
             Rectangle focusBounds=hc?LenovoFocusInk.Inset(ClientRectangle,scale,3f):
                 LenovoFocusInk.ActionContourBounds(ClientRectangle,scale,side+gap+textWidth,Math.Max(side,Font.Height));
             LenovoFocusInk.DrawGeometry(e.Graphics,focusBounds,scale,LenovoFocusGeometry.Contour,hc,ink,surface);
@@ -6335,6 +6396,7 @@ public sealed class LenovoSceneTargetSelector : Button
                 else g.DrawLines(pen,new PointF[]{new PointF(cx-U(6),cy),new PointF(cx-U(1),cy+U(4)),new PointF(cx+U(6),cy-U(4))});
             }
         }
+        focus=focus && LenovoFocusInk.KeyboardCueVisible(true);
         if (field || focus) {
             if(hc) using (var pen=new Pen(border)) g.DrawRectangle(pen,b.Left,b.Top,Math.Max(0,b.Width-1),Math.Max(0,b.Height-1));
             if (focus) LenovoFocusInk.DrawGeometry(g,Rectangle.Inflate(b,-U(3),-U(3)),Height/42f,
@@ -6719,7 +6781,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.9.0'
+$script:AppVersion = '2.0.10.0'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -19782,6 +19844,11 @@ function New-BootEntryInteractionHandlers {
         $script:ManageLastDragUtc = [datetime]::UtcNow
         $script:LastStatusText = Get-LocalizedString -Key 'Manage.OrderChanged'
         Update-PopupRows
+        # A committed pointer drop transfers the keyboard anchor to the
+        # moved logical row, not to the destination or an old focused row.
+        if ($script:Popup -and $script:Popup.ContainsFocus -and -not $script:ManageAliasEditGuid) {
+            Restore-ManageRowFocus -Guid $movedGuid -KeyboardCue:$false
+        }
     }
 
     return [pscustomobject]@{
@@ -19948,12 +20015,20 @@ function Add-BootEntryAliasEditor {
     $aliasUnderline.Size = New-Object Drawing.Size(318, 1)
     $aliasUnderline.BackColor = if ([Windows.Forms.SystemInformation]::HighContrast) { [Drawing.SystemColors]::ControlDark } else { [Drawing.Color]::FromArgb(72,72,72) }
     $editorFrame.Controls.Add($aliasUnderline)
+    $aliasUnderline.Add_Paint({
+        param($sender,$eventArgs)
+        $edit=$sender.Parent.Controls['AliasEditor']
+        if ($edit -and $edit.Focused -and -not [Windows.Forms.SystemInformation]::HighContrast -and -not [LenovoFocusInk]::KeyboardCueVisible($true)) {
+            $brush=[Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(72,72,72))
+            try { $eventArgs.Graphics.FillRectangle($brush,$sender.ClientRectangle) } finally { $brush.Dispose() }
+        }
+    })
     # Keep the existing child geometry. The parent supplies the extra optical
     # thickness above its one-design-pixel rule while the native edit has focus.
     $editorFrame.Add_Paint({
         param($sender,$eventArgs)
         $edit=$sender.Controls['AliasEditor'];$line=$sender.Controls['AliasEditorUnderline']
-        if($edit -and $line -and $edit.Focused -and $edit.Enabled -and -not [Windows.Forms.SystemInformation]::HighContrast){
+        if($edit -and $line -and $edit.Focused -and $edit.Enabled -and [LenovoFocusInk]::KeyboardCueVisible($true) -and -not [Windows.Forms.SystemInformation]::HighContrast){
             $scale=[Math]::Max(1.0,$sender.Height/27.0)
             $extra=[Math]::Max(0,[int][Math]::Round(1.5*$scale)-$line.Height)
             if($extra -gt 0){
@@ -20650,6 +20725,7 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
     // initialization binds the shared application focus ink below.
     public static Color FocusInk = Color.FromArgb(228,230,233);
     public static Func<Control,Rectangle> VisibleFocusBoundsProvider;
+    public static Func<bool,bool> KeyboardVisibilityProvider;
     // Shared material is optional for isolated row-only/recovery fixtures.
     public static Action<Graphics,Rectangle,Color> IdleSurfacePainter;
     public Color SatinIdleColor { get; set; }
@@ -20672,7 +20748,7 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
         if (changed != null) changed(this, EventArgs.Empty);
         Invalidate();
     }
-    public bool KeyboardCueVisible { get { return Focused && keyboardCue; } }
+    public bool KeyboardCueVisible { get { return Focused && (KeyboardVisibilityProvider==null?keyboardCue:KeyboardVisibilityProvider(keyboardCue)); } }
     public bool KeyboardCueEnabled { get { return keyboardCue; } }
 
     public void SetKeyboardCue(bool visible)
@@ -20853,6 +20929,7 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
     if ('LenovoFocusInk' -as [type]) {
         [LenovoNormalBootKeyboardRow]::FocusInk = [LenovoFocusInk]::Ink([LenovoFocusRole]::Neutral)
         [LenovoNormalBootKeyboardRow]::VisibleFocusBoundsProvider = [LenovoFocusInk]::VisibleBoundsProvider
+        [LenovoNormalBootKeyboardRow]::KeyboardVisibilityProvider = [LenovoFocusInk]::KeyboardVisibilityProvider
     }
     if ('LenovoSatinMaterial' -as [type]) {
         [LenovoNormalBootKeyboardRow]::IdleSurfacePainter = [LenovoSatinMaterial]::SecondaryRowPainter
@@ -20864,6 +20941,7 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
 function Set-LenovoPointerFocus {
     param([Windows.Forms.Control]$Control)
     if (-not $Control -or $Control.IsDisposed -or -not $Control.Enabled -or -not $Control.CanFocus) { return }
+    if ('LenovoFocusInk' -as [type]) { [LenovoFocusInk]::NotePointerInput() }
     if ($Control.PSObject.Methods['FocusForPointer']) { [void]$Control.FocusForPointer() }
     else { [void]$Control.Focus() }
 }
@@ -24321,7 +24399,7 @@ function New-SceneEditorForm {
     $nameField.Add_Paint({
         param($sender,$eventArgs)
         $edit=$sender.Controls['SceneNameInput']
-        if($edit -and $edit.Enabled -and $edit.Focused -and -not [Windows.Forms.SystemInformation]::HighContrast){
+        if($edit -and $edit.Enabled -and $edit.Focused -and [LenovoFocusInk]::KeyboardCueVisible($true) -and -not [Windows.Forms.SystemInformation]::HighContrast){
             $scale=[single]($sender.Height/32.0)
             $bounds=[LenovoFocusInk]::Inset($sender.ClientRectangle,$scale,2.0)
             [LenovoFocusInk]::DrawGeometry($eventArgs.Graphics,$bounds,$scale,[LenovoFocusGeometry]::Underline,$false,$edit.ForeColor,$sender.BackColor)
@@ -26492,6 +26570,7 @@ if ($UpdatePrepare) {
 
 try {
     [System.Windows.Forms.Application]::EnableVisualStyles()
+    [LenovoFocusInk]::InstallInputModality()
     try {
         [System.Windows.Forms.Application]::add_ThreadException({
             param($sender,$eventArgs)
@@ -26738,6 +26817,7 @@ try {
         }
         if ($eventArgs.Button -eq [System.Windows.Forms.MouseButtons]::Left -or
             $eventArgs.Button -eq [System.Windows.Forms.MouseButtons]::Right) {
+            [LenovoFocusInk]::NotePointerInput()
             # Capture only genuine tray-icon clicks; never borrow arbitrary cursor state.
             $script:TrayPopupClickPoint = [System.Windows.Forms.Cursor]::Position
             $script:TrayPopupClickUtc = [DateTime]::UtcNow
@@ -26817,6 +26897,7 @@ catch {
     $script:RestartAfterFatal = ((Show-FatalMessage $_.Exception.Message) -eq 'retry')
 }
 finally {
+    [LenovoFocusInk]::RemoveInputModality()
     Write-RuntimeDiagnosticEvent -Event 'SESSION_ENDED' -Stage 'shutdown' -Success $true -Data (New-RuntimeDiagnosticData @{ exitRequested = [bool]$script:ExitRequested; errorEvents = $script:RuntimeDiagnosticsErrorCount })
     if ($script:TaskBrokerInstallTimer) {
         try { $script:TaskBrokerInstallTimer.Stop() } catch { }

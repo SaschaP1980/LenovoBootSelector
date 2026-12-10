@@ -1,10 +1,10 @@
 ﻿#requires -version 5.1
 # LBS-286: native production WinForms scene paths, isolated files and no hardware.
 param([switch]$Lbs327Only,[switch]$Lbs325Only,[switch]$Lbs337Only,
-      [switch]$Lbs338BenchmarkOnly,[switch]$Lbs310Only,[string]$BenchmarkSourceRoot,
+      [switch]$Lbs338BenchmarkOnly,[switch]$Lbs310Only,[switch]$Lbs355Only,[string]$BenchmarkSourceRoot,
       [ValidateRange(3,20)][int]$BenchmarkIterations=5)
 if($BenchmarkSourceRoot -and -not $Lbs338BenchmarkOnly){throw 'BenchmarkSourceRoot requires Lbs338BenchmarkOnly'}
-if($Lbs338BenchmarkOnly -and ($Lbs327Only -or $Lbs325Only -or $Lbs337Only -or $Lbs310Only)){throw 'Benchmark mode is independent of focused assertion modes'}
+if($Lbs338BenchmarkOnly -and ($Lbs327Only -or $Lbs325Only -or $Lbs337Only -or $Lbs310Only -or $Lbs355Only)){throw 'Benchmark mode is independent of focused assertion modes'}
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -981,6 +981,142 @@ function Test-Lbs310EditorCue($Form,$Target,$Surface,$Sink,[Drawing.Color]$Ink,[
         }finally{$focused.Dispose()}
     }finally{$idle.Dispose()}
 }
+function Get-Lbs355CuePixelCount($Bitmap) {
+    $count=0
+    for($y=0;$y -lt $Bitmap.Height;$y++){
+        for($x=0;$x -lt $Bitmap.Width;$x++){
+            $p=$Bitmap.GetPixel($x,$y)
+            if($p.R -ge 210 -and $p.G -ge 212 -and $p.B -ge 215 -and $p.B -gt $p.R){$count++}
+        }
+    }
+    return $count
+}
+function Send-Lbs355EditorInput($Control,[int]$Message,[int]$Value=0) {
+    if(-not [Lbs286OwnerProbe]::PostMessage($Control.Handle,$Message,[IntPtr]$Value,[IntPtr]65537)){throw 'Cannot post editor test input'}
+    [Windows.Forms.Application]::DoEvents()
+}
+function Invoke-Lbs355EditorModalityTests($TargetGuid){
+    $checks=0;$oldLocale=$script:UiLocale
+    $before=Get-SceneLibraryContext (Get-SceneLibraryPath)
+    [LenovoFocusInk]::InstallInputModality()
+    try {
+        foreach($locale in @('de-DE','en-US')){
+            [void](Set-ActiveLocale -Locale $locale -Persist)
+            foreach($scale in @(1.0,2.5)){
+                $record=New-LocalSceneRecord -Name 'Gaming' -Icon game -DefaultIntent KeepUnchanged -NextTarget $TargetGuid -PowerAction Restart
+                $form=New-SceneEditorForm -Operation Edit -Scene $record
+                try {
+                    $area=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+                    Set-LenovoDialogDpiLayout -Form $form -Scale $scale -WorkingArea $area
+                    Complete-SceneEditorDpiLayout -Form $form -Scale $scale -WorkingArea $area
+                    $form.StartPosition='Manual';$form.Location=[Drawing.Point]::new($area.Left+4,$area.Top+4)
+                    [LenovoFocusInk]::NotePointerInput()
+                    $form.Show();$form.Activate();[Windows.Forms.Application]::DoEvents()
+                    # The editor's initial focus is intentionally not forced to Cancel.
+                    # Confirm native focus and existing cancellation, not a new Tab policy.
+                    if(-not $form.ContainsFocus -or $form.CancelButton.DialogResult -ne [Windows.Forms.DialogResult]::Cancel -or [LenovoFocusInk]::KeyboardCueVisible($true)){throw 'LBS355 pointer-open editor focus, cancellation or cue policy failed'}
+                    $checks++
+                    $name=$form.Tag.Name;$symbol=Get-UiControl $form 'SceneSymbol-game';$selector=$form.Tag.Default
+                    foreach($target in @($name,$symbol,$selector)){
+                        $surface=if($target -eq $name){$name.Parent}else{$target}
+                        [void]$target.Focus()
+                        Send-Lbs355EditorInput $target 0x100 0x7B
+                        $kbd=Get-Lbs310EditorBitmap $form $target $surface $true
+                        try{
+                            Send-Lbs355EditorInput $target 0x20A
+                            $ptr=Get-Lbs310EditorBitmap $form $target $surface $true
+                            try {
+                                if([LenovoFocusInk]::KeyboardCueVisible($true) -or (Get-Lbs355CuePixelCount $kbd) -le (Get-Lbs355CuePixelCount $ptr)){throw "LBS355 $locale/$scale $($target.Name) pointer cue suppression failed"}
+                                $checks++
+                                Send-Lbs355EditorInput $target 0x100 0x7B
+                                $again=Get-Lbs310EditorBitmap $form $target $surface $true
+                                try{
+                                    if(-not [LenovoFocusInk]::KeyboardCueVisible($false) -or (Get-Lbs355CuePixelCount $again) -le (Get-Lbs355CuePixelCount $ptr)){throw "LBS355 $locale/$scale $($target.Name) first-key raster restoration failed"}
+                                    $checks++
+                                }finally{$again.Dispose()}
+                            }finally{$ptr.Dispose()}
+                        }finally{$kbd.Dispose()}
+                    }
+                    [void]$name.Focus();$name.Select(1,3)
+                    [LenovoFocusInk]::NotePointerInput()
+                    $name.Parent.Refresh()
+                    Send-Lbs355EditorInput $name 0x100 0x7B
+                    if(-not $name.Focused -or $name.Text -cne 'Gaming' -or $name.SelectionStart -ne 1 -or $name.SelectionLength -ne 3){throw 'LBS355 native edit selection/caret changed'}
+                    $checks++
+                    [LenovoFocusInk]::NotePointerInput()
+                    [void]$selector.Focus();$selector.OpenChoices();[Windows.Forms.Application]::DoEvents()
+                    $choice=@($selector.ChoiceButtons|Where-Object Focused)
+                    if(-not $selector.DropDownVisible -or $choice.Count -ne 1 -or [LenovoFocusInk]::KeyboardCueVisible($true)){throw 'LBS355 dropdown did not retain pointer modality'}
+                    $checks++
+                    Send-Lbs355EditorInput $choice[0] 0x100 0x7B
+                    if(-not $choice[0].Focused -or -not [LenovoFocusInk]::KeyboardCueVisible($false)){throw 'LBS355 dropdown first key did not restore cue'}
+                    $checks++
+                    $selector.CloseChoices($true);[Windows.Forms.Application]::DoEvents()
+                    if(-not $selector.Focused -or -not [LenovoFocusInk]::KeyboardCueVisible($false) -or $selector.SelectedIndex -ne 0){throw 'LBS355 dropdown restoration changed focus or selection'}
+                    $checks++
+                    if(-not $symbol.Checked -or (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -cne $before.Token){throw 'LBS355 modality changed stored scene'}
+                    $checks++
+                    Write-Host "PASS LBS355 actual editor $locale/$scale"
+                }finally{$form.Close();$form.Dispose()}
+            }
+        }
+    }finally{
+        [LenovoFocusInk]::RemoveInputModality()
+        [void](Set-ActiveLocale -Locale $oldLocale -Persist)
+    }
+    Write-Host "LBS355 EDITOR MODALITY TOTAL $checks/48"
+    if($checks -ne 48){throw "Unexpected LBS355 editor count $checks"}
+}
+
+function Invoke-Lbs355OwnerModalityTests($TargetGuid) {
+    $oldPopup=$script:Popup
+    $oldLocale=$script:UiLocale
+    $checks=0
+    $owner=$null
+    [LenovoFocusInk]::InstallInputModality()
+    try {
+        foreach($locale in @('de-DE','en-US')){
+            [void](Set-ActiveLocale -Locale $locale -Persist)
+            $owner=New-PopupForm -TargetScale 1
+            $script:Popup=$owner
+            $owner.Show();$owner.Activate();[Windows.Forms.Application]::DoEvents()
+            $trigger=Get-UiControl $owner 'SceneFirstButton'
+            if(-not $trigger -or -not $trigger.CanFocus){throw 'LBS355 owner trigger unavailable'}
+            $before=Get-SceneLibraryContext (Get-SceneLibraryPath)
+            foreach($pointer in @($true,$false)){
+                [void]$trigger.Focus()
+                if($pointer){[LenovoFocusInk]::NotePointerInput()}else{Send-Lbs355EditorInput $trigger 0x100 0x7B}
+                $script:Lbs355ModalPointer=$pointer
+                Invoke-ModalAction $trigger {
+                    param($editor)
+                    if($editor.Name -cne 'SceneEditor' -or -not $editor.Tag.Name.Focused -or -not $editor.ContainsFocus -or [Lbs286OwnerProbe]::IsWindowEnabled($script:Popup.Handle)){throw 'LBS355 real modal entry/owner focus invalid'}
+                    if([LenovoFocusInk]::KeyboardCueVisible($true) -eq $script:Lbs355ModalPointer){throw 'LBS355 modality changed on real modal entry'}
+                    $script:Lbs355ModalEntryPassed=$true
+                    Send-Lbs355EditorInput $editor.Tag.Name 0x100 0x7B
+                    if(-not $editor.Tag.Name.Focused -or -not [LenovoFocusInk]::KeyboardCueVisible($false)){throw 'LBS355 key did not resume on real modal name field'}
+                    $editor.CancelButton.PerformClick()
+                }
+                [Windows.Forms.Application]::DoEvents()
+                if(-not $script:Lbs355ModalEntryPassed){throw 'LBS355 modal not reached'}
+                $checks++
+                if($script:ActiveAuxiliaryPopup -or $script:ActiveOwnedDialog -or -not [Lbs286OwnerProbe]::IsWindowEnabled($owner.Handle) -or -not [LenovoFocusInk]::KeyboardCueVisible($false)){throw 'LBS355 modal close lost keyboard modality or native owner'}
+                $checks++
+                if((Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -cne $before.Token){throw 'LBS355 canceled editor wrote library'}
+                $checks++
+                $script:Lbs355ModalEntryPassed=$false
+            }
+            $owner.Close();$owner.Dispose();$owner=$null
+        }
+    }finally{
+        if($owner){$owner.Close();$owner.Dispose()}
+        $script:Popup=$oldPopup
+        [LenovoFocusInk]::RemoveInputModality()
+        [void](Set-ActiveLocale -Locale $oldLocale -Persist)
+    }
+    Write-Host "LBS355 OWNER MODALITY TOTAL $checks/12"
+    if($checks -ne 12){throw "Unexpected LBS355 owner total $checks"}
+}
+
 function Invoke-Lbs310EditorFocusTests($TargetGuid){
     if([Windows.Forms.SystemInformation]::HighContrast){throw 'LBS310 editor raster requires normal contrast'}
     $checks=0;$savedCursor=[Windows.Forms.Cursor]::Position;$oldLocale=$script:UiLocale
@@ -1035,6 +1171,7 @@ try {
     $script:HiddenEntryGuids=@($b)
     if($Lbs338BenchmarkOnly){Invoke-Lbs338PopupBenchmark -TargetA $a -TargetB $b -Iterations $BenchmarkIterations;return}
     if($Lbs310Only){Invoke-Lbs310EditorFocusTests $b;return}
+    if($Lbs355Only){Invoke-Lbs355EditorModalityTests $b;Invoke-Lbs355OwnerModalityTests $b;return}
     if($Lbs337Only){Invoke-Lbs337CardTests;return}
     if(-not $Lbs325Only){Invoke-Lbs310EditorFocusTests $b}
     if(-not $Lbs325Only){Invoke-Lbs337CardTests}
