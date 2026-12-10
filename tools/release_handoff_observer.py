@@ -84,7 +84,7 @@ def load(api: GitHub, run_id: int) -> Context | None:
     comment = api.get(f"issues/comments/{comment_id}")
     owner_comment(comment, issue, comment_id)
     intent = parse_intent(comment["body"])
-    state = read_state(comment["body"])
+    state = read_state(comment["body"], api, issue, comment_id)
     require(intent.get("issue") == issue and intent.get("comment") == comment_id
             and state["candidateSha"] == candidate_sha, "observation not bound to authorized candidate")
     validate_candidate(intent, state["runId"], state["runAttempt"], candidate_commit(value))
@@ -107,7 +107,7 @@ def load_candidate(api: GitHub, revision: str) -> Context:
     comment = api.get(f"issues/comments/{comment_id}")
     owner_comment(comment, issue, comment_id)
     intent = parse_intent(comment["body"])
-    state = read_state(comment["body"])
+    state = read_state(comment["body"], api, issue, comment_id)
     require(intent.get("authorization") == "publish"
             and intent.get("issue") == issue and intent.get("comment") == comment_id
             and state["candidateSha"] == revision and state["dispatch"] != "NOT_REQUESTED",

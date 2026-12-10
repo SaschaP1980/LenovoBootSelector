@@ -771,13 +771,33 @@ def main():
     s.has('LBS-322 Development Completion publishes exact summary artifact',development_completion,
           'development-completion-summary-${{ github.run_id }}-${{ github.run_attempt }}')
     s.has('LBS-322 Candidate explicit dispatch binds exact SHA',candidate_workflow_text,'inputs.candidate_sha == github.sha')
-    for test_name in ('test_candidate_entry.py','test_candidate_entry_adapter.py','test_release_handoff_observer.py','test_development_completion_status.py'):
+    for test_name in ('test_candidate_entry.py','test_candidate_entry_adapter.py','test_release_handoff_observer.py','test_development_completion_status.py','test_recovery_ledger.py'):
         test_path=root/'tests'/test_name
         if not test_path.is_file():
             s.c('LBS-322 focused suite '+test_name,False,'missing test')
             continue
         test_run=subprocess.run([sys.executable,'-B',str(test_path)],cwd=root,text=True,capture_output=True)
-        s.c('LBS-322 focused suite '+test_name,test_run.returncode==0,
+        s.c(('LBS-349' if test_name=='test_recovery_ledger.py' else 'LBS-322')+' focused suite '+test_name,test_run.returncode==0,
             (test_run.stdout+test_run.stderr)[-2000:] if test_run.returncode else '')
+
+    # LBS-349: shared trusted archival owner, no release capability in owner command.
+    ledger_tool=txt(root/'tools/recovery_ledger.py')
+    ledger_cli=txt(root/'tools/recovery_ledger_cli.py')
+    ledger_workflow=txt(root/'.github/workflows/recovery-ledger-update.yml')
+    ledger_observer=txt(root/'.github/workflows/release-handoff-observer.yml')
+    ledger_entry=txt(root/'tools/candidate_entry.py')
+    s.has('LBS-349 trusted archive owner',ledger_entry,'"tools/recovery_ledger.py"')
+    s.has('LBS-349 trusted owner CLI authority',ledger_entry,'"tools/recovery_ledger_cli.py"')
+    s.has('LBS-349 hosted shared write protocol',ledger_entry,'saved = write_ledger(')
+    s.has('LBS-349 owner shared write protocol',ledger_cli,'saved=write_ledger(')
+    s.has('LBS-349 verified archive before active PATCH',ledger_tool,'require(saved == body and prior == original_previous')
+    s.has('LBS-349 exact active readback',ledger_tool,'require(saved["body"] == active')
+    s.has('LBS-349 owner workflow fixed actor',ledger_workflow,"github.actor_id == '75809108'")
+    s.has('LBS-349 owner workflow minimal Issue permission',ledger_workflow,'issues: write')
+    s.no('LBS-349 owner workflow no content writes',ledger_workflow,'contents: write')
+    s.no('LBS-349 owner workflow no Actions writes',ledger_workflow,'actions: write')
+    s.no('LBS-349 owner workflow no status writes',ledger_workflow,'statuses: write')
+    s.has('LBS-349 shared owner writer concurrency',ledger_workflow,'group: lbs-trusted-candidate-entry')
+    s.has('LBS-349 shared recovery observer concurrency',ledger_observer,'group: lbs-trusted-candidate-entry')
     return s.done()
 if __name__=='__main__': raise SystemExit(main())

@@ -24,6 +24,8 @@ from candidate_entry_policy import (
     strict_json, validate_candidate, validate_gate, validate_intent,
 )
 
+from recovery_ledger import (archived_state, head_from, one_active_intent, verify_history, write_ledger)
+
 PREFIX = "repos/" + REPOSITORY + "/"
 ENTRY_BEGIN = "<!-- LBS-CANDIDATE-ENTRY-BEGIN -->"
 ENTRY_END = "<!-- LBS-CANDIDATE-ENTRY-END -->"
@@ -31,7 +33,8 @@ STATE_PREFIX = "LBS_HANDOFF_STATE="
 CANDIDATE_WORKFLOW = ".github/workflows/candidate-preflight.yml"
 AUTHORITY_PATHS = {
     "tools/candidate_entry.py", "tools/candidate_entry_policy.py",
-    "tools/release_handoff_observer.py", "tools/release_common.py",
+    "tools/release_handoff_observer.py", "tools/release_common.py", "tools/recovery_ledger.py",
+    "tools/recovery_ledger_cli.py",
     "tools/development_completion_status.py",
     "tools/candidate_preflight.py", "tools/prepare_release.py",
     "tools/release_pre_activation.py", "tools/release_verification.py",
@@ -129,6 +132,27 @@ class GitHub:
 
     def patch(self, endpoint: str, body: dict) -> Any:
         return strict_json(self.request("PATCH", endpoint, body).decode("utf-8"))
+
+    def iter_issue_comments(self, issue: int, since: str | None = None):
+        require(positive(issue), "invalid issue comment listing")
+        endpoint = f"issues/{issue}/comments?per_page=100"
+        if since is not None:
+            require(re.fullmatch(r"[0-9T:Z-]+", since) is not None, "invalid comment listing timestamp")
+            endpoint += "&since=" + since
+        previous = 0
+        # Bounded page size, streaming memory; reject repeated/reordered pages.
+        # Unlike the general pages() helper this is not capped at 1000 comments.
+        for page in range(1, 10001):
+            rows = self.get(f"{endpoint}&page={page}")
+            require(type(rows) is list and len(rows) <= 100, "invalid issue comment listing")
+            for row in rows:
+                identity = row.get("id")
+                require(positive(identity) and identity > previous, "issue comment listing changed or reordered")
+                previous = identity
+                yield row
+            if len(rows) < 100:
+                return
+        raise Blocked("issue comment listing exceeds traversal safety bound")
 
     def pages(self, endpoint: str, key: str | None = None) -> list:
         result = []
@@ -236,12 +260,19 @@ def entry_bounds(body: str) -> tuple[int, int]:
     return start, end
 
 
-def read_state(body: str) -> dict:
+def read_state(body: str, api=None, issue: int | None = None, comment_id: int | None = None) -> dict:
     start, end = entry_bounds(body)
     lines = [line[len(STATE_PREFIX):] for line in body[start:end].splitlines()
              if line.startswith(STATE_PREFIX)]
     require(len(lines) == 1, "exactly one durable handoff state required")
     state = strict_json(lines[0])
+    head = head_from(body)
+    if head is not None:
+        require(api is not None and positive(issue) and positive(comment_id), "archive history requires verified API binding")
+        verify_history(api, issue, comment_id, head)
+    if type(state) is dict and state.get("schemaVersion") == 2:
+        require(api is not None and positive(issue) and positive(comment_id), "archived state requires verified API binding")
+        state = archived_state(api, issue, comment_id, body, state)
     require(type(state) is dict and set(state) == set(initial_state()) and state["schemaVersion"] == 1
             and type(state["observations"]) is dict
             and set(state["observations"]).issubset({"candidate", "release", "worker"})
@@ -306,11 +337,8 @@ def load_context(api: GitHub, run_id: int, trusted_main: str) -> Context | None:
             and VERSION.fullmatch(intent["version"]) is not None, "invalid target version in release intent")
     sha(intent.get("mainSha"))
     sha(intent.get("treeSha"))
-    ledgers = [row for row in api.pages(f"issues/{issue}/comments")
-               if any(line.startswith(INTENT_PREFIX) for line in row.get("body", "").splitlines())]
-    require(len(ledgers) == 1 and ledgers[0].get("id") == comment_id,
-            "multiple or missing release-intent ledgers")
-    return Context(api, intent, comment, read_state(comment["body"]), run, sha(trusted_main))
+    require(one_active_intent(api, issue, comment_id), "multiple or missing release-intent ledgers")
+    return Context(api, intent, comment, read_state(comment["body"], api, issue, comment_id), run, sha(trusted_main))
 
 
 def refs_and_gate_status(ctx: Context) -> tuple[str | None, dict]:
@@ -443,9 +471,7 @@ def refresh(ctx: Context) -> str | None:
     current_comment = ctx.api.get(f"issues/comments/{ctx.intent['comment']}")
     owner_comment(current_comment, ctx.intent["issue"], ctx.intent["comment"])
     require(current_comment["body"] == ctx.comment["body"], "canonical Issue ledger changed concurrently")
-    ledgers = [row for row in ctx.api.pages(f"issues/{ctx.intent['issue']}/comments")
-               if any(line.startswith(INTENT_PREFIX) for line in row.get("body", "").splitlines())]
-    require(len(ledgers) == 1 and ledgers[0].get("id") == ctx.intent["comment"], "release intent became ambiguous")
+    require(one_active_intent(ctx.api, ctx.intent["issue"], ctx.intent["comment"]), "release intent became ambiguous")
     issue = ctx.api.get(f"issues/{ctx.intent['issue']}")
     require(issue.get("state") == "open" and (issue.get("status") or {}).get("name") == "In progress",
             "issue authorization changed before mutation")
@@ -463,6 +489,12 @@ def render_entry(intent: dict, state: dict, result: str, reason: str) -> str:
         lines += [f"- Exact Development Completion run: {state['runId']} attempt {state['runAttempt']}",
                   "- Deterministic runtime/audit/baseline, all permanent gates, propagation, intents and Windows: PASS",
                   "- Explicit focused, language, runtime-smoke and ownership evidence: validated release intent"]
+        linux = (state["summary"].get("linux") or {}).get("validatorTotals") or {}
+        if linux:
+            lines.append("- Development Linux totals: "+", ".join(f"{key}={value.get('passed')}/{value.get('expected')}" for key,value in sorted(linux.items())))
+        windows = ((state["summary"].get("windows") or {}).get("summary") or {}).get("aggregate") or {}
+        if windows:
+            lines.append("- Development Windows parser / functional: "+str(windows.get("parserPassed"))+"/"+str(windows.get("parserExpected"))+"; "+str(windows.get("functionalPassed"))+"/"+str(windows.get("functionalExpected")))
     for key in ("candidate", "release", "worker"):
         record = state["observations"].get(key)
         if record:
@@ -473,9 +505,26 @@ def render_entry(intent: dict, state: dict, result: str, reason: str) -> str:
                              f"{record.get('status')}/{record.get('conclusion')}, verification {record.get('verification')}")
             if record.get("verification") == "BLOCKED":
                 lines.append("- Observation blocker: "+str(record.get("reason", "Missing evidence")))
+            if key == "candidate" and record.get("verification") == "PASS":
+                evidence = record.get("summary") or {}
+                totals = evidence.get("linuxTotals") or {}
+                if totals:
+                    lines.append("- Candidate Linux totals: "+", ".join(f"{name}={value.get('passed')}/{value.get('expected')}" for name,value in sorted(totals.items())))
+                aggregate = (((evidence.get("timing") or {}).get("windows") or {}).get("summary") or {}).get("aggregate") or {}
+                if aggregate:
+                    lines.append("- Candidate Windows parser / functional: "+str(aggregate.get("parserPassed"))+"/"+str(aggregate.get("parserExpected"))+"; "+str(aggregate.get("functionalPassed"))+"/"+str(aggregate.get("functionalExpected")))
             if key == "release" and record.get("verification") == "PASS":
                 summary = record["summary"]
                 lines.append(f"- Published main: `{summary['mainSha']}`; PR #{summary['prNumber']}; source tag {summary['sourceTag']}; Final Release Verification PASS")
+                if summary.get("sourceCommit"):
+                    lines.append("- Exact source commit: "+str(summary["sourceCommit"]))
+                for package in ("release", "sourcePackage"):
+                    value = summary.get(package)
+                    if isinstance(value, dict):
+                        lines.append(f"- {package}: {value.get('file')}; {value.get('size')} bytes; SHA-256 {value.get('sha256')}")
+                branches = summary.get("branches")
+                if isinstance(branches, dict):
+                    lines.append("- Branch cleanup: "+", ".join(f"{key}={branches.get(key)}" for key in ("candidateDeleted","releaseDeleted","workDeleted")))
             if key == "worker" and record.get("verification") == "PASS":
                 lines.append("- Independent Worker result: "+record["summary"]["result"])
     lines += ["", STATE_PREFIX+compact(state), ENTRY_END]
@@ -533,12 +582,14 @@ def save_state(ctx: Context, state: dict, result: str, reason: str) -> None:
         if worker.get("verification") == "PASS":
             body = re.sub(r"(?m)^PASS — exact Candidate and release evidence in the canonical Candidate Entry block\. Separate Worker: (?:PENDING|BLOCKED|FAILED)\.$",
                           lambda _: verification_line, body, count=1)
-    require(len(body) <= 65536, "canonical ledger would exceed GitHub comment capacity")
-    api.patch(f"issues/comments/{i['comment']}", {"body": body})
-    saved = api.get(f"issues/comments/{i['comment']}")
+    def verify_active(value):
+        require(parse_intent(value) == i and read_state(value, api, i["issue"], i["comment"]) == state,
+                "canonical ledger read-back mismatch")
+    def prepatch():
+        require(one_active_intent(api,i["issue"],i["comment"]),"active intent changed during archival")
+    saved = write_ledger(api, i["issue"], i["comment"], i["version"], current, body, verify_active,
+                         prepatch_check=prepatch)
     owner_comment(saved, i["issue"], i["comment"])
-    require(saved["body"] == body and read_state(body) == state and parse_intent(body) == i,
-            "canonical ledger read-back mismatch")
     ctx.comment, ctx.state = saved, state
 
 

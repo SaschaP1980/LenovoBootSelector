@@ -12,6 +12,8 @@ REPOSITORY = "SaschaP1980/LenovoBootSelector"
 OWNER_ID = 75809108
 WORKFLOW_PATH = ".github/workflows/development-completion.yml"
 INTENT_PREFIX = "LBS_RELEASE_INTENT="
+LEDGER_SOFT_BYTES = 40000
+LEDGER_HARD_BYTES = 65536
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")
 INTENT_KEYS = {
@@ -48,7 +50,15 @@ def strict_json(value: str) -> Any:
 
 
 def parse_intent(body: str) -> dict:
-    require(isinstance(body, str) and len(body) <= 65536, "ledger absent or oversized")
+    # Legacy comments may contain more UTF-8 bytes than characters. Preserve
+    # read compatibility for migration; the archive writer enforces UTF-8 bytes.
+    require(isinstance(body, str) and len(body) <= LEDGER_HARD_BYTES, "ledger absent or oversized")
+    try:
+        byte_length=len(body.encode("utf-8",errors="strict"))
+    except UnicodeError as exc:
+        raise Blocked("ledger has invalid Unicode") from exc
+    if "<!-- LBS-LEDGER-ARCHIVE-BEGIN -->" in body:
+        require(byte_length<=LEDGER_HARD_BYTES,"active archived ledger exceeds hard byte capacity")
     lines = [line[len(INTENT_PREFIX):] for line in body.splitlines() if line.startswith(INTENT_PREFIX)]
     require(len(lines) == 1 and len(lines[0]) <= 32768, "exactly one bounded release intent required")
     result = strict_json(lines[0])

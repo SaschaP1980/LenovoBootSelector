@@ -98,7 +98,7 @@ For executable/product release work, Work-branch policy is intentionally asymmet
 - Before Patch/Hotfix implementation, perform a brief development-path decision. Work-Path is an exception only when effort/risk makes the change substantial/interruption-prone **or** the user explicitly authorizes a process-validation/benchmark exercise of the complete Work-Path.
 - A Patch/Hotfix Work-Path exception must be recorded durably before implementation and the Candidate must contain exactly one `Work-Branch-Reason: <reason>` trailer that distinguishes effort/risk escalation from process-validation/benchmark intent.
 - Do not escalate a small Patch/Hotfix merely to reuse the Major/Minor process outside an explicit process-validation/benchmark exercise.
-- Work-Path recovery state is maintained in the Issue's single rolling recovery comment and is never release content. New Work-Path tasks do not create timer heartbeat commits. If a legacy `.chatgpt-work/LBS-<github-issue-number>.md` exists, absorb its relevant state into the rolling comment and remove the file **before the final release-ready Work tree is frozen and qualified by Development Completion**; the cleaned work-branch tree becomes the exact release-ready tree.
+- Work-Path recovery state is maintained in the Issue's single bounded active rolling recovery comment and verified linked archive history, and is never release content. New Work-Path tasks do not create timer heartbeat commits. If a legacy `.chatgpt-work/LBS-<github-issue-number>.md` exists, absorb its relevant state into the rolling comment and remove the file **before the final release-ready Work tree is frozen and qualified by Development Completion**; the cleaned work-branch tree becomes the exact release-ready tree.
 
 ## Test-first bug/regression preparation
 
@@ -153,7 +153,7 @@ Mandatory Candidate-entry coverage includes:
 
 Any later executable/source/workflow/test/repository-path change, any Work-Branch head movement, or a later `main` reconciliation invalidates affected Candidate-entry evidence. Recompute/re-run it before Candidate exposure.
 
-The Issue rolling recovery comment must contain exactly one canonical `Candidate-Entry: PASS|BLOCKED` block for the exact SHA; update that block in place as evidence changes. Candidate creation is permitted only when every mandatory applicable item is PASS and every genuine `N/A` has a reason.
+The active Issue rolling recovery comment (with prior revisions retained by the archive-first writer) must contain exactly one canonical `Candidate-Entry: PASS|BLOCKED` block for the exact SHA; update that block in place as evidence changes. Candidate creation is permitted only when every mandatory applicable item is PASS and every genuine `N/A` has a reason.
 
 The reusable hosted/full-worktree Development Completion automation is `.github/workflows/development-completion.yml`.
 
