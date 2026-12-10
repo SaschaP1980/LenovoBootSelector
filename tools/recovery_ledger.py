@@ -21,6 +21,7 @@ MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
 BOT_ID = 41898282
 PREFIX = "repos/" + REPOSITORY + "/"
 SEGMENT = "## LBS verified ledger archive segment v1"
+SEGMENT_V2 = "<!-- LBS_LEDGER_ARCHIVE_V2 -->"
 HEAD_BEGIN = "<!-- LBS-LEDGER-ARCHIVE-BEGIN -->"
 HEAD_END = "<!-- LBS-LEDGER-ARCHIVE-END -->"
 HEAD_PREFIX = "LBS_LEDGER_ARCHIVE="
@@ -167,17 +168,50 @@ def since_time(value: str) -> str:
         raise Blocked("invalid source ledger timestamp") from exc
 
 
-def segment_body(meta: dict, chunk: bytes) -> str:
+def is_technical_comment(body: str, legacy: str, marker: str) -> bool:
+    return body.startswith((legacy+"\n", marker+"\n"))
+
+
+def wrap_technical(marker: str, summary: str, disclosure: str, payload: str) -> str:
+    # The entire presentation envelope is part of the exact comment digest.
+    # The legacy machine payload itself is unchanged and never duplicated.
+    return (marker+"\n"+summary+"\n\n<details>\n<summary>"+disclosure+
+            "</summary>\n\n```text\n"+payload+"\n```\n\n</details>")
+
+
+def technical_lines(body: str, legacy: str, marker: str) -> list[str]:
+    require(size(body)<=HARD_BYTES, "technical comment exceeds hard capacity")
+    if body.startswith(marker+"\n"):
+        opener="\n```text\n"
+        closer="\n```\n\n</details>"
+        require(body.count(opener)==1 and body.endswith(closer),
+                "invalid technical comment presentation envelope")
+        body=body.split(opener,1)[1][:-len(closer)]
+    lines=body.split("\n")
+    require(len(lines)==3 and lines[0]==legacy, "invalid technical comment payload type")
+    return lines
+
+
+def legacy_segment_body(meta: dict, chunk: bytes) -> str:
     body = SEGMENT+"\n"+compact(meta)+"\n"+base64.b64encode(chunk).decode("ascii")
     require(size(body) <= HARD_BYTES, "archive segment exceeds hard capacity")
+    return body
+
+
+def segment_body(meta: dict, chunk: bytes) -> str:
+    legacy=legacy_segment_body(meta,chunk)
+    summary=(f"**Recovery Ledger Archive - LBS-{meta['issue']}**\n\n"
+             f"v{meta['cycle']} · Revision {meta['sequence']} · "
+             f"Part {meta['part']+1}/{meta['parts']} · {meta['kind']}")
+    body=wrap_technical(SEGMENT_V2,summary,f"Archived recovery data ({len(chunk):,} bytes)",legacy)
+    require(size(body)<=HARD_BYTES,"archive segment exceeds hard capacity")
     return body
 
 
 def parse_segment(body: str, issue: int, ledger: int, ref: dict) -> tuple[dict, bytes]:
     require(size(body) <= HARD_BYTES and digest(raw_text(body)) == ref["sha256"],
             "archive segment digest mismatch")
-    lines = body.split("\n")
-    require(len(lines) == 3 and lines[0] == SEGMENT, "invalid archive segment type")
+    lines = technical_lines(body,SEGMENT,SEGMENT_V2)
     meta = strict_json(lines[1])
     require(type(meta) is dict and set(meta) == META_KEYS and type(meta["schemaVersion"]) is int
             and meta["schemaVersion"] == 1 and meta["repository"] == REPOSITORY
@@ -209,7 +243,8 @@ def parse_segment(body: str, issue: int, ledger: int, ref: dict) -> tuple[dict, 
         raise Blocked("invalid archive chunk encoding") from exc
     expected = min(CHUNK_BYTES, meta["length"]-meta["part"]*CHUNK_BYTES)
     require(len(chunk) == expected and digest(chunk) == meta["chunkSha256"]
-            and segment_body(meta, chunk) == body, "archive chunk integrity mismatch")
+            and (legacy_segment_body(meta,chunk) if body.startswith(SEGMENT+"\n")
+                 else segment_body(meta,chunk)) == body, "archive chunk integrity mismatch")
     return meta, chunk
 
 
@@ -283,19 +318,19 @@ def verify_history(api, issue: int, ledger: int, ref: dict | None) -> int:
     return count
 
 
-def _find_exact(api, issue: int, body: str, since: str) -> list[int]:
+def _find_exact(api, issue: int, bodies: tuple[str,...], since: str) -> list[tuple[int,str]]:
     matches = []
     for row in iter_comments(api, issue, since):
-        if row.get("body") == body:
+        if row.get("body") in bodies:
             require(positive(row.get("id")), "archive listing lacks exact comment ID")
-            matches.append(row["id"])
+            matches.append((row["id"],row["body"]))
             require(len(matches) <= 1, "duplicate logical archive segment; reconcile orphan comments")
     return matches
 
 
-def _wait_exact(api, issue: int, body: str, since: str) -> list[int]:
+def _wait_exact(api, issue: int, bodies: tuple[str,...], since: str) -> list[tuple[int,str]]:
     for attempt in range(3):
-        matches = _find_exact(api, issue, body, since)
+        matches = _find_exact(api, issue, bodies, since)
         if matches:
             return matches
         if attempt < 2:
@@ -306,7 +341,11 @@ def _wait_exact(api, issue: int, body: str, since: str) -> list[int]:
 def ensure_segment(api, issue: int, ledger: int, meta: dict, chunk: bytes, since: str) -> dict:
     """Never replay an uncertain POST; exact lookup, independent GET, and digest."""
     body = segment_body(meta, chunk)
-    matches = _find_exact(api, issue, body, since)
+    # A prior V1 POST can have succeeded just before authority was upgraded.
+    # Match both exact representations, reuse its original raw digest, and never
+    # create a second logical segment or rewrite historical comments.
+    bodies=(body,legacy_segment_body(meta,chunk))
+    matches = _find_exact(api, issue, bodies, since)
     if not matches:
         try:
             created = api.post(f"issues/{issue}/comments", {"body":body})
@@ -314,15 +353,16 @@ def ensure_segment(api, issue: int, ledger: int, meta: dict, chunk: bytes, since
             # Unknown write outcome: bounded exact lookup; never blind POST replay.
             created = None
         if isinstance(created, dict) and positive(created.get("id")):
-            matches = [created["id"]]
+            matches = [(created["id"],body)]
         else:
-            matches = _wait_exact(api, issue, body, since)
+            matches = _wait_exact(api, issue, bodies, since)
             require(len(matches) == 1, "archive POST outcome unconfirmed; reconcile before retry")
-    ref = {"id":matches[0], "sha256":digest(raw_text(body)), "sequence":meta["sequence"], "part":meta["part"]}
+    identity,exact_body=matches[0]
+    ref = {"id":identity, "sha256":digest(raw_text(exact_body)), "sequence":meta["sequence"], "part":meta["part"]}
     checked_meta, checked_chunk = get_segment(api, issue, ledger, ref)
     require(checked_meta == meta and checked_chunk == chunk, "archive independent readback mismatch")
-    listed = _wait_exact(api, issue, body, since)
-    require(listed == [ref["id"]], "archive listing not independently reconciled; no active write")
+    listed = _wait_exact(api, issue, bodies, since)
+    require(listed == [(ref["id"],exact_body)], "archive listing not independently reconciled; no active write")
     return ref
 
 
@@ -386,7 +426,7 @@ def archived_state(api, issue: int, ledger: int, body: str, envelope: dict) -> d
 
 
 SECTIONS = ("Chat origin", "Explicit Work-Path decision / exception", "Benchmark configuration",
-            "Active recovery facts",
+            "Active recovery facts", "Readable update",
             "Allowed release-ready diff", "Validation plan", "Measurement ledger", "Counters",
             "Release", "Final Release Verification", "Performance result", "Evidence audit",
             "Plan-conformance assessment")
@@ -457,7 +497,7 @@ def compact_render(body: str, issue: int, ref: dict) -> str:
         essential = [header.rstrip()]
         for key in SECTIONS:
             if key in found and key not in ("Release","Final Release Verification"):
-                if key == "Active recovery facts" or (key == "Chat origin" and size(found[key])<=1600):
+                if key == "Active recovery facts" or (key in ("Chat origin","Readable update") and size(found[key])<=1600):
                     value=found[key]
                 else:
                     value=archive_note

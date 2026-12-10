@@ -10,7 +10,8 @@ jobs:
       github.actor_id == '75809108' &&
       github.event.comment.author_association == 'OWNER' &&
       !github.event.issue.pull_request &&
-      startsWith(github.event.comment.body, 'LBS_LEDGER_UPDATE_V1')
+      (startsWith(github.event.comment.body, 'LBS_LEDGER_UPDATE_V1') ||
+       startsWith(github.event.comment.body, '<!-- LBS_LEDGER_UPDATE_V2 -->'))
     concurrency:
       group: lbs-trusted-candidate-entry
       cancel-in-progress: false
