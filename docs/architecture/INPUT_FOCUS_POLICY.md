@@ -78,3 +78,7 @@ The following supersedes only the regular-theme visual cues in the historical in
 | Passive content, nonselectable scrollbars, disabled controls | No new cue or focus target |
 
 High Contrast uses the existing native/system-color branches, including the independent row and alias field. No input replay, new keyboard target, global cue override or change to boot, settings, modal, default/cancel, persistence or privileged action admission. Owner acceptance remains separate from hosted raster qualification.
+
+### Final Adaptive Satin geometry refinement (v2.0.8.0)
+
+The shared LenovoFocusInk visible-surface provider is bound to the independently compiled normal boot row owner; row-only isolated fixtures retain its existing local fallback. Real visible ancestor client bounds and known overlay owner footprints define the corner reference, including default picker and configuration tile owners. The existing scene choice viewport already excludes its scrollbar gutter. The dedicated viewport invalidation registration repaints only the actual focused descendant on layout/overlay change. It neither claims focus nor alters scroll/selection/reveal behavior. Normal-theme framed actions prefer an additional unit of optical separation only with centered content clearance; inline bracket span is shorter with rounded ends. Existing native focus admission, High Contrast, hover, default/cancel, contextual reorder cues and all input/safety contracts remain authoritative.

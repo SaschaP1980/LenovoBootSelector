@@ -1718,6 +1718,7 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
     // This owner also compiles in isolated row-only native tests. Production
     // initialization binds the shared application focus ink below.
     public static Color FocusInk = Color.FromArgb(228,230,233);
+    public static Func<Control,Rectangle> VisibleFocusBoundsProvider;
     // Shared material is optional for isolated row-only/recovery fixtures.
     public static Action<Graphics,Rectangle,Color> IdleSurfacePainter;
     public Color SatinIdleColor { get; set; }
@@ -1867,20 +1868,28 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
         bool hc=SystemInformation.HighContrast;
         if(!hc) using (Brush tint = new SolidBrush(Color.FromArgb(18,180,196,214))) e.Graphics.FillRectangle(tint,r);
         float scale=Math.Max(1f,e.Graphics.DpiX/96f);
-        Rectangle cue=ClientRectangle;
+        // Keep contextual reorder arrows anchored to their existing row
+        // geometry; only the four focus corners follow the visible surface.
+        Rectangle arrowBounds=ClientRectangle;
         int inset=Math.Max(2,(int)Math.Round(3f*scale));
+        arrowBounds.Inflate(-inset,-inset);
+        Rectangle visible=hc || VisibleFocusBoundsProvider==null?ClientRectangle:VisibleFocusBoundsProvider(this);
+        Rectangle cue=visible;
         cue.Inflate(-inset,-inset);
-        if(cue.Width<4 || cue.Height<4) return;
+        // A clipped corner surface must not suppress the independent
+        // contextual arrows. Native parent clipping still owns visibility.
+        bool hasCornerCue=cue.Width>=4 && cue.Height>=4;
+        if(arrowBounds.Width<4 || arrowBounds.Height<4) return;
         float x=cue.Left,y=cue.Top,right=cue.Right-1,bottom=cue.Bottom-1;
         float a=Math.Min((cue.Width-1)/5f,12f*scale),b=Math.Min((cue.Height-1)/4f,7f*scale);
         var saved=e.Graphics.Save();
         try {
-            if(hc) ControlPaint.DrawFocusRectangle(e.Graphics,cue,SystemColors.WindowText,BackColor);
+            if(hc && hasCornerCue) ControlPaint.DrawFocusRectangle(e.Graphics,cue,SystemColors.WindowText,BackColor);
             e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using(Pen p=new Pen(hc?SystemColors.WindowText:FocusInk,Math.Max(1.5f,1.5f*scale))) {
                 p.StartCap=p.EndCap=System.Drawing.Drawing2D.LineCap.Round;
                 p.LineJoin=System.Drawing.Drawing2D.LineJoin.Round;
-                if(!hc) {
+                if(!hc && hasCornerCue) {
                     e.Graphics.DrawLines(p,new PointF[]{new PointF(x,y+b),new PointF(x,y),new PointF(x+a,y)});
                     e.Graphics.DrawLines(p,new PointF[]{new PointF(right-a,y),new PointF(right,y),new PointF(right,y+b)});
                     e.Graphics.DrawLines(p,new PointF[]{new PointF(x,bottom-b),new PointF(x,bottom),new PointF(x+a,bottom)});
@@ -1894,14 +1903,14 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
                 p.StartCap=System.Drawing.Drawing2D.LineCap.Flat;
                 p.EndCap=System.Drawing.Drawing2D.LineCap.Flat;
                 p.LineJoin=System.Drawing.Drawing2D.LineJoin.Miter;
-                float rowScale=Height/60f,cx=(cue.Left+cue.Right)/2f;
-                float half=Math.Min(cue.Width/6f,Math.Max(4f,7f*rowScale));
+                float rowScale=Height/60f,cx=(arrowBounds.Left+arrowBounds.Right)/2f;
+                float half=Math.Min(arrowBounds.Width/6f,Math.Max(4f,7f*rowScale));
                 if(ManageMoveUp) {
-                    float top=Math.Max(cue.Top,(float)Math.Floor(5f*rowScale));
+                    float top=Math.Max(arrowBounds.Top,(float)Math.Floor(5f*rowScale));
                     e.Graphics.DrawLines(p,new PointF[]{new PointF(cx-half,top),new PointF(cx,1f),new PointF(cx+half,top)});
                 }
                 if(ManageMoveDown) {
-                    float low=Math.Min(cue.Bottom,Height-(float)Math.Floor(5f*rowScale));
+                    float low=Math.Min(arrowBounds.Bottom,Height-(float)Math.Floor(5f*rowScale));
                     e.Graphics.DrawLines(p,new PointF[]{new PointF(cx+half,low),new PointF(cx,Height-2f),new PointF(cx-half,low)});
                 }
             }
@@ -1912,6 +1921,7 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
     Add-Type -ReferencedAssemblies @('System.Windows.Forms','System.Drawing') -TypeDefinition $keyboardSource -ErrorAction Stop
     if ('LenovoFocusInk' -as [type]) {
         [LenovoNormalBootKeyboardRow]::FocusInk = [LenovoFocusInk]::Ink([LenovoFocusRole]::Neutral)
+        [LenovoNormalBootKeyboardRow]::VisibleFocusBoundsProvider = [LenovoFocusInk]::VisibleBoundsProvider
     }
     if ('LenovoSatinMaterial' -as [type]) {
         [LenovoNormalBootKeyboardRow]::IdleSurfacePainter = [LenovoSatinMaterial]::SecondaryRowPainter

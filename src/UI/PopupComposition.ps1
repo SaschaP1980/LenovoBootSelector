@@ -206,6 +206,23 @@ function Add-PopupHeaderSection {
     if ($script:BootTypeToolTip) { $script:BootTypeToolTip.SetToolTip($manageButton,(Get-LocalizedString -Key 'Tooltip.Customize')) }
 }
 
+# Repaint only the native focused descendant when a known viewport or
+# overlay changes. The existing layout/scroll/focus ownership is untouched.
+function Register-PopupFocusViewportInvalidation {
+    param($Viewport,$Content,$ScrollBar)
+    if (-not ('LenovoFocusInk' -as [type])) { return }
+    $Viewport.Add_ClientSizeChanged({ param($sender,$eventArgs) [LenovoFocusInk]::InvalidateFocusedDescendant($sender) })
+    $Content.Add_LocationChanged({ param($sender,$eventArgs) [LenovoFocusInk]::InvalidateFocusedDescendant($sender) })
+    $Content.Add_SizeChanged({ param($sender,$eventArgs) [LenovoFocusInk]::InvalidateFocusedDescendant($sender) })
+    $overlayChanged = {
+        param($sender,$eventArgs)
+        if ($sender.Parent) { [LenovoFocusInk]::InvalidateFocusedDescendant($sender.Parent) }
+    }
+    $ScrollBar.Add_VisibleChanged($overlayChanged)
+    $ScrollBar.Add_LocationChanged($overlayChanged)
+    $ScrollBar.Add_SizeChanged($overlayChanged)
+}
+
 function Add-PopupBootEntryListSection {
     param([Parameter(Mandatory=$true)]$Root)
 
@@ -246,6 +263,7 @@ function Add-PopupBootEntryListSection {
     })
     $listPanel.Controls.Add($entryScroll)
     $entryScroll.BringToFront()
+    Register-PopupFocusViewportInvalidation -Viewport $listPanel -Content $contentPanel -ScrollBar $entryScroll
 
     $listPanel.Add_MouseWheel({
         param($sender, $eventArgs)
@@ -871,6 +889,7 @@ function New-AuxiliaryPopupForm {
     })
     $viewport.Controls.Add($scroll)
     $scroll.BringToFront()
+    Register-PopupFocusViewportInvalidation -Viewport $viewport -Content $body -ScrollBar $scroll
     $form.Controls.Add($viewport)
     $form.CancelButton = $close
     # Keep the accessible close button in the tab order and as CancelButton,

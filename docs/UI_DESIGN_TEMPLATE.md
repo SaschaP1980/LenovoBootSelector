@@ -202,3 +202,13 @@ The owner approved all eight refinements after reviewing the published v2.0.7.0.
 - SecondaryRow idle material remains scoped to the existing opt-in row owner: base RGB 31/31/31, channel lift +14 over 42% of height, one-device-pixel upper edge +20. Selected, pending, hidden, hover, drag, disabled, alias editing and High Contrast paths retain their existing semantic rendering.
 - LBS-310 focus corner clipping is expressly excluded. No focus geometry, firmware, privilege, startup preference semantics, storage or power changes are authorized.
 
+
+## LBS-310 — final Adaptive Satin refinements (v2.0.8.0)
+
+Retain the seven approved geometries and Satin Silver (#E4E6E9). These adjustments supersede only the applicable previous focus geometry, not the current secondary Premium Satin materials or any input behavior.
+
+- **Wide-row corners:** use the measured visible client surface, intersected with actual ancestor client clipping and the footprint of the visible front-layer overlay scrollbar for the known EntryList/EntryContent and AuxiliaryViewport/AuxiliaryBody owners. No fixed scrollbar reservation. Inset the four short marks relative to that surface at actual graphics DPI; no row/content/hit geometry change. A fully obscured row has no fabricated cue. Preserve original contextual reorder arrow geometry and focus tint. The settings tile shares the visible-surface calculation; navigation/default picker use the existing row owner. Scene dropdown row width already excludes its distinct gutter and rows are shown/revealed by its existing layout. Focused descendant invalidation follows real viewport/content/overlay changes; no polling or focus/scroll changes from paint.
+- **Inline brackets:** retain text-relative placement, reduce nominal span to 65 percent of native font height (bounded by host), use smooth curved ends and 1.25-unit stroke. Existing hover underline and label/hit geometry stay independent; no animation or new control.
+- **Framed actions:** prefer 4 design units instead of 3 for inner contour inset when the centered text/glyph dimensions permit complete stroke clearance. Compact actions retain the previous qualified inset, no forced change to text, control geometry, outer border, semantic colors or native default/cancel. High Contrast retains existing system-owned path. Preserve normal-theme single ink and actual contrast requirements.
+
+Physical acceptance remains separate; see the native refinement tests and [focus policy](architecture/INPUT_FOCUS_POLICY.md).
