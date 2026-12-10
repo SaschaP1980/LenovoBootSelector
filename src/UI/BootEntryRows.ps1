@@ -1718,6 +1718,9 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
     // This owner also compiles in isolated row-only native tests. Production
     // initialization binds the shared application focus ink below.
     public static Color FocusInk = Color.FromArgb(228,230,233);
+    // Shared material is optional for isolated row-only/recovery fixtures.
+    public static Action<Graphics,Rectangle,Color> IdleSurfacePainter;
+    public Color SatinIdleColor { get; set; }
     public bool ManageKeyboardMode { get; set; }
     public bool ManageSpaceArmed { get; set; }
     private bool keyboardCue = true;
@@ -1790,7 +1793,7 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
     public LenovoNormalBootKeyboardRow()
     {
         SetStyle(ControlStyles.Selectable, true);
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         TabStop = true;
     }
 
@@ -1826,6 +1829,26 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
     {
         if (!Enabled) SetManageEditCue(false, false, false);
         base.OnEnabledChanged(e);
+        if (!SatinIdleColor.IsEmpty) Invalidate(true);
+    }
+
+    protected override void OnSystemColorsChanged(EventArgs e)
+    {
+        base.OnSystemColorsChanged(e);
+        if (!SatinIdleColor.IsEmpty) Invalidate(true);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        // Only the opt-in normal idle base is decorative. All existing state
+        // colors (selected/pending/hidden/hover/drag) and native fallbacks win.
+        if (IdleSurfacePainter==null || SatinIdleColor.IsEmpty || !Enabled ||
+            SystemInformation.HighContrast || BackColor.A!=255 || BackgroundImage!=null ||
+            BackColor.ToArgb()!=SatinIdleColor.ToArgb()) {
+            base.OnPaintBackground(e);
+            return;
+        }
+        IdleSurfacePainter(e.Graphics,ClientRectangle,BackColor);
     }
 
     protected override void OnVisibleChanged(EventArgs e)
@@ -1889,6 +1912,9 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
     Add-Type -ReferencedAssemblies @('System.Windows.Forms','System.Drawing') -TypeDefinition $keyboardSource -ErrorAction Stop
     if ('LenovoFocusInk' -as [type]) {
         [LenovoNormalBootKeyboardRow]::FocusInk = [LenovoFocusInk]::Ink([LenovoFocusRole]::Neutral)
+    }
+    if ('LenovoSatinMaterial' -as [type]) {
+        [LenovoNormalBootKeyboardRow]::IdleSurfacePainter = [LenovoSatinMaterial]::SecondaryRowPainter
     }
 }
 
@@ -2150,6 +2176,7 @@ else {
     Initialize-NormalBootKeyboardRow
     $row = New-Object LenovoNormalBootKeyboardRow
     $row.ManageKeyboardMode = [bool]$script:IsManageEntriesMode
+    $row.SatinIdleColor = $script:ColorRow
 }
 $row.Name = 'BootRow'
 $row.Tag = $entry.Guid

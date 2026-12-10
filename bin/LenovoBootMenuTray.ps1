@@ -3316,7 +3316,7 @@ public static class LenovoLocaleFlags
 // LBS-270: action hover is independent of status, selection and operation ink.
 // LBS-338: bounded, opaque satin material. The caller owns semantic state,
 // geometry, hit testing and paint order. Every brush is owned by its caller.
-public enum LenovoSatinRole { Card, Tab, Action, Chrome }
+public enum LenovoSatinRole { Card, Tab, Action, Chrome, SecondaryRow, GroupHeading }
 
 public static class LenovoSatinMaterial
 {
@@ -3331,6 +3331,8 @@ public static class LenovoSatinMaterial
             return new SolidBrush(surface);
         int lift=role==LenovoSatinRole.Card?22:role==LenovoSatinRole.Action?18:role==LenovoSatinRole.Tab?14:14;
         float depth=role==LenovoSatinRole.Card?0.24f:role==LenovoSatinRole.Action?0.88f:role==LenovoSatinRole.Tab?0.82f:0.10f;
+        if (role==LenovoSatinRole.SecondaryRow) { lift=10; depth=0.30f; }
+        else if (role==LenovoSatinRole.GroupHeading) { lift=10; depth=0.88f; }
         var brush=new LinearGradientBrush(bounds,Lift(surface,lift),surface,LinearGradientMode.Vertical);
         try {
             var blend=new ColorBlend(4);
@@ -3365,6 +3367,44 @@ public static class LenovoSatinMaterial
             g.FillRectangle(ink,bounds.Left+inset+2,bounds.Top+inset,bounds.Width-2*inset-4,1);
     }
 
+    // The independently compiled entry-row owner binds this typed painter once.
+    // The semantic base color and the focus/drag/input owners remain unchanged.
+    public static Action<Graphics,Rectangle,Color> SecondaryRowPainter { get { return PaintSecondaryRow; } }
+
+    private static void PaintSecondaryRow(Graphics g, Rectangle bounds, Color surface)
+    {
+        bool hc=SystemInformation.HighContrast;
+        using (Brush fill=CreateSurfaceBrush(bounds,surface,LenovoSatinRole.SecondaryRow,hc))
+            g.FillRectangle(fill,bounds);
+        if (!hc && bounds.Width>2 && bounds.Height>2)
+            using (Brush edge=new SolidBrush(Lift(surface,16)))
+                g.FillRectangle(edge,bounds.Left,bounds.Top,bounds.Width,1);
+    }
+
+    // The operation group ends use only a visual bottom-corner mask. The
+    // native rectangle remains the hit/focus/keyboard owner for every state.
+    public static void PaintGroupEnd(Graphics g, Rectangle b, Color surface, Color backdrop)
+    {
+        g.Clear(backdrop);
+        if (b.Width<4 || b.Height<4) { g.Clear(surface); return; }
+        int radius=Math.Max(1,Math.Min(Math.Min(b.Width/2,b.Height/2),(int)Math.Round(4f*g.DpiX/96f)));
+        int d=2*radius;
+        var saved=g.Save();
+        try {
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            using (var path=new GraphicsPath())
+            using (var fill=new SolidBrush(surface)) {
+                path.AddLine(b.Left,b.Top,b.Right,b.Top);
+                path.AddLine(b.Right,b.Top,b.Right,b.Bottom-radius);
+                path.AddArc(b.Right-d,b.Bottom-d,d,d,0,90);
+                path.AddArc(b.Left,b.Bottom-d,d,d,90,90);
+                path.AddLine(b.Left,b.Bottom-radius,b.Left,b.Top);
+                path.CloseFigure();
+                g.FillPath(fill,path);
+            }
+        } finally { g.Restore(saved); }
+    }
+
     public static Color RaisedNeutral(Color surface) { return Lift(surface,5); }
 }
 
@@ -3395,6 +3435,68 @@ public class LenovoSatinSurfacePanel : Panel
 public sealed class LenovoSatinChromePanel : LenovoSatinSurfacePanel
 {
     public LenovoSatinChromePanel() : base(LenovoSatinRole.Chrome) { }
+}
+
+// A passive native label, not a new focus or action target. Only the heading
+// background receives rounded top corners; the existing hit/layout rectangles
+// and child-control ownership of the settings rows are untouched.
+public sealed class LenovoSatinGroupHeading : Label
+{
+    public static readonly Color DisplayInk=Color.FromArgb(255,118,109);
+    private static readonly Color Surface=Color.FromArgb(37,37,37);
+    private Color fallbackInk=Color.FromArgb(184,184,184);
+    private int textInset=8;
+    public bool PaintSurface { get; set; }
+    public Color FallbackInk {
+        get { return fallbackInk; }
+        set { fallbackInk=value; ApplyPalette(); }
+    }
+    public int TextInset {
+        get { return textInset; }
+        set { textInset=Math.Max(0,value); ApplyPalette(); }
+    }
+    public LenovoSatinGroupHeading()
+    {
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        BackColor=Color.Transparent;
+        TabStop=false;
+        PaintSurface=true;
+        ApplyPalette();
+    }
+    private void ApplyPalette()
+    {
+        bool hc=SystemInformation.HighContrast;
+        ForeColor=hc?fallbackInk:DisplayInk;
+        Padding=new Padding(hc?0:textInset,0,0,0);
+    }
+    protected override void OnSystemColorsChanged(EventArgs e)
+    {
+        base.OnSystemColorsChanged(e);
+        ApplyPalette();
+        Invalidate();
+    }
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        base.OnPaintBackground(e);
+        Rectangle b=ClientRectangle;
+        if (!PaintSurface || SystemInformation.HighContrast || b.Width<4 || b.Height<4) return;
+        int radius=Math.Max(1,Math.Min(Math.Min(b.Width/2,b.Height/2),(int)Math.Round(4f*e.Graphics.DpiX/96f)));
+        int d=2*radius;
+        var saved=e.Graphics.Save();
+        try {
+            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            using (var path=new GraphicsPath())
+            using (var fill=LenovoSatinMaterial.CreateSurfaceBrush(b,Surface,LenovoSatinRole.GroupHeading,false)) {
+                path.AddArc(b.Left,b.Top,d,d,180,90);
+                path.AddArc(b.Right-d,b.Top,d,d,270,90);
+                path.AddLine(b.Right,b.Top+radius,b.Right,b.Bottom);
+                path.AddLine(b.Right,b.Bottom,b.Left,b.Bottom);
+                path.AddLine(b.Left,b.Bottom,b.Left,b.Top+radius);
+                path.CloseFigure();
+                e.Graphics.FillPath(fill,path);
+            }
+        } finally { e.Graphics.Restore(saved); }
+    }
 }
 
 public static class LenovoInteractionPalette
@@ -5174,6 +5276,7 @@ public sealed class LenovoSettingsActionButton : Button
     public bool LanguageSelected { get { return ChoiceSelected; } set { ChoiceSelected = value; } }
     public bool Destructive { get; set; }
     public bool Separator { get; set; }
+    public bool SecondaryGroupEnd { get; set; }
     private bool hovering, pressed;
 
     public LenovoSettingsActionButton()
@@ -5219,7 +5322,9 @@ public sealed class LenovoSettingsActionButton : Button
         Color fg = hc ? (Enabled ? (LanguageSelected ? SystemColors.HighlightText : SystemColors.ControlText) : SystemColors.GrayText) :
             (!Enabled ? LenovoSettingsInk.Muted(false) : Destructive ? Color.FromArgb(239,86,78) : ForeColor);
         if (!hc && Enabled && hovering && !pressed) fg = LenovoInteractionPalette.Hover;
-        g.Clear(bg);
+        if (!hc && !language && SecondaryGroupEnd && Parent!=null && Parent.BackColor.A==255)
+            LenovoSatinMaterial.PaintGroupEnd(g,ClientRectangle,bg,Parent.BackColor);
+        else g.Clear(bg);
         if (!hc && Enabled && language && !LanguageSelected && !pressed && !hovering && !Focused)
             using (Brush satin=LenovoSatinMaterial.CreateSurfaceBrush(ClientRectangle,bg,LenovoSatinRole.Action,false))
                 g.FillRectangle(satin,ClientRectangle);
@@ -6513,7 +6618,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.6.0'
+$script:AppVersion = '2.0.7.0'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -11440,6 +11545,7 @@ function Add-DefaultPickerRow {
     $subtitleText = if ($Entry) { [string]$Entry.Subtitle } else { Get-LocalizedString -Key 'Settings.DefaultPickerNoneHint' }
     $selected = (-not $script:DefaultTargetReadUncertain -and [string]$script:DefaultGuid -eq [string]$guid)
     $row = New-Object LenovoNormalBootKeyboardRow
+    $row.SatinIdleColor = $script:ColorRow
     $row.Name = 'DefaultPickerRow'
     $row.Tag = [pscustomobject]@{ Guid=$guid; Selected=$selected }
     $row.Location = [Drawing.Point]::new(0,$Y)
@@ -20442,6 +20548,9 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
     // This owner also compiles in isolated row-only native tests. Production
     // initialization binds the shared application focus ink below.
     public static Color FocusInk = Color.FromArgb(228,230,233);
+    // Shared material is optional for isolated row-only/recovery fixtures.
+    public static Action<Graphics,Rectangle,Color> IdleSurfacePainter;
+    public Color SatinIdleColor { get; set; }
     public bool ManageKeyboardMode { get; set; }
     public bool ManageSpaceArmed { get; set; }
     private bool keyboardCue = true;
@@ -20514,7 +20623,7 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
     public LenovoNormalBootKeyboardRow()
     {
         SetStyle(ControlStyles.Selectable, true);
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         TabStop = true;
     }
 
@@ -20550,6 +20659,26 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
     {
         if (!Enabled) SetManageEditCue(false, false, false);
         base.OnEnabledChanged(e);
+        if (!SatinIdleColor.IsEmpty) Invalidate(true);
+    }
+
+    protected override void OnSystemColorsChanged(EventArgs e)
+    {
+        base.OnSystemColorsChanged(e);
+        if (!SatinIdleColor.IsEmpty) Invalidate(true);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        // Only the opt-in normal idle base is decorative. All existing state
+        // colors (selected/pending/hidden/hover/drag) and native fallbacks win.
+        if (IdleSurfacePainter==null || SatinIdleColor.IsEmpty || !Enabled ||
+            SystemInformation.HighContrast || BackColor.A!=255 || BackgroundImage!=null ||
+            BackColor.ToArgb()!=SatinIdleColor.ToArgb()) {
+            base.OnPaintBackground(e);
+            return;
+        }
+        IdleSurfacePainter(e.Graphics,ClientRectangle,BackColor);
     }
 
     protected override void OnVisibleChanged(EventArgs e)
@@ -20613,6 +20742,9 @@ public sealed class LenovoNormalBootKeyboardRow : Panel
     Add-Type -ReferencedAssemblies @('System.Windows.Forms','System.Drawing') -TypeDefinition $keyboardSource -ErrorAction Stop
     if ('LenovoFocusInk' -as [type]) {
         [LenovoNormalBootKeyboardRow]::FocusInk = [LenovoFocusInk]::Ink([LenovoFocusRole]::Neutral)
+    }
+    if ('LenovoSatinMaterial' -as [type]) {
+        [LenovoNormalBootKeyboardRow]::IdleSurfacePainter = [LenovoSatinMaterial]::SecondaryRowPainter
     }
 }
 
@@ -20874,6 +21006,7 @@ else {
     Initialize-NormalBootKeyboardRow
     $row = New-Object LenovoNormalBootKeyboardRow
     $row.ManageKeyboardMode = [bool]$script:IsManageEntriesMode
+    $row.SatinIdleColor = $script:ColorRow
 }
 $row.Name = 'BootRow'
 $row.Tag = $entry.Guid
@@ -21736,6 +21869,26 @@ function Paint-ModalOwnerRefreshGlyph {
     [Windows.Forms.TextRenderer]::DrawText($EventArgs.Graphics,$Button.Text,$Button.Font,$Button.ClientRectangle,$ink,$flags)
 }
 
+# Static section labels keep the existing native label geometry and fallback
+# ink. Settings groups opt into material/inset; main list captions are ink only.
+function New-SecondarySectionLabel {
+    param([string]$Text,[Drawing.Font]$Font,[Drawing.Color]$ForeColor,
+        [int]$X,[int]$Y,[int]$Width,[int]$Height,[switch]$Grouped)
+    if (-not ('LenovoSatinGroupHeading' -as [type])) {
+        return New-Label -Text $Text -Font $Font -ForeColor $ForeColor -X $X -Y $Y -Width $Width -Height $Height
+    }
+    $label = New-Object LenovoSatinGroupHeading
+    $label.Text = $Text
+    $label.Font = $Font
+    $label.FallbackInk = $ForeColor
+    $label.PaintSurface = [bool]$Grouped
+    $label.TextInset = if ($Grouped) { 8 } else { 0 }
+    $label.Location = [Drawing.Point]::new($X,$Y)
+    $label.Size = [Drawing.Size]::new($Width,$Height)
+    $label.TextAlign = [Drawing.ContentAlignment]::MiddleLeft
+    return $label
+}
+
 function Add-PopupHeaderSection {
     param([Parameter(Mandatory=$true)]$Root)
 
@@ -21876,7 +22029,7 @@ function Add-PopupHeaderSection {
     $section.Size = New-Object Drawing.Size(390, 28)
     $section.BackColor = $script:ColorBackground
 
-    $sectionLabel = New-Label -Text (Get-LocalizedString -Key 'Popup.NextBootSection') -Font (New-Object Drawing.Font('Segoe UI', 8.5, [Drawing.FontStyle]::Bold)) `
+    $sectionLabel = New-SecondarySectionLabel -Text (Get-LocalizedString -Key 'Popup.NextBootSection') -Font (New-Object Drawing.Font('Segoe UI', 8.5, [Drawing.FontStyle]::Bold)) `
         -ForeColor ([Drawing.Color]::FromArgb(145,145,145)) -X 16 -Y 4 -Width 200 -Height 20
     $sectionLabel.Name = 'SectionLabel'
     $section.Controls.Add($sectionLabel)
@@ -22058,7 +22211,7 @@ function Add-PopupSettingsSection {
     $configSection.Size = New-Object Drawing.Size(390, 20)
     $configSection.BackColor = $script:ColorSurface
 
-    $configLabel = New-Label -Text (Get-LocalizedString -Key 'Settings.Title') -Font (New-Object Drawing.Font('Segoe UI', 8.5, [Drawing.FontStyle]::Bold)) `
+    $configLabel = New-SecondarySectionLabel -Text (Get-LocalizedString -Key 'Settings.Title') -Font (New-Object Drawing.Font('Segoe UI', 8.5, [Drawing.FontStyle]::Bold)) `
         -ForeColor ([Drawing.Color]::FromArgb(145,145,145)) -X 16 -Y 2 -Width 220 -Height 17
     $configLabel.Name = 'ConfigurationSectionLabel'
     $configSection.Controls.Add($configLabel)
@@ -22345,7 +22498,7 @@ function Add-PopupManageEntriesSection {
     # claims the recovered 72 design pixels in addition to LBS-157.
     # A multiple of four preserves the absolute button positions across
     # fractional quarter-step DPI scales without a one-pixel rounding drift.
-    $managePanel = New-Object System.Windows.Forms.Panel
+    $managePanel = if ('LenovoSatinChromePanel' -as [type]) { New-Object LenovoSatinChromePanel } else { New-Object System.Windows.Forms.Panel }
     $managePanel.Name = 'ManageEntriesPanel'
     $managePanel.Location = New-Object Drawing.Point(0, 596)
     $managePanel.Size = New-Object Drawing.Size(390, 76)
@@ -22723,7 +22876,7 @@ function Invoke-ConfigurationPopupAction {
 
 function Add-ConfigurationHeading {
     param($Form,[string]$Key,[int]$Y)
-    $label = New-Label -Text (Get-LocalizedString -Key $Key) -Font $Form.Tag.Heading -ForeColor $script:ColorSecondary -X 16 -Y $Y -Width 350 -Height 22
+    $label = New-SecondarySectionLabel -Text (Get-LocalizedString -Key $Key) -Font $Form.Tag.Heading -ForeColor $script:ColorSecondary -X 16 -Y $Y -Width 350 -Height 22 -Grouped
     $label.Name = 'ConfigurationLocale-' + $Key
     $Form.Tag.Body.Controls.Add($label)
 }
@@ -22738,6 +22891,7 @@ function Add-ConfigurationActionButton {
     $button.StartupViewCode = if($Action -eq 'startup-scenes'){'BootScenes'}elseif($Action -eq 'startup-targets'){'BootTargets'}else{''}
     $button.Destructive = ($Action -eq 'system-remove')
     $button.Separator = [bool]$Separator
+    $button.SecondaryGroupEnd = -not ($Separator -or $button.LocaleCode -or $button.StartupViewCode)
     $button.Text = Get-LocalizedString -Key $Key
     $button.AccessibleName = $button.Text
     $button.Font = $Form.Tag.Regular
@@ -22771,6 +22925,9 @@ function Set-ConfigurationPopupWidth {
     $half = [int][Math]::Floor($width/2)
     foreach ($control in $body.Controls) {
         $control.Left = $margin
+        if (('LenovoSatinGroupHeading' -as [type]) -and $control -is [LenovoSatinGroupHeading]) {
+            $control.TextInset = if ($control.PaintSurface) { [int][Math]::Round(8*$Scale) } else { 0 }
+        }
         switch ($control.Name) {
             'ConfigurationLocale-Settings.Autostart' { $control.Width = $leftWidth }
             'ConfigurationAutostart' { $control.Left += $leftWidth; $control.Width = $toggle }
@@ -22848,7 +23005,7 @@ function New-ConfigurationPopup {
     $check.Add_Click({ param($sender,$eventArgs) Invoke-ConfigurationPopupAction -Control $sender })
     $form.Tag.Body.Controls.Add($check)
     [void][LenovoSettingsAutostartHover]::new($autostartLabel,$check)
-    $language = New-Label -Text (Get-LocalizedString -Key 'Settings.Language') -Font $form.Tag.Bold -ForeColor $script:ColorPrimary -X 16 -Y 90 -Width 350 -Height 24
+    $language = New-SecondarySectionLabel -Text (Get-LocalizedString -Key 'Settings.Language') -Font $form.Tag.Bold -ForeColor $script:ColorPrimary -X 16 -Y 90 -Width 350 -Height 24 -Grouped
     $language.Name = 'ConfigurationLocale-Settings.Language'
     $form.Tag.Body.Controls.Add($language)
     Add-ConfigurationActionButton -Form $form -Action 'language-de' -Key 'Language.German' -Y 116 -Width 175

@@ -1,5 +1,11 @@
 # Test structure
 
+## Secondary Premium Satin (LBS-345)
+
+`Test-LBS345-SecondarySatin.ps1` performs 52 independently counted native assertions across 1.0/2.5 design scales, DE/EN production picker/heading/action composition, explicit High Contrast brush fallback, idle and existing semantic row-state raster colors, and group-end ownership. The mandatory Windows PowerShell 5.1 wrapper invokes it separately and rejects nonzero exit. Existing owner, keyboard, dialog, menu and scroll suites remain independent. Design-scale and explicit contrast branches are not physical DPI/High Contrast acceptance.
+
+Optional `-BenchmarkOnly -SourceRoot <path>` runs the same isolated secondary picker/settings fixture in fresh Windows processes against pinned baseline and Work. Three measured iterations per locale/scale after one warm-up; reports construction, show, bitmap paint, reopen and GDI object counts before/live/after. It does not impose a threshold or measure firmware, full tray startup or physical monitors. Record exact source SHAs and compare matched medians before deciding whether performance is acceptable.
+
 ## Premium Satin material contracts (LBS-338)
 
 The existing native scene UI fixture includes independently counted material probes without changing the historical LBS-325/337/286 totals: shared brush 16, rounded field 4 in normal contrast, passive card/chrome panel 4, actual normal card gradient 8, and actual navigation/menu-owner rendering 28 (two locales, two design scales, both navigation rows in idle/hover-surface/disabled states plus root menu background). The navigation fixture injects paint-state colors only and retains existing native pointer/keyboard/action contracts separately. Explicit contrast branches and design-scale rasters do not substitute for a physical High Contrast/DPI session.

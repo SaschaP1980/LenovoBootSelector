@@ -14,6 +14,26 @@ function Paint-ModalOwnerRefreshGlyph {
     [Windows.Forms.TextRenderer]::DrawText($EventArgs.Graphics,$Button.Text,$Button.Font,$Button.ClientRectangle,$ink,$flags)
 }
 
+# Static section labels keep the existing native label geometry and fallback
+# ink. Settings groups opt into material/inset; main list captions are ink only.
+function New-SecondarySectionLabel {
+    param([string]$Text,[Drawing.Font]$Font,[Drawing.Color]$ForeColor,
+        [int]$X,[int]$Y,[int]$Width,[int]$Height,[switch]$Grouped)
+    if (-not ('LenovoSatinGroupHeading' -as [type])) {
+        return New-Label -Text $Text -Font $Font -ForeColor $ForeColor -X $X -Y $Y -Width $Width -Height $Height
+    }
+    $label = New-Object LenovoSatinGroupHeading
+    $label.Text = $Text
+    $label.Font = $Font
+    $label.FallbackInk = $ForeColor
+    $label.PaintSurface = [bool]$Grouped
+    $label.TextInset = if ($Grouped) { 8 } else { 0 }
+    $label.Location = [Drawing.Point]::new($X,$Y)
+    $label.Size = [Drawing.Size]::new($Width,$Height)
+    $label.TextAlign = [Drawing.ContentAlignment]::MiddleLeft
+    return $label
+}
+
 function Add-PopupHeaderSection {
     param([Parameter(Mandatory=$true)]$Root)
 
@@ -154,7 +174,7 @@ function Add-PopupHeaderSection {
     $section.Size = New-Object Drawing.Size(390, 28)
     $section.BackColor = $script:ColorBackground
 
-    $sectionLabel = New-Label -Text (Get-LocalizedString -Key 'Popup.NextBootSection') -Font (New-Object Drawing.Font('Segoe UI', 8.5, [Drawing.FontStyle]::Bold)) `
+    $sectionLabel = New-SecondarySectionLabel -Text (Get-LocalizedString -Key 'Popup.NextBootSection') -Font (New-Object Drawing.Font('Segoe UI', 8.5, [Drawing.FontStyle]::Bold)) `
         -ForeColor ([Drawing.Color]::FromArgb(145,145,145)) -X 16 -Y 4 -Width 200 -Height 20
     $sectionLabel.Name = 'SectionLabel'
     $section.Controls.Add($sectionLabel)
@@ -336,7 +356,7 @@ function Add-PopupSettingsSection {
     $configSection.Size = New-Object Drawing.Size(390, 20)
     $configSection.BackColor = $script:ColorSurface
 
-    $configLabel = New-Label -Text (Get-LocalizedString -Key 'Settings.Title') -Font (New-Object Drawing.Font('Segoe UI', 8.5, [Drawing.FontStyle]::Bold)) `
+    $configLabel = New-SecondarySectionLabel -Text (Get-LocalizedString -Key 'Settings.Title') -Font (New-Object Drawing.Font('Segoe UI', 8.5, [Drawing.FontStyle]::Bold)) `
         -ForeColor ([Drawing.Color]::FromArgb(145,145,145)) -X 16 -Y 2 -Width 220 -Height 17
     $configLabel.Name = 'ConfigurationSectionLabel'
     $configSection.Controls.Add($configLabel)
@@ -623,7 +643,7 @@ function Add-PopupManageEntriesSection {
     # claims the recovered 72 design pixels in addition to LBS-157.
     # A multiple of four preserves the absolute button positions across
     # fractional quarter-step DPI scales without a one-pixel rounding drift.
-    $managePanel = New-Object System.Windows.Forms.Panel
+    $managePanel = if ('LenovoSatinChromePanel' -as [type]) { New-Object LenovoSatinChromePanel } else { New-Object System.Windows.Forms.Panel }
     $managePanel.Name = 'ManageEntriesPanel'
     $managePanel.Location = New-Object Drawing.Point(0, 596)
     $managePanel.Size = New-Object Drawing.Size(390, 76)
@@ -1001,7 +1021,7 @@ function Invoke-ConfigurationPopupAction {
 
 function Add-ConfigurationHeading {
     param($Form,[string]$Key,[int]$Y)
-    $label = New-Label -Text (Get-LocalizedString -Key $Key) -Font $Form.Tag.Heading -ForeColor $script:ColorSecondary -X 16 -Y $Y -Width 350 -Height 22
+    $label = New-SecondarySectionLabel -Text (Get-LocalizedString -Key $Key) -Font $Form.Tag.Heading -ForeColor $script:ColorSecondary -X 16 -Y $Y -Width 350 -Height 22 -Grouped
     $label.Name = 'ConfigurationLocale-' + $Key
     $Form.Tag.Body.Controls.Add($label)
 }
@@ -1016,6 +1036,7 @@ function Add-ConfigurationActionButton {
     $button.StartupViewCode = if($Action -eq 'startup-scenes'){'BootScenes'}elseif($Action -eq 'startup-targets'){'BootTargets'}else{''}
     $button.Destructive = ($Action -eq 'system-remove')
     $button.Separator = [bool]$Separator
+    $button.SecondaryGroupEnd = -not ($Separator -or $button.LocaleCode -or $button.StartupViewCode)
     $button.Text = Get-LocalizedString -Key $Key
     $button.AccessibleName = $button.Text
     $button.Font = $Form.Tag.Regular
@@ -1049,6 +1070,9 @@ function Set-ConfigurationPopupWidth {
     $half = [int][Math]::Floor($width/2)
     foreach ($control in $body.Controls) {
         $control.Left = $margin
+        if (('LenovoSatinGroupHeading' -as [type]) -and $control -is [LenovoSatinGroupHeading]) {
+            $control.TextInset = if ($control.PaintSurface) { [int][Math]::Round(8*$Scale) } else { 0 }
+        }
         switch ($control.Name) {
             'ConfigurationLocale-Settings.Autostart' { $control.Width = $leftWidth }
             'ConfigurationAutostart' { $control.Left += $leftWidth; $control.Width = $toggle }
@@ -1126,7 +1150,7 @@ function New-ConfigurationPopup {
     $check.Add_Click({ param($sender,$eventArgs) Invoke-ConfigurationPopupAction -Control $sender })
     $form.Tag.Body.Controls.Add($check)
     [void][LenovoSettingsAutostartHover]::new($autostartLabel,$check)
-    $language = New-Label -Text (Get-LocalizedString -Key 'Settings.Language') -Font $form.Tag.Bold -ForeColor $script:ColorPrimary -X 16 -Y 90 -Width 350 -Height 24
+    $language = New-SecondarySectionLabel -Text (Get-LocalizedString -Key 'Settings.Language') -Font $form.Tag.Bold -ForeColor $script:ColorPrimary -X 16 -Y 90 -Width 350 -Height 24 -Grouped
     $language.Name = 'ConfigurationLocale-Settings.Language'
     $form.Tag.Body.Controls.Add($language)
     Add-ConfigurationActionButton -Form $form -Action 'language-de' -Key 'Language.German' -Y 116 -Width 175
