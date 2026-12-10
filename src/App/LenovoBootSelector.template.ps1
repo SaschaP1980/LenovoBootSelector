@@ -2973,6 +2973,200 @@ public sealed class LenovoSceneStatusLabel : Label
     }
 }
 
+// LBS-304: scene-local color, with the existing Satin gradient as its only material.
+public static class LenovoSceneColor
+{
+    private static double Linear(int c) {
+        double v=c/255.0; return v<=0.04045?v/12.92:Math.Pow((v+0.055)/1.055,2.4);
+    }
+    public static double Luminance(Color c) {
+        return .2126*Linear(c.R)+.7152*Linear(c.G)+.0722*Linear(c.B);
+    }
+    public static double Contrast(Color a,Color b) {
+        double x=Luminance(a),y=Luminance(b); return (Math.Max(x,y)+.05)/(Math.Min(x,y)+.05);
+    }
+    public static Color HeaderPeak(Color c) {
+        return Color.FromArgb(Math.Min(255,c.R+22),Math.Min(255,c.G+22),Math.Min(255,c.B+22));
+    }
+    public static Color Ink(Color c) {
+        return Contrast(Color.Black,c)>=Contrast(Color.White,c)?Color.Black:Color.White;
+    }
+    public static Color HeaderInk(Color c) {
+        Color top=HeaderPeak(c);
+        double dark=Math.Min(Contrast(Color.Black,c),Contrast(Color.Black,top));
+        double light=Math.Min(Contrast(Color.White,c),Contrast(Color.White,top));
+        if(Math.Max(dark,light)<4.5) return Ink(c);
+        return dark>=light?Color.Black:Color.White;
+    }
+    public static bool HeaderNeedsBackdrop(Color c) {
+        Color ink=HeaderInk(c);
+        return Math.Min(Contrast(ink,c),Contrast(ink,HeaderPeak(c)))<4.5;
+    }
+    public static string Hex(Color c) { return String.Format("#{0:X2}{1:X2}{2:X2}",c.R,c.G,c.B); }
+    public static Color FromHsv(double h,double s,double v) {
+        h=((h%360)+360)%360; s=Math.Max(0,Math.Min(1,s)); v=Math.Max(0,Math.Min(1,v));
+        double chroma=v*s, x=chroma*(1-Math.Abs((h/60)%2-1)), m=v-chroma;
+        double r=0,g=0,b=0;
+        if(h<60){r=chroma;g=x;} else if(h<120){r=x;g=chroma;} else if(h<180){g=chroma;b=x;}
+        else if(h<240){g=x;b=chroma;} else if(h<300){r=x;b=chroma;} else {r=chroma;b=x;}
+        return Color.FromArgb((int)Math.Round((r+m)*255),(int)Math.Round((g+m)*255),(int)Math.Round((b+m)*255));
+    }
+}
+
+// One mouse-owned wheel and value strip. Color selection is local to this
+// control; no timers, hooks, storage or system action are involved in dragging.
+public sealed class LenovoSceneColorWheel : Control
+{
+    private double hue,saturation,value=1;
+    private Color selected=Color.White;
+    private int dragPart;
+    private Bitmap wheel;
+    public event EventHandler SelectedColorChanged;
+    public Color SelectedColor { get { return selected; } }
+    public LenovoSceneColorWheel() {
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        SetStyle(ControlStyles.Selectable,false);
+        TabStop=false; Cursor=Cursors.Cross; AccessibleRole=AccessibleRole.Graphic;
+    }
+    public void SetColor(Color c) {
+        selected=Color.FromArgb(c.R,c.G,c.B);
+        int max=Math.Max(c.R,Math.Max(c.G,c.B)), min=Math.Min(c.R,Math.Min(c.G,c.B));
+        value=max/255.0; saturation=max==0?0:(max-min)/(double)max;
+        if(max!=min) hue=c.GetHue();
+        AccessibleDescription=LenovoSceneColor.Hex(selected);
+        Invalidate();
+    }
+    private float ScaleFactor { get { return Math.Max(.1f,Math.Min(Width/276f,Height/224f)); } }
+    public Rectangle WheelBounds {
+        get {
+            float s=ScaleFactor;
+            int side=Math.Max(2,Math.Min(Width-(int)Math.Round(61*s),Height-(int)Math.Round(42*s)));
+            return new Rectangle((int)Math.Round(4*s),(int)Math.Round(4*s),side,side);
+        }
+    }
+    public Rectangle BrightnessBounds {
+        get {
+            float s=ScaleFactor;
+            return new Rectangle((int)Math.Round(4*s),Math.Max(0,Height-(int)Math.Round(27*s)),
+                Math.Max(2,Width-(int)Math.Round(8*s)),Math.Max(3,(int)Math.Round(17*s)));
+        }
+    }
+    private void EnsureWheel() {
+        if(wheel!=null)return;
+        // A bounded reusable raster, independent of monitor scale or drag frequency.
+        const int n=256;
+        wheel=new Bitmap(n,n,System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        double r=(n-1)/2.0;
+        for(int y=0;y<n;y++) for(int x=0;x<n;x++) {
+            double dx=(x-r)/r,dy=(r-y)/r, sat=Math.Sqrt(dx*dx+dy*dy);
+            if(sat<=1) wheel.SetPixel(x,y,LenovoSceneColor.FromHsv(Math.Atan2(dy,dx)*180/Math.PI,sat,1));
+        }
+    }
+    private void Marker(Graphics g,float x,float y,float radius) {
+        using(var outer=new Pen(Color.Black,Math.Max(2,2*ScaleFactor)))
+        using(var inner=new Pen(Color.White,Math.Max(1,ScaleFactor))) {
+            g.DrawEllipse(outer,x-radius,y-radius,2*radius,2*radius);
+            g.DrawEllipse(inner,x-radius,y-radius,2*radius,2*radius);
+        }
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        base.OnPaint(e);
+        EnsureWheel();
+        var g=e.Graphics; g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+        Rectangle w=WheelBounds,b=BrightnessBounds;
+        g.DrawImage(wheel,w);
+        using(var border=new Pen(SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(110,110,110)))
+            g.DrawEllipse(border,w.X,w.Y,w.Width-1,w.Height-1);
+        double radians=hue*Math.PI/180;
+        Marker(g,(float)(w.Left+w.Width/2.0+Math.Cos(radians)*saturation*(w.Width-1)/2),
+            (float)(w.Top+w.Height/2.0-Math.Sin(radians)*saturation*(w.Height-1)/2),Math.Max(4,5*ScaleFactor));
+        Rectangle swatch=new Rectangle(w.Right+(int)Math.Round(10*ScaleFactor),w.Top,
+            Math.Max(1,Width-w.Right-(int)Math.Round(14*ScaleFactor)),w.Height);
+        using(var fill=new SolidBrush(selected)) g.FillRectangle(fill,swatch);
+        using(var pen=new Pen(SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(110,110,110)))
+            g.DrawRectangle(pen,swatch.X,swatch.Y,Math.Max(0,swatch.Width-1),Math.Max(0,swatch.Height-1));
+        using(var gradient=new LinearGradientBrush(b,Color.Black,LenovoSceneColor.FromHsv(hue,saturation,1),LinearGradientMode.Horizontal))
+            g.FillRectangle(gradient,b);
+        Marker(g,b.Left+(float)(value*(b.Width-1)),b.Top+b.Height/2f,Math.Max(4,b.Height/2f));
+    }
+    private bool InWheel(Point p) {
+        Rectangle w=WheelBounds;
+        double dx=(p.X-w.Left-w.Width/2.0)/(w.Width/2.0), dy=(p.Y-w.Top-w.Height/2.0)/(w.Height/2.0);
+        return dx*dx+dy*dy<=1;
+    }
+    private void Pick(Point p) {
+        if(dragPart==1) {
+            Rectangle w=WheelBounds;
+            double dx=(p.X-w.Left-w.Width/2.0)/(w.Width/2.0),dy=(w.Top+w.Height/2.0-p.Y)/(w.Height/2.0);
+            saturation=Math.Min(1,Math.Sqrt(dx*dx+dy*dy));
+            if(saturation>0) hue=(Math.Atan2(dy,dx)*180/Math.PI+360)%360;
+        } else if(dragPart==2) {
+            Rectangle b=BrightnessBounds; value=Math.Max(0,Math.Min(1,(p.X-b.Left)/(double)Math.Max(1,b.Width-1)));
+        } else return;
+        Color next=LenovoSceneColor.FromHsv(hue,saturation,value);
+        selected=next; AccessibleDescription=LenovoSceneColor.Hex(selected); Invalidate();
+        if(SelectedColorChanged!=null) SelectedColorChanged(this,EventArgs.Empty);
+    }
+    protected override void OnMouseDown(MouseEventArgs e) {
+        base.OnMouseDown(e);
+        if(e.Button!=MouseButtons.Left)return;
+        dragPart=InWheel(e.Location)?1:BrightnessBounds.Contains(e.Location)?2:0;
+        if(dragPart!=0){Capture=true;Pick(e.Location);}
+    }
+    protected override void OnMouseMove(MouseEventArgs e) {
+        base.OnMouseMove(e);
+        if(dragPart!=0 && Capture)Pick(e.Location);
+    }
+    protected override void OnMouseUp(MouseEventArgs e) {
+        if(e.Button==MouseButtons.Left && dragPart!=0){Pick(e.Location);dragPart=0;Capture=false;}
+        base.OnMouseUp(e);
+    }
+    protected override void OnMouseCaptureChanged(EventArgs e) {
+        if(!Capture)dragPart=0;
+        base.OnMouseCaptureChanged(e);
+    }
+    protected override void Dispose(bool disposing) {
+        if(disposing && wheel!=null){wheel.Dispose();wheel=null;}
+        base.Dispose(disposing);
+    }
+}
+
+// A short, bounded reveal does not resize or reflow either owned window.
+public sealed class LenovoSceneColorPickerForm : Form
+{
+    private Timer reveal;
+    private System.Diagnostics.Stopwatch clock;
+    public int RevealDirection { get; set; }
+    private void SetRevealRegion(int width) {
+        Region old=Region;
+        Region=new Region(new Rectangle(RevealDirection<0?Width-width:0,0,width,Height));
+        if(old!=null)old.Dispose();
+    }
+    private void FinishReveal() {
+        if(reveal!=null){reveal.Stop();reveal.Dispose();reveal=null;}
+        Region old=Region;Region=null;if(old!=null)old.Dispose();
+    }
+    protected override void OnShown(EventArgs e) {
+        if(RevealDirection!=0 && !SystemInformation.HighContrast && SystemInformation.IsMenuAnimationEnabled) {
+            clock=System.Diagnostics.Stopwatch.StartNew();
+            SetRevealRegion(Math.Max(1,Width/5));
+            reveal=new Timer();reveal.Interval=15;
+            reveal.Tick+=delegate {
+                double t=Math.Min(1,clock.Elapsed.TotalMilliseconds/120);
+                if(t>=1){FinishReveal();return;}
+                SetRevealRegion(Math.Max(1,(int)Math.Round(Width*(.2+.8*t))));
+            };
+            reveal.Start();
+        }
+        base.OnShown(e);
+    }
+    protected override void Dispose(bool disposing) {
+        if(disposing)FinishReveal();
+        base.Dispose(disposing);
+    }
+}
+
 public sealed class LenovoScenePreviewCard : Panel
 {
     private double designScale=1.0;
@@ -2981,6 +3175,7 @@ public sealed class LenovoScenePreviewCard : Panel
         set { designScale=value; Invalidate(); }
     }
     public int CornerRadius { get { return Math.Max(1,(int)Math.Round(LenovoSceneCardStyle.CornerRadiusDesign*designScale)); } }
+    public bool CustomColor { get; set; }
     public bool ShowDividers { get; set; }
     public int DividerY { get { return (int)Math.Round(36*designScale); } }
     public int StatusDividerY { get { return (int)Math.Round(148*designScale); } }
@@ -3012,13 +3207,13 @@ public sealed class LenovoScenePreviewCard : Panel
     {
         base.OnPaint(e);
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-        Color border=SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(62,62,62);
+        Color border=SystemInformation.HighContrast?SystemColors.WindowText:CustomColor?LenovoSceneColor.Ink(BackColor):Color.FromArgb(62,62,62);
         using(var path=CardPath())
         using(var edge=LenovoSatinMaterial.CreateEdgeBrush(ClientRectangle,border,24,SystemInformation.HighContrast))
         using(var pen=new Pen(edge)) e.Graphics.DrawPath(pen,path);
         if (!ShowDividers) return;
         int inset=(int)Math.Round(8*designScale);
-        using(var pen=new Pen(SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(49,49,49))) {
+        using(var pen=new Pen(SystemInformation.HighContrast?SystemColors.WindowText:CustomColor?LenovoSceneColor.Ink(BackColor):Color.FromArgb(49,49,49))) {
             e.Graphics.DrawLine(pen,inset,DividerY,Math.Max(inset,Width-inset),DividerY);
             e.Graphics.DrawLine(pen,inset,StatusDividerY,Math.Max(inset,Width-inset),StatusDividerY);
         }
@@ -3083,10 +3278,11 @@ public sealed class LenovoSceneTargetValueLabel : Label
         SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
         AutoSize=false; AutoEllipsis=true; UseMnemonic=false; TextAlign=ContentAlignment.MiddleLeft; TabStop=false;
     }
-    public static void DrawKeepUnchanged(Graphics g, Rectangle bounds, bool highContrast) {
+    public static void DrawKeepUnchanged(Graphics g, Rectangle bounds, bool highContrast) { DrawKeepUnchanged(g,bounds,highContrast,Color.Empty); }
+    public static void DrawKeepUnchanged(Graphics g, Rectangle bounds, bool highContrast, Color customInk) {
         float side=Math.Min(bounds.Width,bounds.Height);
         if(side<=0) return;
-        Color ink=highContrast?SystemColors.WindowText:Color.FromArgb(184,184,184);
+        Color ink=highContrast?SystemColors.WindowText:customInk.IsEmpty?Color.FromArgb(184,184,184):customInk;
         var state=g.Save();
         try {
             g.SetClip(bounds,CombineMode.Intersect);
@@ -3108,7 +3304,7 @@ public sealed class LenovoSceneTargetValueLabel : Label
         int inset=Math.Max(1,(int)Math.Round(LenovoSceneCardStyle.ValueTextInsetDesign*scale));
         bool hc=SystemInformation.HighContrast;
         if(keepUnchanged) {
-            DrawKeepUnchanged(e.Graphics,new Rectangle(0,0,slot,Height),hc);
+            DrawKeepUnchanged(e.Graphics,new Rectangle(0,0,slot,Height),hc,card!=null && card.CustomColor?ForeColor:Color.Empty);
         } else if(!dotAccent.IsEmpty) {
             int side=Math.Max(1,(int)Math.Round(8*scale));
             Color ink=hc?SystemColors.WindowText:dotAccent;
@@ -3116,6 +3312,10 @@ public sealed class LenovoSceneTargetValueLabel : Label
             try {
                 e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
                 using(var brush=new SolidBrush(ink)) e.Graphics.FillEllipse(brush,(slot-side)/2f,(Height-side)/2f,side,side);
+                if(!hc && card!=null && card.CustomColor && LenovoSceneColor.Contrast(ink,card.BackColor)<3) {
+                    using(var outline=new Pen(LenovoSceneColor.Ink(card.BackColor),Math.Max(1,(float)scale)))
+                        e.Graphics.DrawEllipse(outline,(slot-side)/2f,(Height-side)/2f,side,side);
+                }
             }finally{e.Graphics.Restore(state);}
         }
         TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(inset,0,Math.Max(1,Width-inset),Height),
