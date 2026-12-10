@@ -191,3 +191,14 @@ The owner selected the first four-column mockup documented in [LBS-345](https://
 - Manage bottom action area uses the existing shared Chrome panel, with native fallback; existing Undo/Cancel/Save/Reset controls, geometry and version footer are unchanged.
 - Existing menu bands, scrollbars, native/OS-owned surfaces, read-only content and accepted scene/tab/header/footer/tooltip treatments remain unchanged. Other dialogs and comparative paint/GDI performance still require the documented audit before release.
 
+## LBS-345 owner-acceptance Hotfix — Findings 01–08
+
+The owner approved all eight refinements after reviewing the published v2.0.7.0. These scoped decisions supersede only the directly conflicting material tokens above; all other accepted surfaces are protected.
+
+- The noninteractive brand title uses original Lenovo Red RGB 225/37/27 (#E1251B) at its existing font, placement and graphite header. This is a deliberate brand-identity color choice, not a new contrast target for action text. Other semantic and heading ink remains unchanged. At the nominal #191919 graphite base the contrast is approximately 3.75:1; do not claim a general 4.5:1 text contrast pass from this choice.
+- All seven settings category headings use one composition owner, heading font, display ink, localized uppercase text, height 24 design units and inset 8. Normal-case menu labels and subordinate text are retained. The heading rectangles meet the existing action rows without dark gaps; the actual action geometry, window height and choice semantics remain unchanged.
+- The Startup view sublabel uses the same graphite group body (RGB 37/37/37) as the adjacent choice surfaces. Its passive info glyph and label share the existing Premium Satin tooltip with both native choice buttons; F1 on either choice invokes the existing manual tooltip owner without adding a tab stop. The localized hint distinguishes application restart from reopening the window within the running process.
+- Regular-theme enabled application-owned custom scrollbars share idle RGB 112/112/112 (#707070), existing hover RGB 255/110/102 (#FF6E66), and original Lenovo Red active drag; track, thumb geometry, wheel/page behavior, High Contrast and disabled fallback remain. No animation or polling. Capture loss/release restores the appropriate pointer state. Native OS scrollbars are not modified.
+- SecondaryRow idle material remains scoped to the existing opt-in row owner: base RGB 31/31/31, channel lift +14 over 42% of height, one-device-pixel upper edge +20. Selected, pending, hidden, hover, drag, disabled, alias editing and High Contrast paths retain their existing semantic rendering.
+- LBS-310 focus corner clipping is expressly excluded. No focus geometry, firmware, privilege, startup preference semantics, storage or power changes are authorized.
+

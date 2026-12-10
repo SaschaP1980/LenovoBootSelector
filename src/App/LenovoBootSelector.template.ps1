@@ -232,7 +232,7 @@ public static class LenovoSatinMaterial
             return new SolidBrush(surface);
         int lift=role==LenovoSatinRole.Card?22:role==LenovoSatinRole.Action?18:role==LenovoSatinRole.Tab?14:14;
         float depth=role==LenovoSatinRole.Card?0.24f:role==LenovoSatinRole.Action?0.88f:role==LenovoSatinRole.Tab?0.82f:0.10f;
-        if (role==LenovoSatinRole.SecondaryRow) { lift=10; depth=0.30f; }
+        if (role==LenovoSatinRole.SecondaryRow) { lift=14; depth=0.42f; }
         else if (role==LenovoSatinRole.GroupHeading) { lift=10; depth=0.88f; }
         var brush=new LinearGradientBrush(bounds,Lift(surface,lift),surface,LinearGradientMode.Vertical);
         try {
@@ -278,7 +278,7 @@ public static class LenovoSatinMaterial
         using (Brush fill=CreateSurfaceBrush(bounds,surface,LenovoSatinRole.SecondaryRow,hc))
             g.FillRectangle(fill,bounds);
         if (!hc && bounds.Width>2 && bounds.Height>2)
-            using (Brush edge=new SolidBrush(Lift(surface,16)))
+            using (Brush edge=new SolidBrush(Lift(surface,20)))
                 g.FillRectangle(edge,bounds.Left,bounds.Top,bounds.Width,1);
     }
 
@@ -3328,6 +3328,7 @@ public sealed class LenovoVerticalScrollBar : Control
     public Color ThumbColor { get; set; }
     public Color ThumbHoverColor { get; set; }
     public Color? ThumbDragColor { get; set; }
+    public static readonly Color IdleThumbColor = Color.FromArgb(112,112,112);
 
     public LenovoVerticalScrollBar()
     {
@@ -3394,7 +3395,7 @@ public sealed class LenovoVerticalScrollBar : Control
         Rectangle thumb = GetThumbRectangle();
         if (!thumb.IsEmpty)
         {
-            using (Brush b = new SolidBrush(Enabled && !SystemInformation.HighContrast ? (dragging ? (ThumbDragColor ?? ThumbColor) : (hoverThumb ? ThumbHoverColor : ThumbColor)) : ThumbColor))
+            using (Brush b = new SolidBrush(Enabled && !SystemInformation.HighContrast ? (dragging ? (ThumbDragColor ?? ThumbColor) : (hoverThumb ? ThumbHoverColor : IdleThumbColor)) : ThumbColor))
                 e.Graphics.FillRectangle(b, thumb);
         }
     }
@@ -3432,7 +3433,29 @@ public sealed class LenovoVerticalScrollBar : Control
     {
         base.OnMouseUp(e);
         dragging = false;
+        hoverThumb = GetThumbRectangle().Contains(e.Location);
         Capture = false;
+        Invalidate();
+    }
+
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        if (!Capture && dragging) {
+            dragging = false;
+            hoverThumb = false;
+            Invalidate();
+        }
+    }
+
+    protected override void OnEnabledChanged(EventArgs e)
+    {
+        base.OnEnabledChanged(e);
+        if (!Enabled) {
+            dragging = false;
+            hoverThumb = false;
+            Capture = false;
+        }
         Invalidate();
     }
 

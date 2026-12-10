@@ -172,7 +172,7 @@ function Test-Lbs343HeaderMaterial([Windows.Forms.Control]$Title) {
         if([Windows.Forms.SystemInformation]::HighContrast){return}
         $top=$bmp.GetPixel(4,1);$body=$bmp.GetPixel(4,$header.Height-3)
         $expected=[Drawing.Color]::FromArgb(25,25,25)
-        if($body.ToArgb() -ne $expected.ToArgb() -or $top.R -le $body.R -or $top.R -gt 39 -or $Title.ForeColor.ToArgb() -ne [Drawing.Color]::FromArgb(246,92,82).ToArgb()){
+        if($body.ToArgb() -ne $expected.ToArgb() -or $top.R -le $body.R -or $top.R -gt 39 -or $Title.ForeColor.ToArgb() -ne [Drawing.Color]::FromArgb(225,37,27).ToArgb()){
             throw "LBS343 RED header chrome top=$top body=$body title=$($Title.ForeColor)"
         }
         Write-Host "PASS LBS343 native header width=$($header.Width) top=$top body=$body title=$($Title.ForeColor)"

@@ -191,6 +191,7 @@ function Get-LocalizationCatalogCore {
             'Scenes.DeleteConfirm' = 'Delete scene “{Name}”? Only this saved scene is removed.'
             'Scenes.UiHeading' = 'User interface'
             'Scenes.StartupView' = 'Startup view'
+            'Tooltip.Configuration.startup-view' = 'Defines which view is shown when the application starts again. Reopening the window while the application is running restores the last-used view.'
             'Scenes.Startup.BootScenes' = 'Boot Scenes'
             'Scenes.Startup.BootTargets' = 'Boot Targets'
             'Scenes.Startup.LastUsed' = 'Last used view'
@@ -899,6 +900,7 @@ function Get-LocalizationCatalogCore {
             'Scenes.DeleteConfirm' = 'Szene „{Name}“ löschen? Nur diese gespeicherte Szene wird entfernt.'
             'Scenes.UiHeading' = 'Benutzeroberfläche'
             'Scenes.StartupView' = 'Startansicht'
+            'Tooltip.Configuration.startup-view' = 'Legt fest, welche Ansicht nach einem Neustart der Anwendung angezeigt wird. Beim erneuten Öffnen des Fensters, während die Anwendung läuft, wird die zuletzt verwendete Ansicht wiederhergestellt.'
             'Scenes.Startup.BootScenes' = 'Start-Szenen'
             'Scenes.Startup.BootTargets' = 'Startziele'
             'Scenes.Startup.LastUsed' = 'Zuletzt verwendete Ansicht'
@@ -3331,7 +3333,7 @@ public static class LenovoSatinMaterial
             return new SolidBrush(surface);
         int lift=role==LenovoSatinRole.Card?22:role==LenovoSatinRole.Action?18:role==LenovoSatinRole.Tab?14:14;
         float depth=role==LenovoSatinRole.Card?0.24f:role==LenovoSatinRole.Action?0.88f:role==LenovoSatinRole.Tab?0.82f:0.10f;
-        if (role==LenovoSatinRole.SecondaryRow) { lift=10; depth=0.30f; }
+        if (role==LenovoSatinRole.SecondaryRow) { lift=14; depth=0.42f; }
         else if (role==LenovoSatinRole.GroupHeading) { lift=10; depth=0.88f; }
         var brush=new LinearGradientBrush(bounds,Lift(surface,lift),surface,LinearGradientMode.Vertical);
         try {
@@ -3377,7 +3379,7 @@ public static class LenovoSatinMaterial
         using (Brush fill=CreateSurfaceBrush(bounds,surface,LenovoSatinRole.SecondaryRow,hc))
             g.FillRectangle(fill,bounds);
         if (!hc && bounds.Width>2 && bounds.Height>2)
-            using (Brush edge=new SolidBrush(Lift(surface,16)))
+            using (Brush edge=new SolidBrush(Lift(surface,20)))
                 g.FillRectangle(edge,bounds.Left,bounds.Top,bounds.Width,1);
     }
 
@@ -6427,6 +6429,7 @@ public sealed class LenovoVerticalScrollBar : Control
     public Color ThumbColor { get; set; }
     public Color ThumbHoverColor { get; set; }
     public Color? ThumbDragColor { get; set; }
+    public static readonly Color IdleThumbColor = Color.FromArgb(112,112,112);
 
     public LenovoVerticalScrollBar()
     {
@@ -6493,7 +6496,7 @@ public sealed class LenovoVerticalScrollBar : Control
         Rectangle thumb = GetThumbRectangle();
         if (!thumb.IsEmpty)
         {
-            using (Brush b = new SolidBrush(Enabled && !SystemInformation.HighContrast ? (dragging ? (ThumbDragColor ?? ThumbColor) : (hoverThumb ? ThumbHoverColor : ThumbColor)) : ThumbColor))
+            using (Brush b = new SolidBrush(Enabled && !SystemInformation.HighContrast ? (dragging ? (ThumbDragColor ?? ThumbColor) : (hoverThumb ? ThumbHoverColor : IdleThumbColor)) : ThumbColor))
                 e.Graphics.FillRectangle(b, thumb);
         }
     }
@@ -6531,7 +6534,29 @@ public sealed class LenovoVerticalScrollBar : Control
     {
         base.OnMouseUp(e);
         dragging = false;
+        hoverThumb = GetThumbRectangle().Contains(e.Location);
         Capture = false;
+        Invalidate();
+    }
+
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        if (!Capture && dragging) {
+            dragging = false;
+            hoverThumb = false;
+            Invalidate();
+        }
+    }
+
+    protected override void OnEnabledChanged(EventArgs e)
+    {
+        base.OnEnabledChanged(e);
+        if (!Enabled) {
+            dragging = false;
+            hoverThumb = false;
+            Capture = false;
+        }
         Invalidate();
     }
 
@@ -6618,7 +6643,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.7.0'
+$script:AppVersion = '2.0.7.1'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -21900,7 +21925,7 @@ function Add-PopupHeaderSection {
     $header.BackColor = $script:ColorHeader
 
     $headerTitle = New-Label -Text 'Lenovo Boot Selector' -Font (New-Object Drawing.Font('Segoe UI', 11.5, [Drawing.FontStyle]::Bold)) `
-        -ForeColor $(if ([Windows.Forms.SystemInformation]::HighContrast) { $script:ColorAccent } else { [Drawing.Color]::FromArgb(246,92,82) }) -X 16 -Y 8 -Width 278 -Height 25
+        -ForeColor $script:ColorAccent -X 16 -Y 8 -Width 278 -Height 25
     $headerTitle.Name = 'HeaderTitleLabel'
     $script:HeaderTitleLabel = $headerTitle
     $header.Controls.Add($headerTitle)
@@ -22840,7 +22865,7 @@ function Update-ConfigurationPopupPresentation {
             $control.AccessibleName = $name
             $control.AccessibleDescription = $description
             $control.ForeColor = if ($control.Enabled) { $script:ColorPrimary } else { [Drawing.Color]::FromArgb(146,146,146) }
-            $control.BackColor = if ($language) { $script:ColorSurface } else { [Drawing.Color]::FromArgb(37,37,37) }
+            $control.BackColor = [Drawing.Color]::FromArgb(37,37,37)
             $control.FlatAppearance.BorderColor = if (-not $control.Enabled) { [Drawing.Color]::FromArgb(58,58,58) } elseif ($selected) { $script:ColorAccent } else { [Drawing.Color]::FromArgb(68,68,68) }
             if ($changed) { $control.Invalidate() }
         }
@@ -22874,9 +22899,16 @@ function Invoke-ConfigurationPopupAction {
     }
 }
 
+# Keep section capitalization local to the settings surface; the tray's
+# normal-case Language and Startup view labels remain unchanged.
+function Get-ConfigurationHeadingText {
+    param([string]$Key)
+    return (Get-LocalizedString -Key $Key).ToUpperInvariant()
+}
+
 function Add-ConfigurationHeading {
     param($Form,[string]$Key,[int]$Y)
-    $label = New-SecondarySectionLabel -Text (Get-LocalizedString -Key $Key) -Font $Form.Tag.Heading -ForeColor $script:ColorSecondary -X 16 -Y $Y -Width 350 -Height 22 -Grouped
+    $label = New-SecondarySectionLabel -Text (Get-ConfigurationHeadingText -Key $Key) -Font $Form.Tag.Heading -ForeColor $script:ColorSecondary -X 16 -Y $Y -Width 350 -Height 24 -Grouped
     $label.Name = 'ConfigurationLocale-' + $Key
     $Form.Tag.Body.Controls.Add($label)
 }
@@ -22923,6 +22955,7 @@ function Set-ConfigurationPopupWidth {
     $toggle = [Math]::Min([int][Math]::Round(64*$Scale),[int][Math]::Floor($width/3))
     $leftWidth = [Math]::Max(1,$width-$toggle)
     $half = [int][Math]::Floor($width/2)
+    $infoWidth = [Math]::Min([int][Math]::Round(24*$Scale),$width-1)
     foreach ($control in $body.Controls) {
         $control.Left = $margin
         if (('LenovoSatinGroupHeading' -as [type]) -and $control -is [LenovoSatinGroupHeading]) {
@@ -22933,6 +22966,8 @@ function Set-ConfigurationPopupWidth {
             'ConfigurationAutostart' { $control.Left += $leftWidth; $control.Width = $toggle }
             'ConfigurationAction-language-de' { $control.Width = $half }
             'ConfigurationAction-language-en' { $control.Left += $half; $control.Width = $width-$half }
+            'ConfigurationLocale-Scenes.StartupView' { $control.Width = $width-$infoWidth }
+            'ConfigurationStartupViewInfo' { $control.Left += $width-$infoWidth; $control.Width = $infoWidth }
             'ConfigurationAction-startup-scenes' { $control.Width = $half }
             'ConfigurationAction-startup-targets' { $control.Left += $half; $control.Width = $width-$half }
             default { $control.Width = $width }
@@ -22955,7 +22990,10 @@ function Update-ConfigurationPopupLocale {
     $Form.Tag.Tip.SetToolTip($Form.Tag.Close,(Get-LocalizedString -Key 'Tooltip.CloseSettings'))
     foreach ($control in $Form.Tag.Body.Controls) {
         if ($control.Name.StartsWith('ConfigurationLocale-')) {
-            $control.Text = Get-LocalizedString -Key $control.Name.Substring('ConfigurationLocale-'.Length)
+            $key = $control.Name.Substring('ConfigurationLocale-'.Length)
+            $control.Text = if ($key -in @('Settings.General','Settings.Language','Preferences.Heading','Maintenance.Caption','Settings.Updates','Settings.Diagnostics','Scenes.UiHeading')) {
+                Get-ConfigurationHeadingText -Key $key
+            } else { Get-LocalizedString -Key $key }
             $control.AccessibleName = $control.Text
         }
     }
@@ -22967,7 +23005,7 @@ function New-ConfigurationPopup {
     $contentHeight = if ($script:ActiveMainView -cin @('BootScenes','BootTargets')) { 802 } else { 706 }
     $form = New-AuxiliaryPopupForm -Name 'LenovoConfigurationPopup' -Title (Get-LocalizedString -Key 'Settings.More') -Subtitle (Get-LocalizedString -Key 'Settings.MoreSubtitle') -ContentHeight $contentHeight
     $groupSurface = [Drawing.Color]::FromArgb(37,37,37)
-    Add-ConfigurationHeading -Form $form -Key 'Settings.General' -Y 6
+    Add-ConfigurationHeading -Form $form -Key 'Settings.General' -Y 8
     $autostartLabel = New-Object LenovoSettingsAutostartLabel
     $autostartLabel.Name = 'ConfigurationLocale-Settings.Autostart'
     $autostartLabel.Tag = 'autostart'
@@ -23005,9 +23043,7 @@ function New-ConfigurationPopup {
     $check.Add_Click({ param($sender,$eventArgs) Invoke-ConfigurationPopupAction -Control $sender })
     $form.Tag.Body.Controls.Add($check)
     [void][LenovoSettingsAutostartHover]::new($autostartLabel,$check)
-    $language = New-SecondarySectionLabel -Text (Get-LocalizedString -Key 'Settings.Language') -Font $form.Tag.Bold -ForeColor $script:ColorPrimary -X 16 -Y 90 -Width 350 -Height 24 -Grouped
-    $language.Name = 'ConfigurationLocale-Settings.Language'
-    $form.Tag.Body.Controls.Add($language)
+    Add-ConfigurationHeading -Form $form -Key 'Settings.Language' -Y 92
     Add-ConfigurationActionButton -Form $form -Action 'language-de' -Key 'Language.German' -Y 116 -Width 175
     Add-ConfigurationActionButton -Form $form -Action 'language-en' -Key 'Language.English' -Y 116 -X 191 -Width 175
     Add-ConfigurationHeading -Form $form -Key 'Preferences.Heading' -Y 164
@@ -23186,7 +23222,7 @@ function Set-SceneViewportRange {
     $bar.TrackColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Window}else{[Drawing.Color]::FromArgb(23,23,23)}
     $bar.ThumbColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}else{$script:ColorAccent}
     $bar.ThumbHoverColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Highlight}else{[LenovoInteractionPalette]::Hover}
-    $bar.ThumbDragColor=$bar.ThumbHoverColor
+    $bar.ThumbDragColor=if([Windows.Forms.SystemInformation]::HighContrast){$bar.ThumbHoverColor}else{$script:ColorAccent}
     Set-SceneViewportOffset -Viewport $Viewport -Offset $Offset
     $bar.Invalidate()
 }
@@ -24484,6 +24520,16 @@ function New-StartupViewTrayMenu {
 function Update-StartupViewConfiguration {
     param($Form)
     $choice=Resolve-InitialMainViewCore (Get-AppMainViewPreferences)
+    $hint=Get-LocalizedString -Key 'Tooltip.Configuration.startup-view'
+    $hc=[Windows.Forms.SystemInformation]::HighContrast
+    foreach($name in @('ConfigurationLocale-Scenes.StartupView','ConfigurationStartupViewInfo')){
+        $label=$Form.Tag.Body.Controls[$name]
+        if(-not $label){continue}
+        $label.BackColor=if($hc){[Drawing.Color]::Transparent}else{[Drawing.Color]::FromArgb(37,37,37)}
+        if($label.AccessibleDescription -cne $hint){$label.AccessibleDescription=$hint}
+        if($Form.Tag.Tip.GetToolTip($label) -cne $hint){$Form.Tag.Tip.SetToolTip($label,$hint)}
+        if($name -eq 'ConfigurationStartupViewInfo'){$label.AccessibleName=Get-LocalizedString -Key 'Scenes.StartupView'}
+    }
     foreach($key in @('startup-scenes','startup-targets')){
         $button=$Form.Tag.Body.Controls['ConfigurationAction-'+$key]
         if(-not $button){continue}
@@ -24493,9 +24539,11 @@ function Update-StartupViewConfiguration {
         $button.Text=$name;$button.AccessibleName=$name
         $button.ChoiceSelected=$selected
         $button.Enabled=Test-StartupViewChoiceAvailable
-        $button.BackColor=$script:ColorSurface
+        $button.BackColor=[Drawing.Color]::FromArgb(37,37,37)
         $button.ForeColor=if($button.Enabled){$script:ColorPrimary}else{[Drawing.Color]::FromArgb(146,146,146)}
         $button.Cursor=if($button.Enabled){[Windows.Forms.Cursors]::Hand}else{[Windows.Forms.Cursors]::Default}
+        if($button.AccessibleDescription -cne $hint){$button.AccessibleDescription=$hint}
+        if($Form.Tag.Tip.GetToolTip($button) -cne $hint){$Form.Tag.Tip.SetToolTip($button,$hint)}
         if($changed){$button.Invalidate()}
     }
 }
@@ -24503,10 +24551,36 @@ function Update-StartupViewConfiguration {
 function Add-StartupViewConfiguration {
     param($Form)
     Add-ConfigurationHeading -Form $Form -Key 'Scenes.UiHeading' -Y 710
-    $label=New-Label -Text (Get-LocalizedString -Key 'Scenes.StartupView') -Font $Form.Tag.Bold -ForeColor $script:ColorPrimary -X 16 -Y 734 -Width 350 -Height 23
+    $label=New-Label -Text (Get-LocalizedString -Key 'Scenes.StartupView') -Font $Form.Tag.Bold -ForeColor $script:ColorPrimary -X 16 -Y 734 -Width 326 -Height 26
+    $label.Padding=[Windows.Forms.Padding]::new(8,0,0,0)
     $label.Name='ConfigurationLocale-Scenes.StartupView';$Form.Tag.Body.Controls.Add($label)
+    $info=New-Label -Text ([string][char]0x24D8) -Font $Form.Tag.Bold -ForeColor $script:ColorSecondary -X 342 -Y 734 -Width 24 -Height 26
+    $info.Name='ConfigurationStartupViewInfo'
+    $info.TextAlign=[Drawing.ContentAlignment]::MiddleCenter
+    $info.TabStop=$false
+    $Form.Tag.Body.Controls.Add($info)
     Add-ConfigurationActionButton -Form $Form -Action 'startup-scenes' -Key 'Scenes.Title' -Y 760 -Width 175
     Add-ConfigurationActionButton -Form $Form -Action 'startup-targets' -Key 'Scenes.TargetsTab' -Y 760 -X 191 -Width 175
+    # F1 on either existing keyboard choice opens its shared hint. The passive
+    # info glyph does not add a focus stop or a new configuration action.
+    foreach($key in @('startup-scenes','startup-targets')){
+        $button=$Form.Tag.Body.Controls['ConfigurationAction-'+$key]
+        $button.Add_KeyDown({
+            param($sender,$eventArgs)
+            if($eventArgs.KeyCode -ne [Windows.Forms.Keys]::F1 -or $eventArgs.Modifiers -ne [Windows.Forms.Keys]::None){return}
+            $owner=$sender.FindForm()
+            if($owner -and $owner.Visible -and $owner.ContainsFocus -and -not $script:ActiveOwnedDialog){
+                $owner.Tag.Tip.ShowManual($sender,$owner.Tag.Tip.GetToolTip($sender))
+                $eventArgs.Handled=$true
+                $eventArgs.SuppressKeyPress=$true
+            }
+        })
+        $button.Add_LostFocus({
+            param($sender,$eventArgs)
+            $owner=$sender.FindForm()
+            if($owner -and -not $owner.IsDisposed -and $owner.Tag.Tip.ManualOwner -eq $sender){$owner.Tag.Tip.HideManual()}
+        })
+    }
     Update-StartupViewConfiguration -Form $Form
 }
 

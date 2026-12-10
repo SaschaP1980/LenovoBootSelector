@@ -156,7 +156,7 @@ foreach($scale in @(1.0,2.5)){
                     $row.DrawToBitmap($bmp,$row.ClientRectangle)
                     $top=$bmp.GetPixel(20,0);$body=$bmp.GetPixel(20,$row.Height-2)
                     $ok=$body.ToArgb() -eq $row.BackColor.ToArgb()
-                    if($state -eq 'idle'){$ok=$ok -and $top.R -eq 47}else{$ok=$ok -and $top.ToArgb() -eq $row.BackColor.ToArgb()}
+                    if($state -eq 'idle'){$ok=$ok -and $top.R -eq 51}else{$ok=$ok -and $top.ToArgb() -eq $row.BackColor.ToArgb()}
                     Write-Host "LBS345 raster state=$state expected=$($row.BackColor) top=$top body=$body enabled=$($row.Enabled)"
                     Assert-Material "$scale manage=$manage $state" $ok
                 }finally{$bmp.Dispose()}
@@ -172,7 +172,7 @@ foreach($scale in @(1.0,2.5)){
             $first=$body.Controls['ConfigurationAction-preferences-export']
             $last=$body.Controls['ConfigurationAction-preferences-import']
             Assert-Material "$scale $script:Locale picker semantics" ($rows.Count -eq 2 -and $rows[0].Tag.Selected -and -not $rows[1].Tag.Selected -and $rows[1].SatinIdleColor.ToArgb() -eq $script:ColorRow.ToArgb())
-            Assert-Material "$scale $script:Locale heading identity" ($heading -is [LenovoSatinGroupHeading] -and -not $heading.TabStop -and $heading.Text -eq (Get-LocalizedString -Key 'Preferences.Export') -and $heading.ForeColor.ToArgb() -eq [LenovoSatinGroupHeading]::DisplayInk.ToArgb())
+            Assert-Material "$scale $script:Locale heading identity" ($heading -is [LenovoSatinGroupHeading] -and -not $heading.TabStop -and $heading.Text -eq (Get-LocalizedString -Key 'Preferences.Export').ToUpperInvariant() -and $heading.ForeColor.ToArgb() -eq [LenovoSatinGroupHeading]::DisplayInk.ToArgb())
             $bmp=Get-PaintSample $heading $scale
             try{Assert-Material "$scale $script:Locale group head material" ($bmp.GetPixel([int]($heading.Width/2),1).R -gt $bmp.GetPixel([int]($heading.Width/2),$heading.Height-2).R)}finally{$bmp.Dispose()}
             Assert-Material "$scale $script:Locale group end ownership" (-not $first.SecondaryGroupEnd -and $last.SecondaryGroupEnd -and $last.Height -eq [int](52*$scale))
