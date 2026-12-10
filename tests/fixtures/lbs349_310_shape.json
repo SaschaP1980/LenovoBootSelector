@@ -1,0 +1,175 @@
+{
+  "source": "https://github.com/SaschaP1980/LenovoBootSelector/issues/310#issuecomment-7584882813",
+  "originalCharacters": 60315,
+  "originalUtf8Bytes": 60355,
+  "sourceUpdatedUtc": "2026-12-09T23:27:54Z",
+  "headings": [
+    "### Chat origin",
+    "### Explicit Work-Path decision / exception",
+    "### Benchmark configuration",
+    "### Allowed release-ready diff",
+    "### Validation plan",
+    "### Measurement ledger",
+    "### Counters",
+    "### Minimal assembly / implementation phase",
+    "### Historical v2.0.5.0 Candidate and release evidence",
+    "### Candidate Entry — PASS",
+    "### Release",
+    "### Final Release Verification",
+    "### Performance result",
+    "### Checkpoint 1/? — 2026-12-09T19:30:22Z",
+    "### Checkpoint 2/? — 2026-12-09T19:35:40Z",
+    "### Checkpoint 3/? — 2026-12-09T19:43:15.510Z",
+    "### Checkpoint 4/5 — deterministic generated files and owner-test qualification",
+    "### Checkpoints 6–8 — role-specific and editor integration qualification",
+    "### Checkpoint 9 — release-ready tree",
+    "### Checkpoint 10 — Development Completion attempt 1 failed; fixture remediation",
+    "### Checkpoint 11 — corrected native GREEN and second freeze",
+    "### Evidence audit",
+    "### Plan-conformance assessment",
+    "### Corrective v2.0.6.0 phase — owner authorized",
+    "### Corrective checkpoint 12 — test-only native RED",
+    "### Corrective checkpoint 13 — valid RED and first product checkpoint",
+    "### Corrective checkpoint 14 — native qualification",
+    "### Corrective checkpoint 15 — native GREEN and deterministic artifacts",
+    "### Corrective checkpoint 16 — final scope and requested Development Completion",
+    "### Corrective checkpoint 17 — final integration legacy expectation",
+    "### Corrective checkpoint 18 — row GREEN and final corrected freeze",
+    "### Corrective v2.0.6.0 — controlled handoff recovery"
+  ],
+  "sectionLengths": [
+    {
+      "heading": "header",
+      "characters": 589
+    },
+    {
+      "heading": "### Chat origin",
+      "characters": 310
+    },
+    {
+      "heading": "### Explicit Work-Path decision / exception",
+      "characters": 288
+    },
+    {
+      "heading": "### Benchmark configuration",
+      "characters": 258
+    },
+    {
+      "heading": "### Allowed release-ready diff",
+      "characters": 1011
+    },
+    {
+      "heading": "### Validation plan",
+      "characters": 923
+    },
+    {
+      "heading": "### Measurement ledger",
+      "characters": 872
+    },
+    {
+      "heading": "### Counters",
+      "characters": 117
+    },
+    {
+      "heading": "### Minimal assembly / implementation phase",
+      "characters": 623
+    },
+    {
+      "heading": "### Historical v2.0.5.0 Candidate and release evidence",
+      "characters": 14818
+    },
+    {
+      "heading": "### Candidate Entry — PASS",
+      "characters": 6562
+    },
+    {
+      "heading": "### Release",
+      "characters": 27
+    },
+    {
+      "heading": "### Final Release Verification",
+      "characters": 42
+    },
+    {
+      "heading": "### Performance result",
+      "characters": 40
+    },
+    {
+      "heading": "### Checkpoint 1/? — 2026-12-09T19:30:22Z",
+      "characters": 1453
+    },
+    {
+      "heading": "### Checkpoint 2/? — 2026-12-09T19:35:40Z",
+      "characters": 1842
+    },
+    {
+      "heading": "### Checkpoint 3/? — 2026-12-09T19:43:15.510Z",
+      "characters": 1358
+    },
+    {
+      "heading": "### Checkpoint 4/5 — deterministic generated files and owner-test qualification",
+      "characters": 1474
+    },
+    {
+      "heading": "### Checkpoints 6–8 — role-specific and editor integration qualification",
+      "characters": 2075
+    },
+    {
+      "heading": "### Checkpoint 9 — release-ready tree",
+      "characters": 2165
+    },
+    {
+      "heading": "### Checkpoint 10 — Development Completion attempt 1 failed; fixture remediation",
+      "characters": 1459
+    },
+    {
+      "heading": "### Checkpoint 11 — corrected native GREEN and second freeze",
+      "characters": 927
+    },
+    {
+      "heading": "### Evidence audit",
+      "characters": 334
+    },
+    {
+      "heading": "### Plan-conformance assessment",
+      "characters": 2584
+    },
+    {
+      "heading": "### Corrective v2.0.6.0 phase — owner authorized",
+      "characters": 1463
+    },
+    {
+      "heading": "### Corrective checkpoint 12 — test-only native RED",
+      "characters": 590
+    },
+    {
+      "heading": "### Corrective checkpoint 13 — valid RED and first product checkpoint",
+      "characters": 2065
+    },
+    {
+      "heading": "### Corrective checkpoint 14 — native qualification",
+      "characters": 898
+    },
+    {
+      "heading": "### Corrective checkpoint 15 — native GREEN and deterministic artifacts",
+      "characters": 1510
+    },
+    {
+      "heading": "### Corrective checkpoint 16 — final scope and requested Development Completion",
+      "characters": 3770
+    },
+    {
+      "heading": "### Corrective checkpoint 17 — final integration legacy expectation",
+      "characters": 1294
+    },
+    {
+      "heading": "### Corrective checkpoint 18 — row GREEN and final corrected freeze",
+      "characters": 4896
+    },
+    {
+      "heading": "### Corrective v2.0.6.0 — controlled handoff recovery",
+      "characters": 1678
+    }
+  ],
+  "sanitization": "Only structural headings, section lengths and counts captured; actual text, machine states, IDs, SHA values, authorizations and timestamps other than source provenance excluded. Tests substitute synthetic exact-size content and synthetic intent/state."
+}

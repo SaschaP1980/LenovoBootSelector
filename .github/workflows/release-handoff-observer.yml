@@ -8,7 +8,7 @@ on:
         type: string
 permissions: {}
 concurrency:
-  group: lbs-trusted-release-observation
+  group: lbs-trusted-candidate-entry
   cancel-in-progress: false
 jobs:
   observe:

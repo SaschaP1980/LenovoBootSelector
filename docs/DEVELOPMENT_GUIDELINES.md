@@ -279,7 +279,7 @@ A fresh agent should be able to read the Issue and latest work-branch checkpoint
 
 This mechanism applies **only** to development that already uses a durable `work/LBS-<github-issue-number>` branch. Major/Minor work and explicitly escalated Patch/Hotfix work use it; the normal branchless Patch/Hotfix fast path does not.
 
-Maintain exactly **one rolling recovery comment** in the active GitHub Issue. Prefer the implementation-start comment and update that same comment in place. Do not create a new heartbeat comment every interval.
+Maintain exactly **one bounded active rolling recovery comment** in the GitHub Issue. Keep the implementation-start comment ID; use the shared archive-first writer and owner update command in [GitHub How-To](GITHUB_HOWTO.md#work-path-rolling-recovery-comment). Typed archive segments and proposal comments are not additional active ledgers. Current recovery facts remain in the active body; exact prior revisions remain in the verified archive chain.
 
 Use [`docs/templates/WORK_PATH_ROLLING_COMMENT.md`](templates/WORK_PATH_ROLLING_COMMENT.md) as the canonical default layout: a compact recovery-state header, explicit intended diff and validation plan, benchmark configuration with provenance, one cumulative measurement ledger, counters, phase-specific evidence including exact validator totals, final release verification, performance result, explicit Evidence audit, and plan-conformance assessment. Historical Issue comments are evidence, not normative templates; the tracked template and current process documents define the standard.
 
@@ -287,7 +287,7 @@ The layout is part of the recovery standard, not merely presentation. Preserve t
 
 #### Canonical in-place section updates
 
-Treat the rolling comment as a mutable canonical ledger, not an append-only transcript.
+Treat the rolling comment as the mutable active ledger, not an append-only transcript. Its linked archive is cumulative. Do not discard prior evidence when compacting the active body.
 
 - Keep exactly one unnumbered block for each singleton lifecycle section defined by the template, including `Candidate Entry`, `Release`, `Final Release Verification`, `Performance result`, and `Plan-conformance assessment`.
 - Update a singleton block **in place** as its state changes. For example, when Candidate Entry moves from `BLOCKED` to `PASS`, replace the existing Candidate Entry state/details; do not append a second Candidate Entry block and leave the stale `BLOCKED` block behind.
@@ -296,16 +296,16 @@ Treat the rolling comment as a mutable canonical ledger, not an append-only tran
 - Preserve prior **attempt evidence**, corrections, and failure classifications, but consolidate the current state of the same attempt/phase rather than preserving stale intermediate status text.
 - At terminal completion, no completed phase may still say `pending`, `in progress`, or `not started`. The recovery-state header must also reflect terminal branch state truthfully, including deleted Work/Candidate/Release refs where applicable.
 - Populate every applicable final-verification field from authoritative GitHub evidence, including PR number, merge timestamp, final `main`, source tag/commit, artifact hashes/sizes, status totals, reproducibility/integrity, and branch cleanup. Do not omit a template field merely because the same fact appears elsewhere in the comment.
-- Before closing the Issue, perform one final structural and evidence audit over the complete rolling comment: singleton headings occur once, numbered attempts are unique by number, all documented failures, errors and environment/tool limitations have an actual observed tool output or GitHub Actions run/job/log reference, exact validator counts remain recorded (or unavailable with reason), no stale terminal-state contradictions remain, and the header/measurement ledger/final verification agree on the final facts. Correct or explicitly qualify any inherited unsupported claims; never turn a hypothetical infrastructure failure into an observed finding.
+- Before closing the Issue, perform one final structural and evidence audit over the active rolling comment and verified archive history: singleton headings occur once, numbered attempts are unique by number, all documented failures, errors and environment/tool limitations have an actual observed tool output or GitHub Actions run/job/log reference, exact validator counts remain recorded (or unavailable with reason), no stale terminal-state contradictions remain, and the header/measurement ledger/final verification agree on the final facts. Correct or explicitly qualify any inherited unsupported claims; never turn a hypothetical infrastructure failure into an observed finding.
 
 These rules govern **ledger maintenance**, not deployment semantics. A malformed or duplicated rolling-comment section does not retroactively invalidate a machine-verified GREEN deployment, but it is a Development Guideline conformance defect and must be corrected before Issue closure when still possible.
 
 The rolling comment and a product checkpoint have different responsibilities:
 
 - a **product checkpoint** is a coherent recoverable source state on `work/LBS-<github-issue-number>` and may include focused validation;
-- the **rolling recovery comment** is the **canonical cumulative Build & Release ledger** for the complete Work-Path lifecycle: implementation, Development Completion, Candidate correction, Release, recovery, timing, and retrospective evidence.
+- the **active rolling recovery comment and verified archive chain** are the **canonical cumulative Build & Release ledger** for the complete Work-Path lifecycle: implementation, Development Completion, Candidate correction, Release, recovery, timing, and retrospective evidence.
 
-The rolling comment must remain sufficient for a fresh session to continue without reconstructing prior chat. It is not private chain-of-thought. Keep concise but complete durable facts such as:
+The active rolling comment and verified archive chain must remain sufficient for a fresh session to continue without reconstructing prior chat. It is not private chain-of-thought. Keep concise but complete durable facts such as:
 
 - base `main`, current work head and last product checkpoint SHA;
 - target version, release profile and development-path reason;
@@ -325,7 +325,7 @@ The rolling comment must remain sufficient for a fresh session to continue witho
 While the interactive agent is actively working on a Work-Path task, cadence is **time-based, not event-based**.
 
 - With `Agent-State: ACTIVE`, the rolling comment's `Last heartbeat` must not become more than approximately **3 minutes old**.
-- Every update is cumulative: retain prior Build & Release evidence and add/refresh the newest recovery-relevant information.
+- Every update is cumulative across the active body and verified archive chain: retain prior Build & Release evidence and add/refresh the newest bounded recovery-relevant information.
 - A finding, decision, failed experiment, checkpoint or gate result is the preferred heartbeat payload.
 - If no new recovery-relevant information exists when the interval expires, update the same comment with a minimal truthful liveness statement; do not create a Git commit merely for the timer.
 - Update immediately before a potentially long/high-risk tool sequence when the next action matters for recovery.
@@ -353,7 +353,7 @@ On recovery, re-read current `main`, the Issue including the rolling recovery co
 
 #### Timing ledger
 
-The rolling comment must preserve both raw wall-clock history and normalized process timing. Keep these categories separate when they occur:
+The active ledger and verified archive chain must preserve both raw wall-clock history and normalized process timing. Keep these categories separate when they occur:
 
 - active implementation time;
 - checkpoint/orchestration overhead;

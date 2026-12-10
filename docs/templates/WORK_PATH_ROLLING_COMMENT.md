@@ -1,10 +1,10 @@
 # Work-Path Rolling Build & Release Recovery Comment Template
 
-Use this template as the default structure for the **single cumulative GitHub Issue comment** maintained during Lenovo Boot Selector Work-Path development.
+Use this template as the default structure for the **single bounded active GitHub Issue comment** with verified linked archive history maintained during Lenovo Boot Selector Work-Path development.
 
 For new work, `LBS-<github-issue-number>` uses the GitHub Issue number directly. Example: Issue `#90` -> `LBS-90` -> `work/LBS-90`.
 
-Do not create a new comment for each heartbeat or phase. Update the same comment in place and retain previous evidence. Singleton lifecycle sections (`Chat origin`, `Benchmark configuration`, `Candidate Entry`, `Release`, `Final Release Verification`, `Performance result`, `Evidence audit`, `Plan-conformance assessment`) occur exactly once and are updated in place; numbered attempt sections occur once per actual attempt/revision. Replace placeholders only with verified facts; do not invent unavailable values. Detailed validator totals and error evidence must survive the terminal update; do not shorten them to generic PASS claims.
+Never create a second active ledger for a heartbeat or phase. Update the same active comment via the shared archive-first writer; typed archive segments and owner proposal comments preserve history and do not count as active ledgers. Singleton lifecycle sections (`Chat origin`, `Benchmark configuration`, `Candidate Entry`, `Release`, `Final Release Verification`, `Performance result`, `Evidence audit`, `Plan-conformance assessment`) occur exactly once and are updated in place; numbered attempt sections occur once per actual attempt/revision. Replace placeholders only with verified facts; do not invent unavailable values. Detailed validator totals and error evidence must survive the terminal update; do not shorten them to generic PASS claims.
 
 For every Issue-bearing Work-Path conversation, create a new **searchable Work-Chat-ID** after the GitHub Issue number is known and before substantive Issue work. Use `LBS<issue-number>CHAT<12 uppercase random hexadecimal characters>` (for example, generated using six securely random bytes), with no whitespace or punctuation inside the marker. Generate a fresh identifier for each execution chat, not for each heartbeat or Issue update. Emit the **literal ID verbatim in a normal, user-visible assistant chat message** (not only in a tool call, repository file, or Issue comment), then copy that same ID into the single rolling Issue comment. This is a search marker, **not** ChatGPT's internal conversation ID, a chat URL, a GitHub Issue author identity, or proof of conversation ownership. Never derive or assert any inaccessible ChatGPT conversation ID. Do not publish the private chat URL as a substitute.
 
@@ -45,6 +45,10 @@ ChatGPT search may find messages containing this marker, but indexing/availabili
 - Thinking/reasoning effort: <Medium | High | other | unknown>; evidence: <user-reported | independently exposed in runtime | unknown>. Never infer effort from speed, response appearance, model identity, or prior chats. The assistant normally cannot read this UI setting.
 - Workload signature: <release level, version-only versus functional diff, work-path versus fast-path, expected exact file scope, mandatory hosted gates>; deviations: <facts>.
 - Benchmark comparison conditions: <comparable inputs/gate policy | differences and confounders>; never attribute changes in wall time to reasoning effort alone without controlled evidence.
+
+### Active recovery facts
+
+<Bounded current scope, checkpoint, unresolved findings, exact evidence, and next action; keep this section within 4,000 UTF-8 bytes.>
 
 ### Allowed release-ready diff
 
@@ -250,6 +254,12 @@ Before Issue closure, perform the explicit Evidence audit and structural consist
 ~~~
 
 
+## Bounded active ledger and archive protocol (LBS-349)
+
+Keep the original active comment ID and owner. Measure UTF-8 bytes: soft threshold 40,000; hard limit 65,536. Keep a compact current recovery projection, not an ever-growing transcript. Preserve the existing `LBS_LEDGER_ARCHIVE` machine block unchanged in owner proposals; the shared writer alone advances its verified head. Historical exact UTF-8 bodies are base64-encoded in typed same-Issue segments of at most 28,000 payload bytes, with SHA-256 integrity, source revision provenance, sequence and predecessor links. A logical archived revision is limited to 2 MiB. Over-limit unsupported input fails closed; no truncation of historical bodies. Oversized rendered machine state is represented by a verified archive envelope while the current intent and recovery facts remain active.
+
+Use the owner update contract and CLI in [GitHub How-To](../GITHUB_HOWTO.md#work-path-rolling-recovery-comment). Manual proposals retain bounded active recovery facts and leave headroom for archive metadata. The archive is verified before active PATCH; source digest and updated timestamp are reread, followed by exact active readback. Never directly edit the active comment concurrently with hosted writers or modify historical archive segments. A missing ancestor, corrupt segment, stale source or uncertain mutation requires reconciliation, not blind retry. Audit orphan segments without deleting them. GitHub REST is not atomic compare-and-swap; independent readback is mandatory, not a claim of atomicity. For initial authority installation only, follow the currently installed main contract.
+
 ## Automated Candidate Entry contract (LBS-322)
 
 For the normal installed Work-Path route, add exactly one single-line `LBS_RELEASE_INTENT=<JSON object>` to this owner-authored canonical comment before exposing the tree-identical final request SHA. The request commit has both the existing Development Completion trailer and exactly one `Release-Intent-Comment: <id>` trailer. Explicit owner publication authorization and evidence references are prerequisites.
@@ -278,4 +288,4 @@ LBS_HANDOFF_STATE={"schemaVersion":1,"candidateSha":null,"runId":null,"runAttemp
 <!-- LBS-CANDIDATE-ENTRY-END -->
 ~~~
 
-The trusted adapter independently reads back its PASS block before Candidate ref creation. Do not manually mutate the machine-owned state during hosted reconciliation. Missing permission, ambiguous dispatch, stale tree, oversized ledger, missing summary or conflicting ref blocks; no second Candidate or blind dispatch retry is authorized. The directly dependent trusted observer records separate Candidate, source release and Worker evidence from exact existing runs, with a bounded observation deadline and no publication writes. The owner-only recovery observer can reconcile the exact existing run if needed. Completed hosted release state does not close an Issue that still requires owner acceptance.
+The trusted adapter independently reads back its PASS block before Candidate ref creation. Do not manually mutate the machine-owned state during hosted reconciliation. Missing permission, ambiguous dispatch, stale tree, unrecoverable archive/capacity failure, missing summary or conflicting ref blocks; no second Candidate or blind dispatch retry is authorized. The directly dependent trusted observer records separate Candidate, source release and Worker evidence from exact existing runs, with a bounded observation deadline and no publication writes. The owner-only recovery observer can reconcile the exact existing run if needed. Completed hosted release state does not close an Issue that still requires owner acceptance.

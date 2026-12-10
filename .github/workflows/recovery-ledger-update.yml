@@ -1,0 +1,30 @@
+name: Owner recovery ledger update
+on:
+  issue_comment:
+    types: [created]
+permissions: {}
+jobs:
+  update:
+    if: >-
+      github.repository == 'SaschaP1980/LenovoBootSelector' &&
+      github.actor_id == '75809108' &&
+      github.event.comment.author_association == 'OWNER' &&
+      !github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, 'LBS_LEDGER_UPDATE_V1')
+    concurrency:
+      group: lbs-trusted-candidate-entry
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate exact owner proposal and archive before ledger update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B tools/recovery_ledger_cli.py --owner-update-event "$GITHUB_EVENT_PATH"
