@@ -163,6 +163,11 @@ $refinement310Probe = Join-Path $root 'tests\Test-LBS310-Refinements.ps1'
 & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File $refinement310Probe
 if ($LASTEXITCODE -ne 0) { throw 'LBS-310 final native focus refinement regression failed' }
 
+# LBS-355: installed UI-thread modality observer and actual native cues.
+$input355Probe = Join-Path $root 'tests\Test-LBS355-InputModality.ps1'
+& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File $input355Probe
+if ($LASTEXITCODE -ne 0) { throw 'LBS-355 native input modality regression failed' }
+
 # LBS-345: secondary row and passive settings-group material.
 $secondary345Probe = Join-Path $root 'tests\Test-LBS345-SecondarySatin.ps1'
 & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File $secondary345Probe
@@ -178,6 +183,9 @@ foreach ($preferencesProbe in @('Test-LBS180-PortablePreferences.ps1','Test-LBS1
     & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File (Join-Path $root ('tests\'+$preferencesProbe))
     if ($LASTEXITCODE -ne 0) { throw "LBS-180 native preference suite failed: $preferencesProbe" }
 }
+# LBS-355: isolate message-filter and real modal fixtures from the legacy scene UI process.
+& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File (Join-Path $root 'tests\Test-LBS286-SceneUi.ps1') -Lbs355Only
+if ($LASTEXITCODE -ne 0) { throw 'LBS-355 native editor/owner modality suite failed' }
 # LBS-286: separate local scene library, view settings and actual WinForms consumers.
 foreach ($sceneProbe in @('Test-LBS286-MainViewPreferences.ps1','Test-LBS286-SceneLibrary.ps1','Test-LBS286-SceneUi.ps1','Test-LBS286-SceneReservation.ps1')) {
     & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File (Join-Path $root ('tests\'+$sceneProbe))

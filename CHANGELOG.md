@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.10.0 - Unify pointer and keyboard focus visibility (LBS-355)
+
+- Use a transient application-local input modality owner to suppress keyboard-only Adaptive Satin adornments during pointer interaction and restore them on the first keyboard input without moving native focus.
+- Preserve the clicked or dragged boot target's logical GUID for immediate keyboard navigation and reordering; retain existing hover, selection, text editing, modal ownership, Undo and safe action admission.
+- Qualify real native input, composed drag/drop handling, scene editor and owner transitions, and Adaptive Satin raster families in the permanent Windows gate. Preserve High Contrast and native OS accessibility exceptions.
+
 ## v2.0.9.0 - Preserve bounded release recovery ledgers (LBS-349)
 
 - Preserve exact prior Issue ledger revisions in verified linked archival segments, retaining one owner-authored active comment and bounded current recovery facts.

@@ -199,6 +199,10 @@ jobs:
               manageUndo = Get-TestTotal $logText '^LBS179 UNDO TOTAL\s+(\d+)/(\d+)\s*$'
               manageReset = Get-TestTotal $logText '^LBS181 RESET TOTAL\s+(\d+)/(\d+)\s*$'
               manageKeyboard = Get-TestTotal $logText '^LBS178 KEYBOARD TOTAL\s+(\d+)/(\d+)\s*$'
+              inputModality = Get-TestTotal $logText '^LBS355 INPUT MODALITY TOTAL\s+(\d+)/(\d+)\s*$'
+              adaptiveModality = Get-TestTotal $logText '^LBS355 ADAPTIVE MODALITY TOTAL\s+(\d+)/(\d+)\s*$'
+              ownerModality = Get-TestTotal $logText '^LBS355 OWNER MODALITY TOTAL\s+(\d+)/(\d+)\s*$'
+              editorModality = Get-TestTotal $logText '^LBS355 EDITOR MODALITY TOTAL\s+(\d+)/(\d+)\s*$'
               manageMixedFocus = Get-TestTotal $logText '^LBS262 MIXED FOCUS TOTAL\s+(\d+)/(\d+)\s*$'
               manageEntryFocus = Get-TestTotal $logText '^LBS262 ENTRY FOCUS TOTAL\s+(\d+)/(\d+)\s*$'
               manageEditCue = Get-TestTotal $logText '^LBS265 EDIT CUE TOTAL\s+(\d+)/(\d+)\s*$'
@@ -259,6 +263,10 @@ jobs:
               'manageUndo',
               'manageReset',
               'manageKeyboard',
+              'inputModality',
+              'adaptiveModality',
+              'ownerModality',
+              'editorModality',
               'manageMixedFocus',
               'manageEntryFocus',
               'manageEditCue',
@@ -325,6 +333,10 @@ jobs:
               $totals.manageUndo.passed +
               $totals.manageReset.passed +
               $totals.manageKeyboard.passed +
+              $totals.inputModality.passed +
+              $totals.adaptiveModality.passed +
+              $totals.ownerModality.passed +
+              $totals.editorModality.passed +
               $totals.manageMixedFocus.passed +
               $totals.manageEntryFocus.passed +
               $totals.manageEditCue.passed +
@@ -382,6 +394,10 @@ jobs:
               $totals.manageUndo.expected +
               $totals.manageReset.expected +
               $totals.manageKeyboard.expected +
+              $totals.inputModality.expected +
+              $totals.adaptiveModality.expected +
+              $totals.ownerModality.expected +
+              $totals.editorModality.expected +
               $totals.manageMixedFocus.expected +
               $totals.manageEntryFocus.expected +
               $totals.manageEditCue.expected +

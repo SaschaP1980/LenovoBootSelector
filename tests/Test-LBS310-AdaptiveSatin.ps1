@@ -53,6 +53,7 @@ using System;
 using System.Runtime.InteropServices;
 public static class Lbs310UiState {
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd,int msg,IntPtr wp,IntPtr lp);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,int msg,IntPtr wp,IntPtr lp);
 }
 '@
 function Set-FocusCueState($Form,[bool]$Visible){
@@ -93,6 +94,7 @@ function Count-Zone($Mask,[double]$X0,[double]$X1,[double]$Y0,[double]$Y1,$Contr
     }
     return $count
 }
+$script:modalityChecks=0
 $savedCursor=[Windows.Forms.Cursor]::Position
 try{
     $silver=[Drawing.Color]::FromArgb(228,230,233)
@@ -180,6 +182,26 @@ try{
                             }
                             Write-Host "LBS310 ADAPTIVE RASTER valid=true scale=$scale kind=$kind total=$($mask.Count) top=$top bottom=$bottom corners=$tl,$tr,$bl,$br sides=$left,$right tight=$tight trackFit=$trackFit bounds=$minX,$minY,$maxX,$maxY"
                             Assert-Focus "Adaptive $scale $kind geometry" $pass
+                            # LBS-355: same actual paint owner, same real focus
+                            # and bounds, switch input method without moving it.
+                            [LenovoFocusInk]::InstallInputModality()
+                            try {
+                                [LenovoFocusInk]::NotePointerInput()
+                                $pointer=Get-FocusRaster $c $true
+                                try {
+                                    $pointerMask=Get-AdaptiveMask $pointer $focused
+                                    if($pointerMask.Count -lt 4 -or [LenovoFocusInk]::KeyboardCueVisible($true)){throw "LBS355 $kind pointer suppression failed at $scale"}
+                                    if(-not [Lbs310UiState]::PostMessage($c.Handle,0x100,[IntPtr]0x7B,[IntPtr]0)){throw 'Cannot post input method test key'}
+                                    [Windows.Forms.Application]::DoEvents()
+                                    $restored=Get-FocusRaster $c $true
+                                    try{
+                                        $restoredMask=Get-AdaptiveMask $pointer $restored
+                                        if($restoredMask.Count -lt 4 -or -not [LenovoFocusInk]::KeyboardCueVisible($false)){throw "LBS355 $kind first key failed at $scale"}
+                                        $script:modalityChecks++
+                                        Write-Host "PASS LBS355 $kind actual modality raster at $scale"
+                                    }finally{$restored.Dispose()}
+                                }finally{$pointer.Dispose()}
+                            }finally{[LenovoFocusInk]::RemoveInputModality()}
                         }finally{$focused.Dispose()}
                     }finally{$idle.Dispose()}
                 }finally{$form.Hide();$form.Controls.Remove($c);$c.Dispose()}
@@ -190,3 +212,6 @@ try{
 if($script:checks -ne 19){throw "Unexpected Adaptive Satin count $script:checks"}
 Write-Host "LBS310 ADAPTIVE TOTAL $($script:checks-$failures.Count)/19"
 if($failures.Count){throw "LBS310 Adaptive Satin regression: $($failures -join '; ')"}
+
+Write-Host "LBS355 ADAPTIVE MODALITY TOTAL $script:modalityChecks/16"
+if($script:modalityChecks -ne 16){throw 'Unexpected LBS355 Adaptive modality count'}
