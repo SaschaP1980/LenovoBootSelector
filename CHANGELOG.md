@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.7.0 - Refine secondary Premium Satin surfaces (LBS-345)
+
+- Extend restrained idle Satin material to Classic Boot Targets, Manage Entries and the default-target picker while preserving semantic row states, type markers and the existing Adaptive Satin focus contract.
+- Refine settings group headings and contours and the Manage action bar without changing row dimensions, control hierarchy, actions, localization or native fallback behavior.
+- Add scoped native material assertions and matched secondary-fixture performance measurements. Physical owner acceptance remains separate.
+
 ## v2.0.6.0 - Refine keyboard focus with Adaptive Satin (LBS-310)
 
 - Use a single Satin Silver focus ink and control-shaped indicators: circular glyphs, switch capsules, curved tab edges, row corners, framed actions and selectors, text-field underlines and inline brackets.
