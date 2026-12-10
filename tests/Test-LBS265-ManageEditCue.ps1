@@ -97,7 +97,12 @@ function Get-ArrowPaint($Row) {
 }
 function Test-Cue($Row,[bool]$Up,[bool]$Down) {
     $paint=Get-ArrowPaint $Row
-    return ($Row.Focused -and $Row.ManageEditCueActive -and $Row.ManageMoveUp -eq $Up -and $Row.ManageMoveDown -eq $Down -and $paint.Up -eq $Up -and $paint.Down -eq $Down)
+    $pass=($Row.Focused -and $Row.ManageEditCueActive -and $Row.ManageMoveUp -eq $Up -and $Row.ManageMoveDown -eq $Down -and $paint.Up -eq $Up -and $paint.Down -eq $Down)
+    if(-not $pass){
+        $visible=if('LenovoFocusInk' -as [type]){[LenovoFocusInk]::VisibleClientBounds($Row)}else{$Row.ClientRectangle}
+        Write-Host "LBS265 CUE DIAGNOSTIC focused=$($Row.Focused) active=$($Row.ManageEditCueActive) expected=$Up/$Down direction=$($Row.ManageMoveUp)/$($Row.ManageMoveDown) paint=$($paint.Up)/$($paint.Down) bounds=$($Row.Bounds) visible=$visible"
+    }
+    return $pass
 }
 function Test-IdleCue($Row) {
     $paint=Get-ArrowPaint $Row
