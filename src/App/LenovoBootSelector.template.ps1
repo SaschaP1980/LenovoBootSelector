@@ -217,7 +217,7 @@ public static class LenovoLocaleFlags
 // LBS-270: action hover is independent of status, selection and operation ink.
 // LBS-338: bounded, opaque satin material. The caller owns semantic state,
 // geometry, hit testing and paint order. Every brush is owned by its caller.
-public enum LenovoSatinRole { Card, Tab, Action, Chrome }
+public enum LenovoSatinRole { Card, Tab, Action, Chrome, SecondaryRow, GroupHeading }
 
 public static class LenovoSatinMaterial
 {
@@ -232,6 +232,8 @@ public static class LenovoSatinMaterial
             return new SolidBrush(surface);
         int lift=role==LenovoSatinRole.Card?22:role==LenovoSatinRole.Action?18:role==LenovoSatinRole.Tab?14:14;
         float depth=role==LenovoSatinRole.Card?0.24f:role==LenovoSatinRole.Action?0.88f:role==LenovoSatinRole.Tab?0.82f:0.10f;
+        if (role==LenovoSatinRole.SecondaryRow) { lift=10; depth=0.30f; }
+        else if (role==LenovoSatinRole.GroupHeading) { lift=10; depth=0.88f; }
         var brush=new LinearGradientBrush(bounds,Lift(surface,lift),surface,LinearGradientMode.Vertical);
         try {
             var blend=new ColorBlend(4);
@@ -266,6 +268,44 @@ public static class LenovoSatinMaterial
             g.FillRectangle(ink,bounds.Left+inset+2,bounds.Top+inset,bounds.Width-2*inset-4,1);
     }
 
+    // The independently compiled entry-row owner binds this typed painter once.
+    // The semantic base color and the focus/drag/input owners remain unchanged.
+    public static Action<Graphics,Rectangle,Color> SecondaryRowPainter { get { return PaintSecondaryRow; } }
+
+    private static void PaintSecondaryRow(Graphics g, Rectangle bounds, Color surface)
+    {
+        bool hc=SystemInformation.HighContrast;
+        using (Brush fill=CreateSurfaceBrush(bounds,surface,LenovoSatinRole.SecondaryRow,hc))
+            g.FillRectangle(fill,bounds);
+        if (!hc && bounds.Width>2 && bounds.Height>2)
+            using (Brush edge=new SolidBrush(Lift(surface,16)))
+                g.FillRectangle(edge,bounds.Left,bounds.Top,bounds.Width,1);
+    }
+
+    // The operation group ends use only a visual bottom-corner mask. The
+    // native rectangle remains the hit/focus/keyboard owner for every state.
+    public static void PaintGroupEnd(Graphics g, Rectangle b, Color surface, Color backdrop)
+    {
+        g.Clear(backdrop);
+        if (b.Width<4 || b.Height<4) { g.Clear(surface); return; }
+        int radius=Math.Max(1,Math.Min(Math.Min(b.Width/2,b.Height/2),(int)Math.Round(4f*g.DpiX/96f)));
+        int d=2*radius;
+        var saved=g.Save();
+        try {
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            using (var path=new GraphicsPath())
+            using (var fill=new SolidBrush(surface)) {
+                path.AddLine(b.Left,b.Top,b.Right,b.Top);
+                path.AddLine(b.Right,b.Top,b.Right,b.Bottom-radius);
+                path.AddArc(b.Right-d,b.Bottom-d,d,d,0,90);
+                path.AddArc(b.Left,b.Bottom-d,d,d,90,90);
+                path.AddLine(b.Left,b.Bottom-radius,b.Left,b.Top);
+                path.CloseFigure();
+                g.FillPath(fill,path);
+            }
+        } finally { g.Restore(saved); }
+    }
+
     public static Color RaisedNeutral(Color surface) { return Lift(surface,5); }
 }
 
@@ -296,6 +336,68 @@ public class LenovoSatinSurfacePanel : Panel
 public sealed class LenovoSatinChromePanel : LenovoSatinSurfacePanel
 {
     public LenovoSatinChromePanel() : base(LenovoSatinRole.Chrome) { }
+}
+
+// A passive native label, not a new focus or action target. Only the heading
+// background receives rounded top corners; the existing hit/layout rectangles
+// and child-control ownership of the settings rows are untouched.
+public sealed class LenovoSatinGroupHeading : Label
+{
+    public static readonly Color DisplayInk=Color.FromArgb(255,118,109);
+    private static readonly Color Surface=Color.FromArgb(37,37,37);
+    private Color fallbackInk=Color.FromArgb(184,184,184);
+    private int textInset=8;
+    public bool PaintSurface { get; set; }
+    public Color FallbackInk {
+        get { return fallbackInk; }
+        set { fallbackInk=value; ApplyPalette(); }
+    }
+    public int TextInset {
+        get { return textInset; }
+        set { textInset=Math.Max(0,value); ApplyPalette(); }
+    }
+    public LenovoSatinGroupHeading()
+    {
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        BackColor=Color.Transparent;
+        TabStop=false;
+        PaintSurface=true;
+        ApplyPalette();
+    }
+    private void ApplyPalette()
+    {
+        bool hc=SystemInformation.HighContrast;
+        ForeColor=hc?fallbackInk:DisplayInk;
+        Padding=new Padding(hc?0:textInset,0,0,0);
+    }
+    protected override void OnSystemColorsChanged(EventArgs e)
+    {
+        base.OnSystemColorsChanged(e);
+        ApplyPalette();
+        Invalidate();
+    }
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        base.OnPaintBackground(e);
+        Rectangle b=ClientRectangle;
+        if (!PaintSurface || SystemInformation.HighContrast || b.Width<4 || b.Height<4) return;
+        int radius=Math.Max(1,Math.Min(Math.Min(b.Width/2,b.Height/2),(int)Math.Round(4f*e.Graphics.DpiX/96f)));
+        int d=2*radius;
+        var saved=e.Graphics.Save();
+        try {
+            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            using (var path=new GraphicsPath())
+            using (var fill=LenovoSatinMaterial.CreateSurfaceBrush(b,Surface,LenovoSatinRole.GroupHeading,false)) {
+                path.AddArc(b.Left,b.Top,d,d,180,90);
+                path.AddArc(b.Right-d,b.Top,d,d,270,90);
+                path.AddLine(b.Right,b.Top+radius,b.Right,b.Bottom);
+                path.AddLine(b.Right,b.Bottom,b.Left,b.Bottom);
+                path.AddLine(b.Left,b.Bottom,b.Left,b.Top+radius);
+                path.CloseFigure();
+                e.Graphics.FillPath(fill,path);
+            }
+        } finally { e.Graphics.Restore(saved); }
+    }
 }
 
 public static class LenovoInteractionPalette
@@ -2075,6 +2177,7 @@ public sealed class LenovoSettingsActionButton : Button
     public bool LanguageSelected { get { return ChoiceSelected; } set { ChoiceSelected = value; } }
     public bool Destructive { get; set; }
     public bool Separator { get; set; }
+    public bool SecondaryGroupEnd { get; set; }
     private bool hovering, pressed;
 
     public LenovoSettingsActionButton()
@@ -2120,7 +2223,9 @@ public sealed class LenovoSettingsActionButton : Button
         Color fg = hc ? (Enabled ? (LanguageSelected ? SystemColors.HighlightText : SystemColors.ControlText) : SystemColors.GrayText) :
             (!Enabled ? LenovoSettingsInk.Muted(false) : Destructive ? Color.FromArgb(239,86,78) : ForeColor);
         if (!hc && Enabled && hovering && !pressed) fg = LenovoInteractionPalette.Hover;
-        g.Clear(bg);
+        if (!hc && !language && SecondaryGroupEnd && Parent!=null && Parent.BackColor.A==255)
+            LenovoSatinMaterial.PaintGroupEnd(g,ClientRectangle,bg,Parent.BackColor);
+        else g.Clear(bg);
         if (!hc && Enabled && language && !LanguageSelected && !pressed && !hovering && !Focused)
             using (Brush satin=LenovoSatinMaterial.CreateSurfaceBrush(ClientRectangle,bg,LenovoSatinRole.Action,false))
                 g.FillRectangle(satin,ClientRectangle);

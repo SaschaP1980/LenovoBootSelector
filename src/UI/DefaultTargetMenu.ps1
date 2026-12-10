@@ -43,6 +43,7 @@ function Add-DefaultPickerRow {
     $subtitleText = if ($Entry) { [string]$Entry.Subtitle } else { Get-LocalizedString -Key 'Settings.DefaultPickerNoneHint' }
     $selected = (-not $script:DefaultTargetReadUncertain -and [string]$script:DefaultGuid -eq [string]$guid)
     $row = New-Object LenovoNormalBootKeyboardRow
+    $row.SatinIdleColor = $script:ColorRow
     $row.Name = 'DefaultPickerRow'
     $row.Tag = [pscustomobject]@{ Guid=$guid; Selected=$selected }
     $row.Location = [Drawing.Point]::new(0,$Y)
