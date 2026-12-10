@@ -1,10 +1,10 @@
 ﻿#requires -version 5.1
 # LBS-286: native production WinForms scene paths, isolated files and no hardware.
 param([switch]$Lbs327Only,[switch]$Lbs325Only,[switch]$Lbs337Only,
-      [switch]$Lbs338BenchmarkOnly,[switch]$Lbs310Only,[switch]$Lbs355Only,[string]$BenchmarkSourceRoot,
+      [switch]$Lbs338BenchmarkOnly,[switch]$Lbs310Only,[switch]$Lbs355Only,[switch]$Lbs304Only,[string]$BenchmarkSourceRoot,
       [ValidateRange(3,20)][int]$BenchmarkIterations=5)
 if($BenchmarkSourceRoot -and -not $Lbs338BenchmarkOnly){throw 'BenchmarkSourceRoot requires Lbs338BenchmarkOnly'}
-if($Lbs338BenchmarkOnly -and ($Lbs327Only -or $Lbs325Only -or $Lbs337Only -or $Lbs310Only -or $Lbs355Only)){throw 'Benchmark mode is independent of focused assertion modes'}
+if($Lbs338BenchmarkOnly -and ($Lbs327Only -or $Lbs325Only -or $Lbs337Only -or $Lbs310Only -or $Lbs355Only -or $Lbs304Only)){throw 'Benchmark mode is independent of focused assertion modes'}
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -494,7 +494,7 @@ function Invoke-Lbs325NavigationTests($Form,$Tabs) {
 }
 
 # LBS-327 owns a separately counted focused group inside the retained native UI
-# suite. The existing 238-assertion aggregate contract remains unchanged.
+# suite. The existing 386-assertion aggregate contract remains unchanged.
 function Invoke-Lbs327ResultTests {
     $oldLocale=$script:UiLocale;$oldEntries=$script:CurrentEntries;$oldAliases=$script:EntryAliases
     $oldCache=$script:SceneTargetPresentationCache
@@ -1157,6 +1157,170 @@ function Invoke-Lbs310EditorFocusTests($TargetGuid){
     if($checks -ne 16){throw 'Unexpected LBS310 editor total'}
 }
 
+# LBS-304: native production wheel, editor, saved cards and local draft ownership.
+function Invoke-Lbs304ColorTests($TargetGuid){
+    $start=$script:checks;$oldLocale=$script:UiLocale
+    $before=Get-SceneLibraryContext (Get-SceneLibraryPath)
+    try{
+        $area=[Drawing.Rectangle]::new(-2000,-100,2000,1100)
+        $size=[Drawing.Size]::new(300,354)
+        $owner=[Drawing.Rectangle]::new(-1000,0,390,722)
+        $trigger=[Drawing.Rectangle]::new(-984,178,358,28)
+        $preview=[Drawing.Rectangle]::new(-892,490,175,184)
+        $place=Get-SceneColorPickerPlacement $area $owner $trigger $preview $size 1
+        Assert-Ui ($place.Direction -eq -1 -and $area.Contains($place.Bounds) -and $place.Bounds.Right -lt $owner.Left -and $place.Bounds.Top -eq $trigger.Top) 'LBS304 negative-origin left placement'
+        $owner=[Drawing.Rectangle]::new(-1990,0,390,722)
+        $trigger=[Drawing.Rectangle]::new(-1974,178,358,28)
+        $place=Get-SceneColorPickerPlacement $area $owner $trigger $preview $size 1
+        Assert-Ui ($place.Direction -eq 1 -and $area.Contains($place.Bounds) -and $place.Bounds.Left -gt $owner.Right) 'LBS304 right fallback'
+        $area=[Drawing.Rectangle]::new(0,0,1600,2000)
+        $owner=[Drawing.Rectangle]::new(20,20,975,1805)
+        $trigger=[Drawing.Rectangle]::new(60,465,895,70)
+        $preview=[Drawing.Rectangle]::new(290,1245,438,460)
+        $place=Get-SceneColorPickerPlacement $area $owner $trigger $preview ([Drawing.Size]::new(750,885)) 2.5
+        Assert-Ui ($place.Direction -eq 1 -and $area.Contains($place.Bounds) -and $place.Bounds.Width -lt 750 -and -not $place.Bounds.IntersectsWith($preview)) 'LBS304 constrained 250 percent side remains scrollable'
+        $area=[Drawing.Rectangle]::new(0,0,1024,768)
+        $owner=[Drawing.Rectangle]::new(0,0,975,768)
+        $trigger=[Drawing.Rectangle]::new(40,100,895,70)
+        $preview=[Drawing.Rectangle]::new(260,300,438,460)
+        $place=Get-SceneColorPickerPlacement $area $owner $trigger $preview ([Drawing.Size]::new(750,885)) 2.5
+        Assert-Ui ($place.Direction -eq 0 -and $area.Contains($place.Bounds) -and -not $place.Bounds.IntersectsWith($preview)) 'LBS304 screen-filling editor preserves preview with constrained fallback'
+        foreach($locale in @('de-DE','en-US')){
+            [void](Set-ActiveLocale -Locale $locale)
+            foreach($scale in @(1.0,2.5)){
+                foreach($span in @(1,2)){
+                    $record=New-LocalSceneRecord -Name 'Color fixture' -Icon game -DefaultIntent KeepUnchanged -NextTarget $TargetGuid -Span $span
+                    $editor=New-SceneEditorForm -Operation Edit -Scene $record
+                    try{
+                        $area=[Drawing.Rectangle]::new(0,0,1800,2000)
+                        Set-LenovoDialogDpiLayout -Form $editor -Scale $scale -WorkingArea $area
+                        Complete-SceneEditorDpiLayout -Form $editor -Scale $scale -WorkingArea $area
+                        $draft=$editor.Tag.Preview
+                        $width=if($span -eq 1){175}else{358}
+                        foreach($hex in @('#000000','#FFFFFF','#FF0000','#00FF00','#202D40','#777777','#191919')){
+                            $custom=New-LocalSceneRecord -Name $record.name -Icon $record.icon -DefaultIntent KeepUnchanged -NextTarget $TargetGuid -Span $span -Id $record.id -BackgroundColor $hex
+                            $editor.Tag.BackgroundColor=$hex
+                            Update-SceneEditorPreview -Form $editor
+                            $tile=New-SceneTile -Scene $custom -X 0 -Y 0 -Width $width -Scale $scale
+                            try{
+                                $hc=[Windows.Forms.SystemInformation]::HighContrast
+                                $base=if($hc){[Drawing.SystemColors]::Window}else{[Drawing.ColorTranslator]::FromHtml($hex)}
+                                Assert-Ui ($tile.Size -eq $draft.Size -and $tile.BackColor.ToArgb() -eq $base.ToArgb() -and $draft.BackColor.ToArgb() -eq $base.ToArgb() -and $editor.Tag.ValidatedRecord.backgroundColor -ceq $hex -and $editor.Tag.ValidatedRecord.nextTarget -ceq $TargetGuid -and $editor.Tag.IsDirty -and $editor.Tag.Save.Enabled) "LBS304 $locale/$scale span=$span $hex saved and draft surface/intent parity"
+                                $bitmap=[Drawing.Bitmap]::new($tile.Width,$tile.Height)
+                                try{
+                                    $tile.DrawToBitmap($bitmap,$tile.ClientRectangle)
+                                    $x=$tile.Width-[int][Math]::Round(4*$scale)
+                                    $top=$bitmap.GetPixel($x,[int][Math]::Round(8*$scale))
+                                    $bottom=$bitmap.GetPixel($x,[int][Math]::Round(90*$scale))
+                                    $title=$tile.Controls['SceneEditorPreviewName']
+                                    $inkOk=$true
+                                    if(-not $hc){
+                                        $titleBg=if($title.BackColor -eq [Drawing.Color]::Transparent){[LenovoSceneColor]::HeaderPeak($base)}else{$title.BackColor}
+                                        $inkOk=[LenovoSceneColor]::Contrast($title.ForeColor,$base) -ge 4.5 -and [LenovoSceneColor]::Contrast($title.ForeColor,$titleBg) -ge 4.5 -and [LenovoSceneColor]::Contrast($tile.Controls['SceneEditorPreviewNext'].ForeColor,$base) -ge 4.5
+                                    }
+                                    $gradient=$hc -or $hex -ceq '#FFFFFF' -or ($top.R -gt $bottom.R -or $top.G -gt $bottom.G -or $top.B -gt $bottom.B)
+                                    Assert-Ui ($bottom.ToArgb() -eq $base.ToArgb() -and $gradient -and $inkOk -and $tile.Controls['SceneEditorPreviewNext'].DotAccent.ToArgb() -eq $draft.Controls['SceneEditorPreviewNext'].DotAccent.ToArgb()) "LBS304 $locale/$scale span=$span $hex Satin raster, contrast and semantic category"
+                                }finally{$bitmap.Dispose()}
+                            }finally{$tile.Dispose()}
+                        }
+                        $editor.Tag.BackgroundColor=$null
+                        Update-SceneEditorPreview -Form $editor
+                        Assert-Ui (-not $editor.Tag.IsDirty -and -not $editor.Tag.Save.Enabled -and $null -eq $editor.Tag.ValidatedRecord.backgroundColor -and $draft.BackColor.ToArgb() -eq $(if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Window.ToArgb()}else{$script:ColorSurface.ToArgb()})) "LBS304 $locale/$scale span=$span reset is exact no-op"
+                    }finally{$editor.Dispose()}
+                }
+            }
+            $record=New-LocalSceneRecord -Name 'Native color' -Icon game -DefaultIntent KeepUnchanged -NextTarget $TargetGuid
+            $editor=New-SceneEditorForm -Operation Edit -Scene $record
+            try{
+                $area=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+                Set-LenovoDialogDpiLayout -Form $editor -Scale 1 -WorkingArea $area
+                Complete-SceneEditorDpiLayout -Form $editor -Scale 1 -WorkingArea $area
+                $editor.Tag.Scale=1
+                $editor.StartPosition=[Windows.Forms.FormStartPosition]::Manual
+                $editor.Location=[Drawing.Point]::new(($area.Right-$editor.Width),$area.Top)
+                $editor.Show();[Windows.Forms.Application]::DoEvents()
+                $oldBounds=$editor.Bounds;$oldPreview=$editor.Tag.Preview.Bounds
+                $editor.Tag.BackgroundField.PerformClick()
+                [Windows.Forms.Application]::DoEvents()
+                $picker=$editor.Tag.ColorPicker
+                Assert-Ui ($picker -and $picker.Visible -and $picker.Owner -eq $editor -and [Lbs286OwnerProbe]::IsWindowEnabled($editor.Handle) -and $editor.Bounds -eq $oldBounds -and $editor.Tag.Preview.Bounds -eq $oldPreview -and -not $editor.Tag.Save.Enabled -and @($editor.OwnedForms|Where-Object Name -eq 'AuxiliaryOwnerDimmer').Count -eq 0) "LBS304 $locale actual owned picker no dim/reflow"
+                $picker.Tag.Hex.Text='#ff00aa'
+                Assert-Ui ($editor.Tag.BackgroundColor -ceq '#FF00AA' -and [LenovoSceneColor]::Hex($picker.Tag.Wheel.SelectedColor) -ceq '#FF00AA' -and $picker.Tag.Apply.Enabled -and -not $editor.Tag.Save.Enabled) "LBS304 $locale valid direct HEX synchronizes live draft"
+                $picker.Tag.Hex.Text='#GG'
+                Assert-Ui (-not $picker.Tag.Valid -and -not $picker.Tag.Apply.Enabled -and $editor.Tag.BackgroundColor -ceq '#FF00AA') "LBS304 $locale invalid HEX preserves last valid color"
+                $wheel=$picker.Tag.Wheel
+                # Exercise the actual native mouse event path, including captured drag.
+                $strip=$wheel.BrightnessBounds
+                $point=[Drawing.Point]::new($strip.Left,$strip.Top+[int]($strip.Height/2))
+                $lp=[IntPtr](($point.Y -shl 16) -bor $point.X)
+                if(-not [Lbs286OwnerProbe]::PostMessage($wheel.Handle,0x201,[IntPtr]1,$lp)){throw 'LBS304 cannot post native mouse down'}
+                [Windows.Forms.Application]::DoEvents()
+                $captured=$wheel.Capture
+                $point=[Drawing.Point]::new($strip.Right+20,$point.Y)
+                $lp=[IntPtr](($point.Y -shl 16) -bor $point.X)
+                [void][Lbs286OwnerProbe]::PostMessage($wheel.Handle,0x200,[IntPtr]1,$lp)
+                [void][Lbs286OwnerProbe]::PostMessage($wheel.Handle,0x202,[IntPtr]0,$lp)
+                [Windows.Forms.Application]::DoEvents()
+                Assert-Ui ($captured -and -not $wheel.Capture -and $picker.Tag.Valid -and $picker.Tag.Hex.Text -ceq '#FF00AA' -and $picker.Tag.Apply.Enabled) "LBS304 $locale brightness capture/clamp/release clears invalid input"
+                $wheelRect=$wheel.WheelBounds
+                $point=[Drawing.Point]::new(($wheelRect.Right-4),($wheelRect.Top+[int]($wheelRect.Height/2)))
+                $lp=[IntPtr](($point.Y -shl 16) -bor $point.X)
+                [void][Lbs286OwnerProbe]::PostMessage($wheel.Handle,0x201,[IntPtr]1,$lp)
+                [void][Lbs286OwnerProbe]::PostMessage($wheel.Handle,0x202,[IntPtr]0,$lp)
+                [Windows.Forms.Application]::DoEvents()
+                Assert-Ui ($picker.Tag.Hex.Text -cne '#FF00AA' -and $picker.Tag.Hex.Text -ceq $editor.Tag.BackgroundColor -and -not $wheel.TabStop -and -not $wheel.Capture) "LBS304 $locale native wheel click and HEX sync"
+                # Captured wheel drag clamps and releases outside the radius.
+                $point=[Drawing.Point]::new(($wheelRect.Left+[int]($wheelRect.Width/2)),($wheelRect.Top+[int]($wheelRect.Height/2)))
+                $lp=[IntPtr](($point.Y -shl 16) -bor $point.X)
+                [void][Lbs286OwnerProbe]::PostMessage($wheel.Handle,0x201,[IntPtr]1,$lp)
+                [Windows.Forms.Application]::DoEvents()
+                $captured=$wheel.Capture
+                $point=[Drawing.Point]::new(($wheelRect.Right+40),$point.Y)
+                $lp=[IntPtr](($point.Y -shl 16) -bor $point.X)
+                [void][Lbs286OwnerProbe]::PostMessage($wheel.Handle,0x200,[IntPtr]1,$lp)
+                [void][Lbs286OwnerProbe]::PostMessage($wheel.Handle,0x202,[IntPtr]0,$lp)
+                [Windows.Forms.Application]::DoEvents()
+                Assert-Ui ($captured -and -not $wheel.Capture -and $picker.Tag.Hex.Text -match '^#FF0[01]0[01]$' -and $editor.Tag.BackgroundColor -ceq $picker.Tag.Hex.Text) "LBS304 $locale wheel drag clamps saturation outside radius and releases"
+                $chosen=$editor.Tag.BackgroundColor
+                $picker.Tag.Hex.Text='#12345678'
+                Assert-Ui (-not $picker.Tag.Apply.Enabled -and $editor.Tag.BackgroundColor -ceq $chosen) "LBS304 $locale overlong HEX cannot silently truncate and commit"
+                $picker.Tag.Hex.Text=$chosen
+                $picker.Tag.Apply.PerformClick()
+                [Windows.Forms.Application]::DoEvents()
+                Assert-Ui (-not $editor.Tag.ColorPicker -and $editor.Tag.Save.Enabled -and $editor.Tag.BackgroundColor -ceq $chosen -and $editor.Bounds -eq $oldBounds -and $editor.Tag.Preview.Bounds -eq $oldPreview) "LBS304 $locale apply closes without saving or reflow"
+                $editor.Tag.BackgroundField.PerformClick()
+                $picker=$editor.Tag.ColorPicker
+                $picker.Tag.Hex.Text='#FFFFFF';$picker.Close()
+                Assert-Ui (-not $editor.Tag.ColorPicker -and $editor.Tag.BackgroundColor -ceq $chosen) "LBS304 $locale dismiss rolls back only picker draft"
+                $editor.Tag.BackgroundField.PerformClick()
+                $picker=$editor.Tag.ColorPicker
+                (Get-UiControl $picker 'SceneColorReset').PerformClick()
+                $picker.Tag.Apply.PerformClick()
+                Assert-Ui ($null -eq $editor.Tag.BackgroundColor -and -not $editor.Tag.Save.Enabled -and -not $editor.Tag.IsDirty -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $before.Token) "LBS304 $locale native reset/apply leaves original library bytes"
+                $editor.Tag.BackgroundField.PerformClick()
+                $picker=$editor.Tag.ColorPicker
+                $picker.Tag.Hex.Text='#123ABC'
+                $picker.Tag.Apply.PerformClick()
+                $editor.Tag.Save.PerformClick()
+                $result=$editor.Tag.Result
+                $path=Join-Path $script:SettingsDir 'lbs304-isolated-color.json'
+                try{
+                    $context=Complete-SceneLibraryChange -Path $path -Context (Get-SceneLibraryContext $path) -Operation Create -Record $result
+                    $loaded=Get-SceneLibraryContext $path
+                    Assert-Ui ($result.backgroundColor -ceq '#123ABC' -and $loaded.Scenes[0].backgroundColor -ceq '#123ABC' -and $loaded.Scenes[0].id -ceq $record.id -and $loaded.Token -ceq $context.Token -and $loaded.Scenes[0].nextTarget -ceq $TargetGuid -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $before.Token) "LBS304 $locale real Save returns exact record and local service persists only isolated color"
+                    $duplicate=New-SceneEditorForm -Operation Duplicate -Scene $loaded.Scenes[0]
+                    try{
+                        Assert-Ui ($duplicate.Tag.BackgroundColor -ceq '#123ABC' -and $duplicate.Tag.ValidatedRecord.backgroundColor -ceq '#123ABC' -and $duplicate.Tag.ValidatedRecord.id -cne $record.id -and $duplicate.Tag.ValidatedRecord.nextTarget -ceq $TargetGuid) "LBS304 $locale duplicate editor inherits color with independent identity"
+                    }finally{$duplicate.Dispose()}
+                }finally{if([IO.File]::Exists($path)){[IO.File]::Delete($path)}}
+            }finally{$editor.Close();$editor.Dispose()}
+        }
+    }finally{[void](Set-ActiveLocale -Locale $oldLocale)}
+    $count=$script:checks-$start
+    Write-Host "LBS304 COLOR TOTAL $count/148"
+    if($count -ne 148){throw 'Unexpected LBS304 color total'}
+}
+
 if($Lbs327Only){Invoke-Lbs327ResultTests;return}
 
 $dir=Join-Path ([IO.Path]::GetTempPath()) ('lbs286-ui-'+[guid]::NewGuid().ToString('N'))
@@ -1173,6 +1337,8 @@ try {
     if($Lbs310Only){Invoke-Lbs310EditorFocusTests $b;return}
     if($Lbs355Only){Invoke-Lbs355EditorModalityTests $b;Invoke-Lbs355OwnerModalityTests $b;return}
     if($Lbs337Only){Invoke-Lbs337CardTests;return}
+    if($Lbs304Only){Invoke-Lbs304ColorTests $b;return}
+    if(-not $Lbs325Only){Invoke-Lbs304ColorTests $b}
     if(-not $Lbs325Only){Invoke-Lbs310EditorFocusTests $b}
     if(-not $Lbs325Only){Invoke-Lbs337CardTests}
     Invoke-Lbs325InputTests
@@ -1270,8 +1436,8 @@ try {
         Assert-Ui ($editor.FormBorderStyle -eq [Windows.Forms.FormBorderStyle]::None -and (Get-UiControl $editor 'SceneEditorHeader').BackColor -eq $script:ColorHeader -and (Get-UiControl $editor 'DialogClose').DialogResult -eq [Windows.Forms.DialogResult]::Cancel) 'Scene editor uses integrated dark dialog header'
         Assert-Ui (@($editor.Tag.PowerButtons).Count -eq 2 -and $editor.Tag.SelectedPowerAction -ceq 'Restart') 'Scene editor exposes two power intents and restart default'
         Assert-Ui ($editor.Tag.Name.Parent.Name -ceq 'SceneEditorNameField' -and $editor.Tag.Name.Left -ge 6 -and $editor.Tag.Name.Top -gt 0 -and $editor.Tag.Name.Parent.Height -lt 36) 'Scene editor name field has real inset and compact height'
-        Assert-Ui ($editor.Tag.Root.AutoScrollMinSize.Height -le 690 -and $editor.Tag.Root.Controls['SceneEditorFooter'].Top -ge 488) 'Scene editor uses compact design geometry'
-        Assert-Ui ($editor.Tag.Preview.Height -eq 184 -and $editor.Tag.Save.Height -eq 36 -and $editor.CancelButton.Height -eq 36 -and $editor.Tag.Symbols[0].Height -eq 32 -and $editor.Tag.PowerButtons[0].Height -eq 32 -and $editor.Tag.Preview.Bottom -lt $editor.Tag.Save.Parent.Top) 'Scene editor prioritizes preview space and footer hit areas within unchanged footprint'
+        Assert-Ui ($editor.Tag.Root.AutoScrollMinSize.Height -le 722 -and $editor.Tag.Root.Controls['SceneEditorFooter'].Top -ge 488) 'Scene editor uses compact design geometry'
+        Assert-Ui ($editor.Tag.Preview.Height -eq 184 -and $editor.Tag.Save.Height -eq 36 -and $editor.CancelButton.Height -eq 36 -and $editor.Tag.Symbols[0].Height -eq 32 -and $editor.Tag.PowerButtons[0].Height -eq 32 -and $editor.Tag.Preview.Bottom -lt $editor.Tag.Save.Parent.Top) 'Scene editor prioritizes preview space and footer hit areas within the compact editor footprint'
         Assert-Ui ($editor.Tag.Name.MaxLength -eq 40 -and $editor.Tag.Name.BackColor -ne [Drawing.SystemColors]::Window) 'Scene editor dark bounded name input'
         Assert-Ui (@($editor.Tag.Symbols).Count -eq 7 -and @($editor.Tag.Symbols | Where-Object Checked).Count -eq 1 -and $editor.Tag.SelectedIcon -ceq 'none') 'Scene editor exposes seven mutually exclusive native symbols'
         Assert-Ui (-not $editor.Tag.Save.Enabled -and $editor.Tag.Default.SelectedIndex -eq 0 -and $editor.Tag.Next.SelectedIndex -eq -1) 'Scene editor requires explicit next target'
@@ -1798,7 +1964,7 @@ try {
         $probe.Tag.Next.SelectedIndex=0
         Assert-Ui ($probe.Tag.PreviewNext.DotAccent -eq $probe.Tag.Next.SelectedItem.DisplayAccent -and $probe.Tag.Preview.DesignScale -eq 2.5 -and $probe.Tag.PreviewNext.Width -gt 300) 'UX45 target color and scale retained at 250 percent'
         Assert-Ui ($probe.Tag.Preview.Height -eq 460 -and $probe.Tag.PreviewPowerGlyph.Top -eq $probe.Tag.PreviewPower.Top -and $probe.Tag.PreviewPower.Bottom -lt $probe.Tag.Preview.StatusDividerY -and $probe.Tag.Save.Height -eq 90 -and $probe.Tag.PowerButtons[0].Height -eq 80) 'Scene editor preview and footer preserve scaled spacing at 250 percent'
-        Assert-Ui ($probe.ClientSize.Height -le $area.Height -and $probe.ClientSize.Width -le $area.Width -and $probe.Tag.Root.AutoScroll -and $probe.Tag.Root.AutoScrollMinSize.Height -eq 1725 -and $probe.Tag.Preview.CornerRadius -eq 15 -and $probe.Tag.Name.Parent.Width -eq 895 -and $probe.Tag.Name.Left -ge 15) 'Scene editor 250 percent layout retains scroll access on constrained work area'
+        Assert-Ui ($probe.ClientSize.Height -le $area.Height -and $probe.ClientSize.Width -le $area.Width -and $probe.Tag.Root.AutoScroll -and $probe.Tag.Root.AutoScrollMinSize.Height -eq 1805 -and $probe.Tag.Preview.CornerRadius -eq 15 -and $probe.Tag.Name.Parent.Width -eq 895 -and $probe.Tag.Name.Left -ge 15) 'Scene editor 250 percent layout retains scroll access on constrained work area'
     } finally {$probe.Dispose()}
     # Real target model and alias, not inference from a display name.
     $oldEntries=$script:CurrentEntries;$oldAliases=$script:EntryAliases
@@ -1906,8 +2072,8 @@ try {
     }
     [void](Set-ActiveLocale -Locale de-DE -Persist)
     Invoke-Lbs327ResultTests
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/238"
-    if($script:checks -ne 238){exit 1}
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/386"
+    if($script:checks -ne 386){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)
