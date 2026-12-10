@@ -9,7 +9,7 @@ Lenovo Boot Selector consists of a user-controlled **unelevated Windows tray app
 | System | Operational function | Canonical evidence |
 | --- | --- | --- |
 | GitHub `main` and Issues | Current project source, backlog, decisions and durable continuity | SHA/tree, Issue and PR history, workflow/source files |
-| `work/LBS-<issue>` when applicable | Recoverable product development checkpoints | One cumulative GitHub Issue rolling comment, Development Completion exact-SHA evidence |
+| `work/LBS-<issue>` when applicable | Recoverable product development checkpoints | One bounded active GitHub Issue rolling comment and verified linked archive history, Development Completion exact-SHA evidence |
 | `candidate/v<version>` | Ready-to-test source Candidate | Linux/Windows same-SHA checks and three preflight status contexts |
 | `release/v<version>` and Release PR | Deterministic build, security/reproducibility gates, source tag, verified activation | Eight status contexts, preactivation summary, single squash-merge, final verification |
 | `downloads/latest.json` and immutable ZIP history | Current public update pointer and retained released packages | Verified `main` pointer, file sizes/hashes and ZIP-free source tag |
@@ -18,7 +18,7 @@ Lenovo Boot Selector consists of a user-controlled **unelevated Windows tray app
 
 Repository executable code/workflows have primary authority. Normative procedural owners are [Initial Prompt](INITIAL_PROMPT.md), [GitHub How-To](GITHUB_HOWTO.md), [Release Process](RELEASE_PROCESS.md), [Development Guidelines](DEVELOPMENT_GUIDELINES.md) and [Security Boundary](SECURITY_BOUNDARY.md). This file does **not** change the precedence between them.
 
-## 2. Nine GitHub Actions workflows and hand-offs
+## 2. Ten GitHub Actions workflows and hand-offs
 
 | Workflow | Actual trigger and responsibility | Explicit boundary |
 | --- | --- | --- |
@@ -31,11 +31,12 @@ Repository executable code/workflows have primary authority. Normative procedura
 | [Diagnostics Worker CI](../.github/workflows/diagnostics-worker-ci.yml) | Relevant `work/LBS-*` pushes, Node/Wrangler and hosted Windows checks | No general `pull_request` trigger, no production deployment |
 | [Deploy Diagnostics Worker](../.github/workflows/deploy-diagnostics-worker.yml) | Validated `workflow_dispatch` on trusted `main` | Health-only versus actual Cloudflare production deployment |
 | [Native Issue status command](../.github/workflows/issue-status.yml) | Exact owner-authored Issue comment on trusted default branch | Restricted Backlog / In progress mutation, read-back and structured result; no source publication or Worker deployment |
+| [Owner recovery ledger update](../.github/workflows/recovery-ledger-update.yml) | Exact owner-authored same-Issue proposal; archive-first update and readback | Issues only; no ref mutation, release dispatch or Worker deployment |
 
 ### Release pipeline in order
 
 1. **Scope and engineering:** Work starts from verified `main` and authorized Issue. Major/Minor requires Work-Path; Patch/Hotfix normally uses a short atomic path. A confirmed bug needs a focused regression proven RED against the unfixed basis, then GREEN after its correction.
-2. **Work-Path only:** Coherent checkpoint commits and **one in-place updated GitHub Issue rolling recovery comment** persist state. The final clean Work tree must pass exact-SHA Development Completion and `Candidate-Entry: PASS`. Any subsequent tree change invalidates that exact-SHA evidence.
+2. **Work-Path only:** Coherent checkpoint commits and **one bounded active GitHub Issue rolling recovery comment and verified archive chain** persist state. The final clean Work tree must pass exact-SHA Development Completion and `Candidate-Entry: PASS`. Any subsequent tree change invalidates that exact-SHA evidence.
 3. **Candidate:** On the authorized normal Work-Path route, trusted Candidate Entry records the exact PASS block, creates the Candidate and explicitly dispatches preflight at the same SHA. Authority-changing/manual bootstrap releases retain verified manual entry. A release-ready `candidate/v<version>` push or exact-SHA dispatch triggers Linux `preflight/linux` and hosted Windows PowerShell 5.1 `preflight/windows-powershell51` on that SHA. Promotion requires both and sets `preflight/candidate` success; it creates the release ref at the exact qualified SHA and explicitly dispatches `release.yml`.
 4. **Release:** The orchestrator checks source/main ancestry, builds deterministically twice, validates integrity/regression/security, writes eight release statuses, creates exactly one PR and the annotated **ZIP-free** source tag. `RELEASE_PREACTIVATION_SUMMARY=PASS` proves the previous public pointer is still active before the **single squash merge** atomically updates `main` and `downloads/latest.json`.
 5. **Source verification:** `RELEASE_VERIFICATION_SUMMARY.result=PASS` and a terminal successful release run attest to the new source/publication state, PR, tag, ZIP size/hash, immutable history, reproducibility and cleanup. The annotated source tag **does not** equal the final squashed `main` commit.
@@ -48,6 +49,10 @@ The **three** Candidate contexts are `preflight/linux`, `preflight/windows-power
 ### Issue planning-status automation (LBS-293)
 
 See the normative [native status contract](GITHUB_HOWTO.md#native-github-issue-planning-status--mandatory). The command workflow is separate from build, release and Worker deployment. It uses only ephemeral repository-token permissions to read source and write Issue status. The operator verifies the actual Issue status and correlated workflow result; a green product release does not establish that the connector comment event was delivered. Initial live-token qualification uses an isolated fixture; the actual default-branch trigger is qualified separately after publication. If the automation cannot prove the status, use the manual fallback. Never use a dummy PR, assignment, or closure to manipulate the status.
+
+### Bounded recovery ledger (LBS-349)
+
+The shared writer preserves exact prior bodies in typed linked Issue-comment segments, verifies their integrity and provenance before changing the active body, and retains the original owner-authored active comment ID. Owner proposals and hosted handoffs share one concurrency group; direct concurrent owner edits are prohibited because REST has no compare-and-swap. Read-only audit and reconstruction are separate from writes. A ledger bookkeeping failure requires reconciliation but does not undo independently verified source release or Worker evidence. See [GitHub How-To](GITHUB_HOWTO.md#work-path-rolling-recovery-comment) for the operative contract. Isolated token proof, actual productive owner-comment event delivery and a subsequent authorized autonomous release are distinct evidence.
 
 ## 3. Environments and observability boundaries
 

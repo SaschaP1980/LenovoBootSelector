@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.9.0 - Preserve bounded release recovery ledgers (LBS-349)
+
+- Preserve exact prior Issue ledger revisions in verified linked archival segments, retaining one owner-authored active comment and bounded current recovery facts.
+- Share archive-first persistence between trusted Candidate Entry, release observation and the restricted owner update command; add read-only audit and reconstruction, focused regression coverage and explicit recovery contracts.
+- Keep product source, privilege boundaries and publication gates unchanged; qualify productive owner event delivery and subsequent autonomous handoff separately.
+
 ## v2.0.8.0 - Complete Adaptive Satin focus refinements (LBS-310)
 
 - Align all four row focus corners to the actual visible viewport and overlay scrollbar footprint, with event-driven repaint of the focused descendant and unchanged row, hit, scroll and reorder geometry.

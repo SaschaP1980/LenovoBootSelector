@@ -8,7 +8,7 @@ When a fresh engineering session takes over development, a build, a Hotfix, or a
 
 **Canonical mandatory bootstrap:** Execute **all numbered steps in [Initial Prompt](INITIAL_PROMPT.md#2-bootstrap--always-execute-first)**, including full reads of `docs/DEVELOPMENT_GUIDELINES.md`, `tests/README.md`, `bin/version.json`, and all listed workflows, tools and four validators. Do this **before scope classification**, regardless of whether the later task is documentation-only, Patch/Hotfix fast path, or Work-Path. This document defines **no shorter alternative mandatory read set**.
 
-After bootstrap, reconcile `main` and any relevant Issue/comments/labels. If resuming `work/LBS-*`, inspect its head and the **single cumulative GitHub Issue rolling recovery comment**, then independently check cited GitHub Actions runs. Legacy `.chatgpt-work/LBS-*.md` files are not the canonical recovery record. Choose version and implementation path **after** classifying scope. For the cross-system operational map, see [DevOps Operations](DEVOPS_OPERATIONS.md), which does not redefine the underlying GitHub/release contracts.
+After bootstrap, reconcile `main` and any relevant Issue/comments/labels. If resuming `work/LBS-*`, inspect its head and the **single bounded active GitHub Issue rolling recovery comment** and its verified archive chain, then independently check cited GitHub Actions runs. Legacy `.chatgpt-work/LBS-*.md` files are not the canonical recovery record. Choose version and implementation path **after** classifying scope. For the cross-system operational map, see [DevOps Operations](DEVOPS_OPERATIONS.md), which does not redefine the underlying GitHub/release contracts.
 
 ### Authority order
 
@@ -752,7 +752,13 @@ Other consequences remain:
 
 ### Work-Path rolling recovery comment
 
-Work-Path development maintains exactly one cumulative recovery comment in the active Issue.
+The LBS-349 archive-first protocol is authoritative after installation on main. Keep the original owner-authored active comment ID. Archive segments and owner proposal comments are not active ledgers. Every shared writer preserves the exact prior revision, verifies the linked archive, checks the active source again, and independently reads back the new body. Do not edit archive segments or the machine-owned archive head. Direct concurrent owner edits are prohibited: GitHub REST comment updates are not atomic compare-and-swap. See the [rolling template](templates/WORK_PATH_ROLLING_COMMENT.md) for capacity and recovery details.
+
+For interactive updates, prepare the complete proposed active body with its existing archive block unchanged, retain bounded current recovery facts, and use `python3 -B tools/recovery_ledger_cli.py --make-proposal <body-file> --issue <number> --ledger <comment-id> --version <version>`. Submit only the resulting three-line owner command as a new comment on that same Issue. The command binds the exact source SHA-256 and updated timestamp. The owner-only `recovery-ledger-update.yml` workflow validates the event, owner, Issue status and source before archiving and updating; verify the exact command-linked run and independent active-comment readback. Do not retry a stale proposal; reread and reconcile. If unavailable, stop and preserve existing evidence; never bypass the archive writer. Initial creation of a bounded owner-authored ledger remains direct. Before the authority bootstrap release is installed, the previous main contract remains operative.
+
+Read-only `--audit` and `--reconstruct <sequence> --output <file>` with `--issue` and `--ledger` verify and recover the chain. Archive loss, corruption, conflicting active edits or unsupported capacity block ledger writes, not previously verified publication. Report orphan segments; never delete or rewrite historical comments. Live migration of another Issue requires separately scoped owner authorization.
+
+Work-Path development maintains exactly one bounded active recovery comment in the Issue, with cumulative history in verified linked archives.
 
 Use [`docs/templates/WORK_PATH_ROLLING_COMMENT.md`](templates/WORK_PATH_ROLLING_COMMENT.md) as the canonical default structure. Historical Issue comments are evidence rather than templates; the tracked template must remain cumulative across implementation, Development Completion, Candidate, Release, and retrospective timing.
 
@@ -760,7 +766,7 @@ Operational contract:
 
 1. Prefer the implementation-start comment and update that same comment in place.
 2. While `Agent-State: ACTIVE`, update it often enough that `Last heartbeat` is never more than approximately **3 minutes old**.
-3. Do not overwrite history with only the latest three-minute delta. The comment must cumulatively retain the complete Build & Release lifecycle: SHAs, checkpoints, decisions, successes, failures, test/gate results, timings, Actions runs, Candidate/Release history, open risks and exact next action.
+3. Do not overwrite history with only the latest three-minute delta. The active comment and verified archive chain must cumulatively retain the complete Build & Release lifecycle: SHAs, checkpoints, decisions, successes, failures, test/gate results, timings, Actions runs, Candidate/Release history, open risks and exact next action.
 4. If no new finding exists, a minimal liveness refresh is allowed; otherwise the latest engineering findings belong in the same update.
 5. Use `WAITING_FOR_GITHUB` only with an exact run ID that is independently `queued` or `in_progress`; use `IDLE`/`STOPPED` when no interactive work is continuing; use `COMPLETED` only after the requested lifecycle is complete and final release verification is PASS.
 6. Serialize comment writes and avoid redundant mutative GitHub calls.
