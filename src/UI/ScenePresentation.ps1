@@ -1131,7 +1131,7 @@ function New-SceneEditorForm {
     $nameField.Add_Paint({
         param($sender,$eventArgs)
         $edit=$sender.Controls['SceneNameInput']
-        if($edit -and $edit.Enabled -and $edit.Focused -and -not [Windows.Forms.SystemInformation]::HighContrast){
+        if($edit -and $edit.Enabled -and $edit.Focused -and [LenovoFocusInk]::KeyboardCueVisible($true) -and -not [Windows.Forms.SystemInformation]::HighContrast){
             $scale=[single]($sender.Height/32.0)
             $bounds=[LenovoFocusInk]::Inset($sender.ClientRectangle,$scale,2.0)
             [LenovoFocusInk]::DrawGeometry($eventArgs.Graphics,$bounds,$scale,[LenovoFocusGeometry]::Underline,$false,$edit.ForeColor,$sender.BackColor)

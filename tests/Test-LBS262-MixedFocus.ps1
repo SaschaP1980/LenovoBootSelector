@@ -11,7 +11,18 @@ $end=$template.IndexOf('"@ -ReferencedAssemblies System.Windows.Forms,System.Dra
 if ($begin -lt $prefix.Length -or $end -lt $begin) {throw 'Missing canonical WinForms types'}
 Add-Type -TypeDefinition ($template.Substring($begin,$end-$begin)) -ReferencedAssemblies System.Windows.Forms,System.Drawing,Accessibility
 foreach ($rel in @('src\Core\EntryPreferences.ps1','src\Core\Localization.ps1','src\Core\BootNextSelectionState.ps1','src\UI\BootEntryList.ps1','src\UI\BootEntryRows.ps1','src\UI\PopupDpiLayout.ps1','src\UI\PopupComposition.ps1','src\UI\ManageEntriesState.ps1','src\UI\ManageEntries.ps1')) {. (Join-Path $root $rel)}
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class Lbs355ManageInput {
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,int message,IntPtr wp,IntPtr lp);
+}
+'@
 $script:checks=0
+function Send-ManageModalityKey($Control) {
+    if(-not [Lbs355ManageInput]::PostMessage($Control.Handle,0x100,[IntPtr]0x7B,[IntPtr]0)){throw 'Cannot post test key'}
+    [Windows.Forms.Application]::DoEvents()
+}
 function Check([string]$Name,[bool]$Pass) {
     if (-not $Pass) {throw "LBS262 FAIL: $Name"}
     $script:checks++
@@ -160,6 +171,40 @@ foreach ($locale in @('de-DE','en-US')) {
             Check "$locale/$scale reverse Tab restores clicked GUID" ((Get-Row 'boot-5').Focused -and (Get-Row 'boot-5').KeyboardCueVisible)
             $undo.PerformClick();$undo.PerformClick()
             Check "$locale/$scale mixed pointer and keyboard Undo baseline" ((Test-RowOrder $originalOrder) -and -not (Test-ManageEntryHidden 'boot-5') -and $script:ManageUndoHistory.Count -eq 0)
+
+            # LBS-355: enable the production modality observer on the actual
+            # composed Manage surface. Deliver the real registered Drop
+            # handler with native DragEventArgs; no hardware OLE drag is claimed.
+            [LenovoFocusInk]::InstallInputModality()
+            try {
+                $moved=Get-Row 'boot-2';$destination=Get-Row 'boot-0'
+                [void](Get-Row 'boot-4').Focus()
+                [void]$moved.GetType().GetMethod('OnMouseDown',$flags).Invoke($moved,[object[]]@($mouse))
+                Check "$locale/$scale drag press keeps moved GUID as silent focus" ($moved.Focused -and -not $moved.KeyboardCueVisible)
+                $script:ManageActiveDragGuid='boot-2'
+                $point=$destination.PointToScreen([Drawing.Point]::new(20,2))
+                $data=[Windows.Forms.DataObject]::new()
+                $data.SetData([string],'boot-2')
+                $drop=[Windows.Forms.DragEventArgs]::new($data,0,$point.X,$point.Y,[Windows.Forms.DragDropEffects]::Move,[Windows.Forms.DragDropEffects]::Move)
+                [void]$destination.GetType().GetMethod('OnDragDrop',$flags).Invoke($destination,[object[]]@($drop))
+                [Windows.Forms.Application]::DoEvents()
+                $moved=Get-Row 'boot-2'
+                Check "$locale/$scale committed drop retains exact moved GUID and silent cue" ((Test-RowOrder 'boot-2,boot-0,boot-1,boot-3,boot-4,boot-5,boot-6,boot-7,boot-8,boot-9') -and $moved.Focused -and -not $moved.KeyboardCueVisible -and $script:ManageUndoHistory.Count -eq 1)
+                Update-PopupRows -Reason 'lbs355-post-drop-reconcile'
+                $moved=Get-Row 'boot-2'
+                Check "$locale/$scale post-drop reconciliation keeps pointer modality" ($moved.Focused -and -not $moved.KeyboardCueVisible)
+                Send-ManageModalityKey $moved
+                Check "$locale/$scale first queued keyboard input reveals moved row" ($moved.Focused -and $moved.KeyboardCueVisible -and (Test-RowCuePaint $moved))
+                Press-Key $moved $ctrlDown
+                Check "$locale/$scale keyboard reorder operates on dropped GUID only" ((Test-RowOrder 'boot-0,boot-2,boot-1,boot-3,boot-4,boot-5,boot-6,boot-7,boot-8,boot-9') -and (Get-Row 'boot-2').Focused -and $script:ManageUndoHistory.Count -eq 2)
+                Press-Tab (Get-Row 'boot-2')
+                Check "$locale/$scale keyboard Tab exits dropped row to Undo" ($undo.Focused -and [LenovoFocusInk]::KeyboardCueVisible($false))
+                Press-Tab $undo -Reverse
+                Check "$locale/$scale reverse traversal retains dropped GUID" ((Get-Row 'boot-2').Focused -and (Get-Row 'boot-2').KeyboardCueVisible)
+                $undo.PerformClick();$undo.PerformClick()
+                Check "$locale/$scale mixed drag and keyboard Undo preserves baseline" ((Test-RowOrder $originalOrder) -and $script:ManageUndoHistory.Count -eq 0 -and $script:saveCalls -eq 0)
+            } finally { [LenovoFocusInk]::RemoveInputModality() }
+
             $first=Get-Row 'boot-0';[void]$first.Focus()
             Press-Tab $first
             Check "$locale/$scale Tab skips disabled Undo" ($cancel.Focused)
@@ -256,5 +301,5 @@ foreach ($locale in @('de-DE','en-US')) {
         } finally {$form.Dispose();$script:Popup=$null}
     }
 }
-Write-Host "LBS262 MIXED FOCUS TOTAL $script:checks/156"
-if ($script:checks -ne 156) { throw "LBS262 test total mismatch $script:checks" }
+Write-Host "LBS262 MIXED FOCUS TOTAL $script:checks/188"
+if ($script:checks -ne 188) { throw "LBS262 test total mismatch $script:checks" }

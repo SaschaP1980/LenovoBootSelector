@@ -1,9 +1,9 @@
 {
-  "version": "2.0.9.0",
+  "version": "2.0.10.0",
   "runtime": {
-    "lines": 26891,
+    "lines": 26972,
     "functions": 706,
-    "scriptReferences": 2839,
+    "scriptReferences": 2842,
     "scriptVariables": 230,
     "catchBlocks": 341,
     "inlineSilentCatches": 147
@@ -28,12 +28,12 @@
   },
   "ui": {
     "files": 24,
-    "lines": 11976,
+    "lines": 11992,
     "functions": 330,
-    "scriptReferences": 1615
+    "scriptReferences": 1618
   },
   "appTemplate": {
-    "lines": 5162,
+    "lines": 5227,
     "functions": 33,
     "scriptReferences": 566
   }

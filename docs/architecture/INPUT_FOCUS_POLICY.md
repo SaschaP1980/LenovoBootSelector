@@ -1,5 +1,14 @@
 # Input focus ownership (LBS-262)
 
+## LBS-355 — application-local modality policy
+
+The owner-approved successor policy separates native focus, logical identity and the visibility of the keyboard-only adornment. The latest genuine input in the application determines ordinary-theme cue visibility, not how the currently focused control was created. A mouse press (including the same focused control) or wheel interaction hides the keyboard-only cue; native focus stays with the existing focus owner, and an eligible click moves it to the clicked control or its logical row. Hover alone neither changes modality nor moves focus. The first genuine keyboard key-down, including navigation/modifiers, reveals the cue without an additional Tab. A committed mouse reorder retains the moved GUID for the next keyboard action. Refresh/rebuild/owner restoration do not invent input modality or change the logical target.
+
+The implementation uses one transient UI-thread WinForms message observer, scoped to application windows, with no global hook, input consumption/replay, persisted preference or system-wide UI-state override. Preserve all seven Adaptive Satin geometries, one silver ink and existing action, selection, hover, pressed, checked, validation and status semantics. Existing historical regular-theme exceptions for always-visible F04, symbol radio and other focused adornments are superseded in the installed application policy. Native caret/text selection, menu selection, Windows High Contrast and OS-controlled native dialogs retain their own accessibility contracts. Initial application mode is keyboard-visible until actual pointer input; shell tray pointer entry uses the existing mouse event provenance. This is not a change to action admission or boot, power, firmware, persistence or privilege behavior.
+
+The historical inventories below describe prior releases and isolated native fixtures; they are retained as evidence, not alternative current application policy. Implementation and cross-surface qualification are tracked in [LBS-355](https://github.com/SaschaP1980/LenovoBootSelector/issues/355). No complete native acceptance is implied by this specification.
+
+
 The application distinguishes actual native focus (which control receives keyboard input), the logical target GUID, and presentation of the keyboard cue. Focus changes alone must not invoke a boot, default-target, settings-write or privileged action. No global input hook, synthetic keystroke or system-wide keyboard-cue policy is introduced.
 
 | Surface | Real focus owner | Pointer policy | Keyboard / restoration policy |
