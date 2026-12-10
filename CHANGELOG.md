@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.11.1 - Repair an uninitialized recovery ledger (LBS-304 incident)
+
+- Permit a strictly bound owner proposal to remove a premature empty initial handoff state from an unarchived ledger without release intent; preserve the original bytes with the shared archive-first writer and the original comment ID.
+- Reject noninitial, ambiguous or authority-bearing state and existing Candidate or Release refs; preserve normal read validation, V2 integrity, owner authorization and publication safety.
+- Focused RED against canonical main `46ae115b2a5dcbcbe47c2a61e358adcff9b60fc9`: [run 48638323089](https://github.com/SaschaP1980/LenovoBootSelector/actions/runs/48638323089), `machine state without live intent`. Product source is unchanged.
+
 ## v2.0.11.0 - Make recovery ledger comments readable (LBS-353)
 
 - Present new owner proposals as a bounded readable progress summary with a default-collapsed exact technical payload; present new archive segments as concise collapsed technical records.

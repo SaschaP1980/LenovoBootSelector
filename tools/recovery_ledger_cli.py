@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 import sys
 
-from candidate_entry import GitHub, initial_state, read_state, sha, matching_refs
+from candidate_entry import GitHub, initial_state, read_state, sha, matching_refs, entry_bounds
 from candidate_entry_policy import Blocked, OWNER_ID, REPOSITORY, parse_intent, require, strict_json
 from release_common import classify_release_level
 from recovery_ledger import (
@@ -127,6 +127,33 @@ def get_intent_state(api, issue: int, ledger: int, body: str) -> tuple[dict|None
     return intent,read_state(body,api,issue,ledger)
 
 
+def prior_intent_state_for_owner_update(api, issue: int, ledger: int, version: str,
+                                        body: str, proposed: str):
+    """Repair only a first-revision, never-authorized initial handoff placeholder.
+
+    Keep normal reads strict. The old bytes still go through the shared archive
+    writer; this does not establish a live intent or executable handoff state.
+    """
+    lines=[x for x in body.splitlines() if x.startswith(STATE_PREFIX)]
+    if optional_intent_line(body) is not None or not lines:
+        return get_intent_state(api,issue,ledger,body)
+    validate_header(body,issue,version,manual=True)
+    require(head_from(body) is None and len(lines)==1,
+            "initial placeholder repair requires a unique unarchived state")
+    start,end=entry_bounds(body)
+    block=body[start:end].splitlines()
+    require(lines[0] in block and "Candidate-Entry: BLOCKED" in block,
+            "initial placeholder repair requires blocked in-block state")
+    require(compact(strict_json(lines[0][len(STATE_PREFIX):]))==compact(initial_state()),
+            "initial placeholder repair requires exactly empty handoff state")
+    require(optional_intent_line(proposed) is None
+            and not any(x.startswith(STATE_PREFIX) for x in proposed.splitlines()),
+            "initial placeholder repair must remove state without introducing authority")
+    # The returned comparison value is never persisted as authority. It forces
+    # the existing authority-change checks, including the no-release-ref lease.
+    return None,initial_state()
+
+
 def terminal(state: dict) -> bool:
     observations=state["observations"]
     return (state["candidateSha"] is None or
@@ -135,7 +162,7 @@ def terminal(state: dict) -> bool:
 
 def normalize_proposal(api, issue: int, ledger: int, version: str, old: str, proposed: str):
     require(head_from(proposed)==head_from(old),"owner proposal changed verified archive head")
-    old_intent,old_state=get_intent_state(api,issue,ledger,old)
+    old_intent,old_state=prior_intent_state_for_owner_update(api,issue,ledger,version,old,proposed)
     new_intent,new_state=get_intent_state(api,issue,ledger,proposed)
     validate_header(proposed,issue,version,manual=new_intent is None)
     if new_intent is not None:
@@ -208,7 +235,8 @@ def owner_event(api, event: dict, env: dict, *, now=None) -> dict:
     # Exact current main and Issue authorization are still required at mutation
     # entry. Hosted writers share one concurrency group; manual simultaneous
     # GitHub edits are prohibited because REST PATCH has no compare-and-swap.
-    old_intent,old_state=get_intent_state(api,issue_number,ledger,current["body"])
+    old_intent,old_state=prior_intent_state_for_owner_update(
+        api,issue_number,ledger,meta["version"],current["body"],prepared)
     changing_authority=(old_intent!=expected_intent or old_state!=expected_state
                         or optional_intent_line(current["body"])!=optional_intent_line(prepared))
     def prepatch():
