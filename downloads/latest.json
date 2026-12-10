@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "version": "2.0.8.0",
-  "tag": "v2.0.8.0",
-  "file": "LenovoBootMenuTray-v2.0.8.0.zip",
-  "sha256": "76189158bdc5af8fc9c380c8e5e81610a9a5b7a42b61cff83f90dff22242c8c6",
+  "version": "2.0.9.0",
+  "tag": "v2.0.9.0",
+  "file": "LenovoBootMenuTray-v2.0.9.0.zip",
+  "sha256": "2c8fc3d23e7aab1553850bd4c6e82544fbc87850a8eb23f9fd604578e5e1cd84",
   "size": 344437,
-  "publishedUtc": "2026-12-10T12:47:20Z",
+  "publishedUtc": "2026-12-10T15:15:55Z",
   "packageFiles": [
     "BUILD_INTEGRITY.txt",
     "icon-preview.png",
