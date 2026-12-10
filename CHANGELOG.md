@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.12.0 - Individual Boot Scenes background colors (LBS-304)
+
+- Add a mouse-operated hue and saturation wheel, brightness strip, direct HEX input and live scene preview in a left-opening owned color picker, with safe alternate placement, Apply and Graphite Grey reset.
+- Preserve the shared Premium Satin card material with adaptive foreground and contours, category colors and existing action semantics; keep scene configuration and boot execution authority independent.
+- Introduce strict scene-library schema 3 with read-only schema 1/2 migration, per-scene opaque HEX or standard appearance, preserved identity and atomic local Save. Qualify native geometry, rendering, local draft and input behavior in both languages and both spans.
+
 ## v2.0.11.1 - Repair an uninitialized recovery ledger (LBS-304 incident)
 
 - Permit a strictly bound owner proposal to remove a premature empty initial handoff state from an unarchived ledger without release intent; preserve the original bytes with the shared archive-first writer and the original comment ID.
