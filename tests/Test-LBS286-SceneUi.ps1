@@ -1501,11 +1501,13 @@ try {
         Assert-Ui ($bar.Visible -and $bar.Maximum -eq 104 -and -not $viewport.HorizontalScroll.Visible -and -not $viewport.VerticalScroll.Visible) 'UX21 mixed rows have vertical-only scroll range'
         $expectedTrack=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Window}else{[Drawing.Color]::FromArgb(23,23,23)}
         $expectedThumb=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}else{$script:ColorAccent}
-        Assert-Ui ($bar.TrackColor.ToArgb() -eq $expectedTrack.ToArgb() -and $bar.ThumbColor.ToArgb() -eq $expectedThumb.ToArgb() -and $bar.ThumbHoverColor.ToArgb() -ne $bar.ThumbColor.ToArgb() -and $bar.ThumbDragColor.ToArgb() -eq $bar.ThumbHoverColor.ToArgb()) 'UX26 shared scrollbar uses red accent, brighter drag and system-aware colors'
+        $expectedDrag=if([Windows.Forms.SystemInformation]::HighContrast){$bar.ThumbHoverColor}else{$script:ColorAccent}
+        $expectedIdle=if([Windows.Forms.SystemInformation]::HighContrast){$expectedThumb}else{[LenovoVerticalScrollBar]::IdleThumbColor}
+        Assert-Ui ($bar.TrackColor.ToArgb() -eq $expectedTrack.ToArgb() -and $bar.ThumbColor.ToArgb() -eq $expectedThumb.ToArgb() -and $bar.ThumbHoverColor.ToArgb() -ne $bar.ThumbColor.ToArgb() -and $bar.ThumbDragColor.ToArgb() -eq $expectedDrag.ToArgb()) 'UX26 shared scrollbar retains fallback, brighter hover and state-specific drag ink'
         $bitmap=[Drawing.Bitmap]::new($bar.Width,$bar.Height)
         try {
             $bar.DrawToBitmap($bitmap,[Drawing.Rectangle]::new(0,0,$bitmap.Width,$bitmap.Height))
-            Assert-Ui ($bitmap.GetPixel(0,0).ToArgb() -eq $expectedTrack.ToArgb() -and $bitmap.GetPixel(3,10).ToArgb() -eq $expectedThumb.ToArgb()) 'UX20 actual scrollbar raster has dark track and thumb'
+            Assert-Ui ($bitmap.GetPixel(0,0).ToArgb() -eq $expectedTrack.ToArgb() -and $bitmap.GetPixel(3,10).ToArgb() -eq $expectedIdle.ToArgb()) 'UX20 actual scrollbar raster has dark track and thumb'
         } finally {$bitmap.Dispose()}
         $wheel=[Windows.Forms.HandledMouseEventArgs]::new([Windows.Forms.MouseButtons]::None,0,20,20,-60)
         Invoke-SceneViewportWheelScroll -Viewport $viewport -EventArgs $wheel
@@ -1525,7 +1527,7 @@ try {
         $dragBitmap=[Drawing.Bitmap]::new($bar.Width,$bar.Height)
         try {
             $bar.DrawToBitmap($dragBitmap,[Drawing.Rectangle]::new(0,0,$bar.Width,$bar.Height))
-            $dragInk=if([Windows.Forms.SystemInformation]::HighContrast){$expectedThumb}else{$bar.ThumbHoverColor}
+            $dragInk=if([Windows.Forms.SystemInformation]::HighContrast){$expectedThumb}else{$expectedDrag}
             Assert-Ui ($dragBitmap.GetPixel(3,10).ToArgb() -eq $dragInk.ToArgb()) 'UX26 actual drag raster uses active thumb ink'
         } finally {$dragBitmap.Dispose()}
         [void]$bar.GetType().GetMethod('OnMouseMove',$flags).Invoke($bar,@($thumbMove))

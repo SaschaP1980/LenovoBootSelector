@@ -1434,7 +1434,7 @@ try {
                 Assert-Lbs229 "$case persistent marker independent of one-shot" ($selected.Count -eq 1 -and $selected[0].Tag.Guid -eq 'a' -and $selected[0].Controls['DefaultPickerSelected'])
                 Assert-Lbs229 "$case familiar row geometry and full accessible text" ($rows[1].Height -eq [int](60*$scale) -and $rows[1].Controls['DefaultPickerTitle'].AccessibleDescription -eq 'Corporate' -and $rows[1].Controls['DefaultPickerSubtitle'].Text -eq 'Internal SSD')
                 $bar=$picker.Tag.Scroll
-                Assert-Lbs229 "$case long list uses existing red/dark custom scrollbar" ($bar -is [LenovoVerticalScrollBar] -and -not $picker.Tag.Body.AutoScroll -and -not $picker.Tag.Viewport.AutoScroll -and $bar.TrackColor.ToArgb() -eq [Drawing.Color]::FromArgb(23,23,23).ToArgb() -and $bar.ThumbColor -eq $script:ColorAccent)
+                Assert-Lbs229 "$case long list preserves custom scrollbar geometry and accent fallback" ($bar -is [LenovoVerticalScrollBar] -and -not $picker.Tag.Body.AutoScroll -and -not $picker.Tag.Viewport.AutoScroll -and $bar.TrackColor.ToArgb() -eq [Drawing.Color]::FromArgb(23,23,23).ToArgb() -and $bar.ThumbColor -eq $script:ColorAccent)
                 Assert-Lbs229 "$case scaled scroll extent and content clipping" ($bar.Maximum -eq [int](900*$scale)-$picker.Tag.Viewport.Height -and $bar.LargeChange -eq $picker.Tag.Viewport.Height -and $bar.Width -eq [int](8*$scale) -and $picker.Tag.Body.Right -eq $bar.Left)
                 $bar.Value=$bar.Maximum
                 Assert-Lbs229 "$case bottom scroll reaches final choice without overscroll" ($picker.Tag.Body.Top -eq -$bar.Maximum -and $picker.Tag.Body.Bottom -eq $picker.Tag.Viewport.Height -and $rows[-1].Bottom -eq $picker.Tag.Body.Height)
@@ -1526,7 +1526,7 @@ try {
         $bitmap=[Drawing.Bitmap]::new($bar.Width,$bar.Height)
         try {
             $bar.DrawToBitmap($bitmap,$bar.ClientRectangle)
-            Assert-Lbs229 'actual scrollbar paint has dark track and red thumb' ($bitmap.GetPixel(0,0).ToArgb() -eq $bar.TrackColor.ToArgb() -and $bitmap.GetPixel(3,5).ToArgb() -in @($bar.ThumbColor.ToArgb(),$bar.ThumbHoverColor.ToArgb()))
+            Assert-Lbs229 'actual scrollbar paint has dark track and adaptive idle or hover thumb' ($bitmap.GetPixel(0,0).ToArgb() -eq $bar.TrackColor.ToArgb() -and $bitmap.GetPixel(3,5).ToArgb() -in @($(if([Windows.Forms.SystemInformation]::HighContrast){$bar.ThumbColor}else{[LenovoVerticalScrollBar]::IdleThumbColor}).ToArgb(),$bar.ThumbHoverColor.ToArgb()))
         } finally { $bitmap.Dispose() }
         $flags=[Reflection.BindingFlags]::Instance -bor [Reflection.BindingFlags]::NonPublic
         $wheel=[Windows.Forms.HandledMouseEventArgs]::new([Windows.Forms.MouseButtons]::None,0,1,1,-120)
@@ -1761,7 +1761,7 @@ try {
         $oldLocale=$script:Locale
         $script:Locale=if ($oldLocale -eq 'de-DE') {'en-US'} else {'de-DE'}
         Update-ConfigurationPopupLocale -Form $active
-        Assert-Lbs229 'LBS233 settings headings and accessibility relocalize on same visible handle' ($active.Visible -and $active.Tag.Title.Text -eq (Get-LocalizedString -Key 'Settings.More') -and $active.Tag.Body.Controls['ConfigurationLocale-Settings.Language'].Text -eq (Get-LocalizedString -Key 'Settings.Language'))
+        Assert-Lbs229 'LBS233 settings headings and accessibility relocalize on same visible handle' ($active.Visible -and $active.Tag.Title.Text -eq (Get-LocalizedString -Key 'Settings.More') -and $active.Tag.Body.Controls['ConfigurationLocale-Settings.Language'].Text -ceq (Get-LocalizedString -Key 'Settings.Language').ToUpperInvariant())
         $script:Locale=$oldLocale
         $nested=New-Object Windows.Forms.Form
         $nested.ShowInTaskbar=$false
