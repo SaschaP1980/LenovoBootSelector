@@ -137,7 +137,7 @@ function Set-SceneViewportRange {
     $bar.TrackColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Window}else{[Drawing.Color]::FromArgb(23,23,23)}
     $bar.ThumbColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}else{$script:ColorAccent}
     $bar.ThumbHoverColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Highlight}else{[LenovoInteractionPalette]::Hover}
-    $bar.ThumbDragColor=$bar.ThumbHoverColor
+    $bar.ThumbDragColor=if([Windows.Forms.SystemInformation]::HighContrast){$bar.ThumbHoverColor}else{$script:ColorAccent}
     Set-SceneViewportOffset -Viewport $Viewport -Offset $Offset
     $bar.Invalidate()
 }
@@ -1435,6 +1435,16 @@ function New-StartupViewTrayMenu {
 function Update-StartupViewConfiguration {
     param($Form)
     $choice=Resolve-InitialMainViewCore (Get-AppMainViewPreferences)
+    $hint=Get-LocalizedString -Key 'Tooltip.Configuration.startup-view'
+    $hc=[Windows.Forms.SystemInformation]::HighContrast
+    foreach($name in @('ConfigurationLocale-Scenes.StartupView','ConfigurationStartupViewInfo')){
+        $label=$Form.Tag.Body.Controls[$name]
+        if(-not $label){continue}
+        $label.BackColor=if($hc){[Drawing.Color]::Transparent}else{[Drawing.Color]::FromArgb(37,37,37)}
+        if($label.AccessibleDescription -cne $hint){$label.AccessibleDescription=$hint}
+        if($Form.Tag.Tip.GetToolTip($label) -cne $hint){$Form.Tag.Tip.SetToolTip($label,$hint)}
+        if($name -eq 'ConfigurationStartupViewInfo'){$label.AccessibleName=Get-LocalizedString -Key 'Scenes.StartupView'}
+    }
     foreach($key in @('startup-scenes','startup-targets')){
         $button=$Form.Tag.Body.Controls['ConfigurationAction-'+$key]
         if(-not $button){continue}
@@ -1444,9 +1454,11 @@ function Update-StartupViewConfiguration {
         $button.Text=$name;$button.AccessibleName=$name
         $button.ChoiceSelected=$selected
         $button.Enabled=Test-StartupViewChoiceAvailable
-        $button.BackColor=$script:ColorSurface
+        $button.BackColor=[Drawing.Color]::FromArgb(37,37,37)
         $button.ForeColor=if($button.Enabled){$script:ColorPrimary}else{[Drawing.Color]::FromArgb(146,146,146)}
         $button.Cursor=if($button.Enabled){[Windows.Forms.Cursors]::Hand}else{[Windows.Forms.Cursors]::Default}
+        if($button.AccessibleDescription -cne $hint){$button.AccessibleDescription=$hint}
+        if($Form.Tag.Tip.GetToolTip($button) -cne $hint){$Form.Tag.Tip.SetToolTip($button,$hint)}
         if($changed){$button.Invalidate()}
     }
 }
@@ -1454,9 +1466,35 @@ function Update-StartupViewConfiguration {
 function Add-StartupViewConfiguration {
     param($Form)
     Add-ConfigurationHeading -Form $Form -Key 'Scenes.UiHeading' -Y 710
-    $label=New-Label -Text (Get-LocalizedString -Key 'Scenes.StartupView') -Font $Form.Tag.Bold -ForeColor $script:ColorPrimary -X 16 -Y 734 -Width 350 -Height 23
+    $label=New-Label -Text (Get-LocalizedString -Key 'Scenes.StartupView') -Font $Form.Tag.Bold -ForeColor $script:ColorPrimary -X 16 -Y 734 -Width 326 -Height 26
+    $label.Padding=[Windows.Forms.Padding]::new(8,0,0,0)
     $label.Name='ConfigurationLocale-Scenes.StartupView';$Form.Tag.Body.Controls.Add($label)
+    $info=New-Label -Text ([string][char]0x24D8) -Font $Form.Tag.Bold -ForeColor $script:ColorSecondary -X 342 -Y 734 -Width 24 -Height 26
+    $info.Name='ConfigurationStartupViewInfo'
+    $info.TextAlign=[Drawing.ContentAlignment]::MiddleCenter
+    $info.TabStop=$false
+    $Form.Tag.Body.Controls.Add($info)
     Add-ConfigurationActionButton -Form $Form -Action 'startup-scenes' -Key 'Scenes.Title' -Y 760 -Width 175
     Add-ConfigurationActionButton -Form $Form -Action 'startup-targets' -Key 'Scenes.TargetsTab' -Y 760 -X 191 -Width 175
+    # F1 on either existing keyboard choice opens its shared hint. The passive
+    # info glyph does not add a focus stop or a new configuration action.
+    foreach($key in @('startup-scenes','startup-targets')){
+        $button=$Form.Tag.Body.Controls['ConfigurationAction-'+$key]
+        $button.Add_KeyDown({
+            param($sender,$eventArgs)
+            if($eventArgs.KeyCode -ne [Windows.Forms.Keys]::F1 -or $eventArgs.Modifiers -ne [Windows.Forms.Keys]::None){return}
+            $owner=$sender.FindForm()
+            if($owner -and $owner.Visible -and $owner.ContainsFocus -and -not $script:ActiveOwnedDialog){
+                $owner.Tag.Tip.ShowManual($sender,$owner.Tag.Tip.GetToolTip($sender))
+                $eventArgs.Handled=$true
+                $eventArgs.SuppressKeyPress=$true
+            }
+        })
+        $button.Add_LostFocus({
+            param($sender,$eventArgs)
+            $owner=$sender.FindForm()
+            if($owner -and -not $owner.IsDisposed -and $owner.Tag.Tip.ManualOwner -eq $sender){$owner.Tag.Tip.HideManual()}
+        })
+    }
     Update-StartupViewConfiguration -Form $Form
 }

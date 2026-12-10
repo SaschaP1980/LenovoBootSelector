@@ -1,5 +1,9 @@
 # Test structure
 
+## Secondary Satin owner-acceptance Hotfix (LBS-345)
+
+The native `Test-LBS345-Hotfix.ps1` probe retains 22 independently counted assertions: original brand-ink source binding, shared heading composition, actual native material and scrollbar raster at 100%/250% design dimensions, hover/drag/release/disabled colors, and DE/EN grouped startup settings with accessible localized hints. The RED run against unchanged v2.0.7.0 (48511715663) returned 6/22 with all eight corrective findings represented. The existing header raster, live locale, scene scrollbar geometry and secondary-state contracts are retained and updated only for the intentional design changes. The Windows wrapper executes the new probe separately and rejects nonzero exit. These checks do not replace physical owner acceptance or the separately tracked LBS-310 focus correction.
+
 ## Secondary Premium Satin (LBS-345)
 
 `Test-LBS345-SecondarySatin.ps1` performs 52 independently counted native assertions across 1.0/2.5 design scales, DE/EN production picker/heading/action composition, explicit High Contrast brush fallback, idle and existing semantic row-state raster colors, and group-end ownership. The mandatory Windows PowerShell 5.1 wrapper invokes it separately and rejects nonzero exit. Existing owner, keyboard, dialog, menu and scroll suites remain independent. Design-scale and explicit contrast branches are not physical DPI/High Contrast acceptance.

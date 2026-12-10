@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.7.1 - Complete owner-accepted secondary Premium Satin refinements (LBS-345)
+
+- Restore original Lenovo Red brand title; unify all seven localized settings headings and close the visual gaps between headings, graphite bodies and existing choice rows.
+- Integrate Startup view and a localized Premium Satin hint with existing mouse and keyboard choice owners; preserve current-session and next-session policy.
+- Use neutral idle custom scrollbar ink, red hover and active drag states, and a moderately stronger idle row material. Preserve hit geometry, semantic states, native fallbacks and all boot/privilege behavior. LBS-310 focus correction remains separate.
+
 ## v2.0.7.0 - Refine secondary Premium Satin surfaces (LBS-345)
 
 - Extend restrained idle Satin material to Classic Boot Targets, Manage Entries and the default-target picker while preserving semantic row states, type markers and the existing Adaptive Satin focus contract.

@@ -163,6 +163,11 @@ $secondary345Probe = Join-Path $root 'tests\Test-LBS345-SecondarySatin.ps1'
 & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File $secondary345Probe
 if ($LASTEXITCODE -ne 0) { throw 'LBS-345 secondary Satin regression failed' }
 
+# LBS-345 owner acceptance Hotfix: permanent secondary rendering contracts.
+$hotfix345Probe = Join-Path $root 'tests\Test-LBS345-Hotfix.ps1'
+& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File $hotfix345Probe
+if ($LASTEXITCODE -ne 0) { throw 'LBS-345 Hotfix regression failed' }
+
 # LBS-180: isolate real file transactions and modal/file chooser lifecycles.
 foreach ($preferencesProbe in @('Test-LBS180-PortablePreferences.ps1','Test-LBS180-PreferencesTransaction.ps1','Test-LBS180-PreferencesUi.ps1','Test-LBS180-TrayLifecycle.ps1')) {
     & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File (Join-Path $root ('tests\'+$preferencesProbe))

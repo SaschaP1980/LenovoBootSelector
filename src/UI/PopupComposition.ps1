@@ -45,7 +45,7 @@ function Add-PopupHeaderSection {
     $header.BackColor = $script:ColorHeader
 
     $headerTitle = New-Label -Text 'Lenovo Boot Selector' -Font (New-Object Drawing.Font('Segoe UI', 11.5, [Drawing.FontStyle]::Bold)) `
-        -ForeColor $(if ([Windows.Forms.SystemInformation]::HighContrast) { $script:ColorAccent } else { [Drawing.Color]::FromArgb(246,92,82) }) -X 16 -Y 8 -Width 278 -Height 25
+        -ForeColor $script:ColorAccent -X 16 -Y 8 -Width 278 -Height 25
     $headerTitle.Name = 'HeaderTitleLabel'
     $script:HeaderTitleLabel = $headerTitle
     $header.Controls.Add($headerTitle)
@@ -985,7 +985,7 @@ function Update-ConfigurationPopupPresentation {
             $control.AccessibleName = $name
             $control.AccessibleDescription = $description
             $control.ForeColor = if ($control.Enabled) { $script:ColorPrimary } else { [Drawing.Color]::FromArgb(146,146,146) }
-            $control.BackColor = if ($language) { $script:ColorSurface } else { [Drawing.Color]::FromArgb(37,37,37) }
+            $control.BackColor = [Drawing.Color]::FromArgb(37,37,37)
             $control.FlatAppearance.BorderColor = if (-not $control.Enabled) { [Drawing.Color]::FromArgb(58,58,58) } elseif ($selected) { $script:ColorAccent } else { [Drawing.Color]::FromArgb(68,68,68) }
             if ($changed) { $control.Invalidate() }
         }
@@ -1019,9 +1019,16 @@ function Invoke-ConfigurationPopupAction {
     }
 }
 
+# Keep section capitalization local to the settings surface; the tray's
+# normal-case Language and Startup view labels remain unchanged.
+function Get-ConfigurationHeadingText {
+    param([string]$Key)
+    return (Get-LocalizedString -Key $Key).ToUpperInvariant()
+}
+
 function Add-ConfigurationHeading {
     param($Form,[string]$Key,[int]$Y)
-    $label = New-SecondarySectionLabel -Text (Get-LocalizedString -Key $Key) -Font $Form.Tag.Heading -ForeColor $script:ColorSecondary -X 16 -Y $Y -Width 350 -Height 22 -Grouped
+    $label = New-SecondarySectionLabel -Text (Get-ConfigurationHeadingText -Key $Key) -Font $Form.Tag.Heading -ForeColor $script:ColorSecondary -X 16 -Y $Y -Width 350 -Height 24 -Grouped
     $label.Name = 'ConfigurationLocale-' + $Key
     $Form.Tag.Body.Controls.Add($label)
 }
@@ -1068,6 +1075,7 @@ function Set-ConfigurationPopupWidth {
     $toggle = [Math]::Min([int][Math]::Round(64*$Scale),[int][Math]::Floor($width/3))
     $leftWidth = [Math]::Max(1,$width-$toggle)
     $half = [int][Math]::Floor($width/2)
+    $infoWidth = [Math]::Min([int][Math]::Round(24*$Scale),$width-1)
     foreach ($control in $body.Controls) {
         $control.Left = $margin
         if (('LenovoSatinGroupHeading' -as [type]) -and $control -is [LenovoSatinGroupHeading]) {
@@ -1078,6 +1086,8 @@ function Set-ConfigurationPopupWidth {
             'ConfigurationAutostart' { $control.Left += $leftWidth; $control.Width = $toggle }
             'ConfigurationAction-language-de' { $control.Width = $half }
             'ConfigurationAction-language-en' { $control.Left += $half; $control.Width = $width-$half }
+            'ConfigurationLocale-Scenes.StartupView' { $control.Width = $width-$infoWidth }
+            'ConfigurationStartupViewInfo' { $control.Left += $width-$infoWidth; $control.Width = $infoWidth }
             'ConfigurationAction-startup-scenes' { $control.Width = $half }
             'ConfigurationAction-startup-targets' { $control.Left += $half; $control.Width = $width-$half }
             default { $control.Width = $width }
@@ -1100,7 +1110,10 @@ function Update-ConfigurationPopupLocale {
     $Form.Tag.Tip.SetToolTip($Form.Tag.Close,(Get-LocalizedString -Key 'Tooltip.CloseSettings'))
     foreach ($control in $Form.Tag.Body.Controls) {
         if ($control.Name.StartsWith('ConfigurationLocale-')) {
-            $control.Text = Get-LocalizedString -Key $control.Name.Substring('ConfigurationLocale-'.Length)
+            $key = $control.Name.Substring('ConfigurationLocale-'.Length)
+            $control.Text = if ($key -in @('Settings.General','Settings.Language','Preferences.Heading','Maintenance.Caption','Settings.Updates','Settings.Diagnostics','Scenes.UiHeading')) {
+                Get-ConfigurationHeadingText -Key $key
+            } else { Get-LocalizedString -Key $key }
             $control.AccessibleName = $control.Text
         }
     }
@@ -1112,7 +1125,7 @@ function New-ConfigurationPopup {
     $contentHeight = if ($script:ActiveMainView -cin @('BootScenes','BootTargets')) { 802 } else { 706 }
     $form = New-AuxiliaryPopupForm -Name 'LenovoConfigurationPopup' -Title (Get-LocalizedString -Key 'Settings.More') -Subtitle (Get-LocalizedString -Key 'Settings.MoreSubtitle') -ContentHeight $contentHeight
     $groupSurface = [Drawing.Color]::FromArgb(37,37,37)
-    Add-ConfigurationHeading -Form $form -Key 'Settings.General' -Y 6
+    Add-ConfigurationHeading -Form $form -Key 'Settings.General' -Y 8
     $autostartLabel = New-Object LenovoSettingsAutostartLabel
     $autostartLabel.Name = 'ConfigurationLocale-Settings.Autostart'
     $autostartLabel.Tag = 'autostart'
@@ -1150,9 +1163,7 @@ function New-ConfigurationPopup {
     $check.Add_Click({ param($sender,$eventArgs) Invoke-ConfigurationPopupAction -Control $sender })
     $form.Tag.Body.Controls.Add($check)
     [void][LenovoSettingsAutostartHover]::new($autostartLabel,$check)
-    $language = New-SecondarySectionLabel -Text (Get-LocalizedString -Key 'Settings.Language') -Font $form.Tag.Bold -ForeColor $script:ColorPrimary -X 16 -Y 90 -Width 350 -Height 24 -Grouped
-    $language.Name = 'ConfigurationLocale-Settings.Language'
-    $form.Tag.Body.Controls.Add($language)
+    Add-ConfigurationHeading -Form $form -Key 'Settings.Language' -Y 92
     Add-ConfigurationActionButton -Form $form -Action 'language-de' -Key 'Language.German' -Y 116 -Width 175
     Add-ConfigurationActionButton -Form $form -Action 'language-en' -Key 'Language.English' -Y 116 -X 191 -Width 175
     Add-ConfigurationHeading -Form $form -Key 'Preferences.Heading' -Y 164
