@@ -514,6 +514,47 @@ try {
     $f.Result.StorageObservedUtc=$f.Context.StartedUtc.AddSeconds(-1).ToString('o')
     Assert-Scene (Reject {Get-SceneExecutionProtectedObservation -Record $one -LibraryToken 'actual-library' -Evidence $e -Result $f.Result -StartedUtc $f.Context.StartedUtc}) 'P4 storage evidence from before this attempt cannot authorize'
 
-    Write-Host "LBS286 SCENE LIBRARY TOTAL $script:passed/186"
-    if ($script:passed -ne 186) { exit 1 }
+
+    # LBS-312: isolated local layout fixture.
+    $layoutPath=Join-Path $dir 'layout.json'
+    $layoutOne=New-LocalSceneRecord -Name 'Same' -Icon game -DefaultIntent KeepUnchanged -NextTarget $a -ThemeId 'ocean-blue'
+    $layoutTwo=New-LocalSceneRecord -Name 'Same' -Icon work -DefaultIntent SetTarget -DefaultTarget $b -NextTarget $a -Span 2 -PowerAction Shutdown -ThemeId 'bordeaux'
+    $layoutThree=New-LocalSceneRecord -Name 'Third' -Icon none -DefaultIntent KeepUnchanged -NextTarget $b
+    $initialText=(ConvertTo-SceneLibraryJsonCore @($layoutOne,$layoutTwo,$layoutThree))+[Environment]::NewLine
+    [IO.File]::WriteAllText($layoutPath,$initialText)
+    $layoutContext=Get-SceneLibraryContext $layoutPath
+    $draft=New-SceneLayoutDraftCore -Scenes $layoutContext.Scenes -Token $layoutContext.Token
+    Assert-Scene ($draft.Entries.Count -eq 3 -and $draft.Entries[1].span -eq 2 -and $draft.Entries[0].Count -eq 2 -and $draft.Token -ceq $layoutContext.Token) 'LBS312 layout projection contains only ordered IDs and spans'
+    Assert-Scene (-not (Set-SceneLayoutDraftCore $draft Resize -Id $layoutOne.id -Span 1) -and $draft.Undo.Count -eq 0) 'LBS312 no-op resize does not add undo'
+    Assert-Scene ((Set-SceneLayoutDraftCore $draft Resize -Id $layoutOne.id -Span 2) -and $draft.Entries[0].span -eq 2 -and $draft.Original[0].span -eq 1 -and $layoutContext.Scenes[0].span -eq 1) 'LBS312 resize isolates draft and original records'
+    Assert-Scene ((Set-SceneLayoutDraftCore $draft Move -Id $layoutThree.id -Index 0) -and $draft.Entries[0].id -ceq $layoutThree.id -and $draft.Entries[1].id -ceq $layoutOne.id -and $draft.Undo.Count -eq 2) 'LBS312 move exact ID to final index'
+    Assert-Scene ((Undo-SceneLayoutDraftCore $draft) -and $draft.Entries[0].id -ceq $layoutOne.id -and $draft.Entries[0].span -eq 2 -and $draft.Undo.Count -eq 1) 'LBS312 undo move preserves preceding resize'
+    Assert-Scene ((Undo-SceneLayoutDraftCore $draft) -and (Test-SceneLayoutEqualCore $draft.Original $draft.Entries) -and $draft.Undo.Count -eq 0 -and -not (Undo-SceneLayoutDraftCore $draft)) 'LBS312 undo resize restores exact layout'
+    $unchanged=Complete-SceneLayoutChange -Path $layoutPath -Token $draft.Token -Layout $draft.Entries
+    Assert-Scene ($unchanged.Token -ceq $layoutContext.Token -and [IO.File]::ReadAllText($layoutPath) -ceq $initialText) 'LBS312 unchanged commit preserves exact original bytes'
+    Assert-Scene (Reject {Set-SceneLayoutDraftCore $draft Resize -Id $layoutOne.id -Span '2'}) 'LBS312 rejects coerced span'
+    Assert-Scene (Reject {Set-SceneLayoutDraftCore $draft Move -Id $layoutOne.id -Index 3}) 'LBS312 rejects invalid index'
+    Assert-Scene (Reject {New-SceneLayoutChangeCore $layoutContext.Scenes @($draft.Entries[0],$draft.Entries[0],$draft.Entries[2])}) 'LBS312 rejects duplicate layout IDs'
+    Assert-Scene (Reject {New-SceneLayoutChangeCore $layoutContext.Scenes @($draft.Entries[0],$draft.Entries[1])}) 'LBS312 rejects missing layout ID'
+    Assert-Scene (Reject {New-SceneLayoutChangeCore $layoutContext.Scenes @($draft.Entries[0],$draft.Entries[1],[ordered]@{id=[guid]::NewGuid().ToString('D');span=1})}) 'LBS312 rejects foreign layout ID'
+    Assert-Scene (Reject {New-SceneLayoutChangeCore $layoutContext.Scenes @($draft.Entries[0],$draft.Entries[1],[ordered]@{id=$layoutThree.id;span=1;nextTarget=$a})}) 'LBS312 rejects nonlayout fields'
+    [void](Set-SceneLayoutDraftCore $draft Resize -Id $layoutOne.id -Span 2)
+    [void](Set-SceneLayoutDraftCore $draft Move -Id $layoutTwo.id -Index 0)
+    Assert-Scene ([IO.File]::ReadAllText($layoutPath) -ceq $initialText) 'LBS312 dirty draft without Save leaves exact bytes unchanged'
+    $layoutSaved=Complete-SceneLayoutChange -Path $layoutPath -Token $draft.Token -Layout $draft.Entries
+    Assert-Scene ($layoutSaved.Scenes[0].id -ceq $layoutTwo.id -and $layoutSaved.Scenes[1].id -ceq $layoutOne.id -and $layoutSaved.Scenes[1].span -eq 2 -and $layoutSaved.Scenes[2].id -ceq $layoutThree.id) 'LBS312 atomic saved order and spans survive readback'
+    $preserved=$true
+    foreach($before in $layoutContext.Scenes){
+        $after=Get-SceneByIdCore $layoutSaved.Scenes $before.id
+        foreach($key in @('id','name','icon','themeId','defaultIntent','defaultTarget','nextTarget','powerAction')){
+            if($before[$key] -cne $after[$key]){$preserved=$false}
+        }
+    }
+    Assert-Scene ($preserved -and $layoutSaved.Token -cne $layoutContext.Token -and (Get-SceneExecutionRecordTokenCore $layoutSaved.Scenes[1]) -cne (Get-SceneExecutionRecordTokenCore $layoutOne)) 'LBS312 nonlayout fields preserved and exact execution tokens invalidated'
+    $savedText=[IO.File]::ReadAllText($layoutPath)
+    Assert-Scene ((Reject {Complete-SceneLayoutChange -Path $layoutPath -Token $draft.Token -Layout $draft.Original}) -and [IO.File]::ReadAllText($layoutPath) -ceq $savedText) 'LBS312 stale save fails closed preserving newer layout'
+    [IO.File]::WriteAllText($layoutPath,'{broken')
+    Assert-Scene ((Reject {Complete-SceneLayoutChange -Path $layoutPath -Token $layoutSaved.Token -Layout $draft.Entries}) -and [IO.File]::ReadAllText($layoutPath) -ceq '{broken') 'LBS312 invalid external library not overwritten'
+    Write-Host "LBS286 SCENE LIBRARY TOTAL $script:passed/204"
+    if ($script:passed -ne 204) { exit 1 }
 } finally { [IO.Directory]::Delete($dir,$true) }

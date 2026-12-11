@@ -2245,6 +2245,86 @@ try {
         $editor.Tag.Name.Text='Additional';$editor.Tag.Next.SelectedIndex=0;$editor.Tag.Save.PerformClick()
     }
     Assert-Ui ($panel.Tag.Context.Scenes.Count -eq 2 -and $panel.Tag.Editing -and $viewport.Controls[1].Controls['SceneAction-Delete']) 'UX34 saving later creation retains management mode'
+
+    # LBS-312: real scene dashboard mode, native controls and local transaction.
+    $layoutBase=Get-SceneLibraryContext (Get-SceneLibraryPath)
+    $firstId=$layoutBase.Scenes[0].id;$secondId=$layoutBase.Scenes[1].id
+    $layoutFooter=$rootPanel.Controls['SceneLayoutFooter']
+    Assert-Ui ($settingsRow.Visible -and $settingsRow.AccessibleName -ceq (Get-LocalizedString -Key 'Scenes.Layout.Entry') -and $settingsRow.Top -eq 610 -and $viewport.Height -eq 480 -and -not $layoutFooter.Visible) 'LBS312 existing Settings band becomes layout entry in management without viewport loss'
+    Invoke-PopupNavigationRow -Control $settingsRow
+    $layoutState=$panel.Tag.Layout
+    Assert-Ui ($null -ne $layoutState -and $panel.Tag.Editing -and $layoutFooter.Visible -and -not $settingsRow.Visible -and -not $mode.Visible -and -not $panel.Controls['SceneCreateButton'].Visible -and -not $tabs.Controls['MainView-BootTargets'].Enabled) 'LBS312 isolated layout submode hides other management and navigation actions'
+    Assert-Ui (-not $layoutFooter.Controls['SceneLayoutSave'].Enabled -and -not $layoutFooter.Controls['SceneLayoutUndo'].Enabled -and $layoutFooter.Controls['SceneLayoutCancel'].Enabled -and $viewport.Controls[0].Controls['SceneLayout-Grip'] -and -not $viewport.Controls[0].Controls['SceneAction-Delete'] -and -not $viewport.Controls[0].Controls['SceneExecuteButton']) 'LBS312 clean draft exposes only layout actions'
+    $viewport.Controls[0].Controls['SceneLayout-Span2'].PerformClick()
+    Assert-Ui ($viewport.Controls[0].Width -eq 358 -and $viewport.Controls[0].Tag -ceq $firstId -and $layoutState.Draft.Entries[0].span -eq 2 -and $layoutFooter.Controls['SceneLayoutSave'].Enabled -and $layoutFooter.Controls['SceneLayoutUndo'].Enabled -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $layoutBase.Token) 'LBS312 actual resize click reflows without saving'
+    $grip=$viewport.Controls[0].Controls['SceneLayout-Grip']
+    [void]$grip.Focus()
+    $keyEvent=[Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Control -bor [Windows.Forms.Keys]::End)
+    $keyMethod=[Windows.Forms.Control].GetMethod('OnKeyDown',[Reflection.BindingFlags]'Instance,NonPublic')
+    [void]$keyMethod.Invoke($grip,@($keyEvent))
+    Assert-Ui ($keyEvent.Handled -and $viewport.Controls[1].Tag -ceq $firstId -and $viewport.Controls[0].Tag -ceq $secondId -and $layoutState.Draft.Undo.Count -eq 2 -and $viewport.Controls[1].Controls['SceneLayout-Grip'].Focused) 'LBS312 connected native keyboard reorder preserves moved ID and grip focus'
+    # Native DragEventArgs through the registered event path; no synthetic power action.
+    $dragSource=$viewport.Controls[1]
+    $layoutState.Dragging=$true;$layoutState.DragId=$firstId
+    $layoutState.DragToken=[guid]::NewGuid().ToString('D');$layoutState.AcceptedIndex=$null
+    $marker=New-Object Windows.Forms.Panel
+    $marker.Visible=$false;$layoutState.Marker=$marker;$viewport.Controls.Add($marker)
+    try{
+        $data=New-Object Windows.Forms.DataObject
+        $data.SetData('LenovoBootSelector.SceneLayoutDrag',$false,$layoutState.DragToken)
+        $target=$viewport.Controls[0]
+        $point=$viewport.PointToScreen([Drawing.Point]::new($target.Left+4,$target.Top+30))
+        $args=[Windows.Forms.DragEventArgs]::new($data,0,$point.X,$point.Y,[Windows.Forms.DragDropEffects]::Move,[Windows.Forms.DragDropEffects]::None)
+        $method=[Windows.Forms.Control].GetMethod('OnDragOver',[Reflection.BindingFlags]'Instance,NonPublic')
+        [void]$method.Invoke($viewport,@($args))
+        Assert-Ui ($args.Effect -eq [Windows.Forms.DragDropEffects]::Move -and $marker.Visible -and $layoutState.Draft.Entries[1].id -ceq $firstId) 'LBS312 native drag-over displays insertion cue without mutating draft'
+        Update-SceneMainViewLayout -Form $script:Popup
+        Show-OrTogglePopup
+        Assert-Ui ($script:Popup.Visible -and $layoutState.Dragging -and -not $settingsRow.Visible -and $layoutFooter.Visible -and -not $dragSource.IsDisposed -and [object]::ReferenceEquals(($viewport.Controls | Where-Object {$_.Tag -ceq $firstId}),$dragSource)) 'LBS312 refresh and tray toggle preserve native drag source and isolated navigation'
+        $method=[Windows.Forms.Control].GetMethod('OnDragDrop',[Reflection.BindingFlags]'Instance,NonPublic')
+        [void]$method.Invoke($viewport,@($args))
+        Assert-Ui ($args.Effect -eq [Windows.Forms.DragDropEffects]::Move -and $layoutState.AcceptedIndex -eq 0 -and $layoutState.Draft.Entries[1].id -ceq $firstId) 'LBS312 native drop binds final index, mutation deferred until drag returns'
+        $foreign=New-Object Windows.Forms.DataObject
+        $foreign.SetData('LenovoBootSelector.SceneLayoutDrag',$false,'unbound')
+        $args=[Windows.Forms.DragEventArgs]::new($foreign,0,$point.X,$point.Y,[Windows.Forms.DragDropEffects]::Move,[Windows.Forms.DragDropEffects]::None)
+        [void]$method.Invoke($viewport,@($args))
+        Assert-Ui ($args.Effect -eq [Windows.Forms.DragDropEffects]::None -and $null -eq $layoutState.AcceptedIndex) 'LBS312 foreign drag data cannot reorder scene identities'
+    }finally{$marker.Dispose();$layoutState.Marker=$null;$layoutState.Dragging=$false;$layoutState.DragId='';$layoutState.DragToken='';$layoutState.AcceptedIndex=$null}
+    $layoutFooter.Controls['SceneLayoutUndo'].PerformClick()
+    Assert-Ui ($viewport.Controls[0].Tag -ceq $firstId -and $viewport.Controls[0].Width -eq 358 -and $layoutState.Draft.Undo.Count -eq 1) 'LBS312 actual Undo reverses reorder without undoing resize'
+    $layoutFooter.Controls['SceneLayoutUndo'].PerformClick()
+    Assert-Ui ($viewport.Controls[0].Width -eq 175 -and -not $layoutFooter.Controls['SceneLayoutSave'].Enabled -and -not $layoutFooter.Controls['SceneLayoutUndo'].Enabled) 'LBS312 actual Undo restores original layout and disables Save'
+    $viewport.Controls[0].Controls['SceneLayout-Span2'].PerformClick()
+    $script:Popup.Hide();$script:Popup.Show();[Windows.Forms.Application]::DoEvents()
+    Assert-Ui ([object]::ReferenceEquals($panel.Tag.Layout,$layoutState) -and $panel.Tag.Editing -and $layoutFooter.Visible -and $viewport.Controls[0].Width -eq 358 -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $layoutBase.Token) 'LBS312 popup hide and reopen retain unsaved layout without write'
+    Invoke-SceneMainViewChange -Form $script:Popup -View BootTargets
+    Assert-Ui ($script:ActiveMainView -ceq 'BootScenes' -and [object]::ReferenceEquals($panel.Tag.Layout,$layoutState)) 'LBS312 stale view navigation cannot discard a layout draft'
+    [void](Set-PopupDpiLayoutScale -Form $script:Popup -Scale 2.5)
+    Update-SceneMainViewLayout -Form $script:Popup
+    Assert-Ui ($viewport.Controls[0].Width -eq 895 -and $viewport.Controls[0].Height -eq 460 -and $layoutFooter.Top -eq 1525 -and $layoutFooter.Height -eq 95 -and $viewport.Height -eq 1200 -and -not $viewport.HorizontalScroll.Visible) 'LBS312 mixed span draft and footer use exact 250 percent design scale'
+    [void](Set-PopupDpiLayoutScale -Form $script:Popup -Scale 1)
+    Update-SceneMainViewLayout -Form $script:Popup
+    $layoutFooter.Controls['SceneLayoutCancel'].PerformClick()
+    Assert-Ui (-not $panel.Tag.Layout -and $panel.Tag.Editing -and $settingsRow.Visible -and $settingsRow.AccessibleName -ceq (Get-LocalizedString -Key 'Scenes.Layout.Entry') -and $viewport.Controls[0].Width -eq 175 -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $layoutBase.Token) 'LBS312 Cancel returns to management with exact original file'
+    $layoutLocale=Get-ActiveLocale
+    [void](Set-ActiveLocale -Locale de-DE -Persist)
+    Update-SceneMainViewLayout -Form $script:Popup
+    Assert-Ui ($settingsRow.AccessibleName -ceq 'Layout anpassen' -and $settingsRow.Controls['MoreSettingsButton'].Text -ceq 'Layout anpassen') 'LBS312 German management navigation is localized'
+    Invoke-PopupNavigationRow -Control $settingsRow
+    $viewport.Controls[0].Controls['SceneLayout-Span2'].PerformClick()
+    $grip=$viewport.Controls[0].Controls['SceneLayout-Grip']
+    $keyEvent=[Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Control -bor [Windows.Forms.Keys]::End)
+    [void]$keyMethod.Invoke($grip,@($keyEvent))
+    $layoutFooter.Controls['SceneLayoutSave'].PerformClick()
+    $layoutSaved=Get-SceneLibraryContext (Get-SceneLibraryPath)
+    Assert-Ui (-not $panel.Tag.Layout -and $panel.Tag.Editing -and $layoutSaved.Scenes[0].id -ceq $secondId -and $layoutSaved.Scenes[1].id -ceq $firstId -and $layoutSaved.Scenes[1].span -eq 2 -and $viewport.Controls[1].Width -eq 358 -and $viewport.Controls[1].Controls['SceneAction-Edit']) 'LBS312 actual Save persists exact order and span and returns to content management'
+    $mode.PerformClick()
+    Assert-Ui (-not $panel.Tag.Editing -and $settingsRow.AccessibleName -ceq 'Einstellungen' -and $viewport.Controls[1].Controls['SceneExecuteButton'] -and -not $layoutFooter.Visible) 'LBS312 Done restores original Settings and execution cards'
+    $script:Popup.Hide();$script:Popup.Show();[Windows.Forms.Application]::DoEvents()
+    Assert-Ui ($viewport.Controls[0].Tag -ceq $secondId -and $viewport.Controls[1].Tag -ceq $firstId -and $viewport.Controls[1].Width -eq 358 -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $layoutSaved.Token) 'LBS312 saved layout survives popup reopen'
+    [void](Set-ActiveLocale -Locale $layoutLocale -Persist)
+    Update-SceneMainViewLayout -Form $script:Popup
+    $mode.PerformClick()
     foreach($index in @(1,0)){
         Invoke-ModalAction $viewport.Controls[$index].Controls['SceneAction-Delete'] {
             param($dialog)
@@ -2387,8 +2467,8 @@ try {
     }
     [void](Set-ActiveLocale -Locale de-DE -Persist)
     Invoke-Lbs327ResultTests
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/753"
-    if($script:checks -ne 753){exit 1}
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/772"
+    if($script:checks -ne 772){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)

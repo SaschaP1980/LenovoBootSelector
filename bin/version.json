@@ -1,7 +1,10 @@
 {
   "schemaVersion": 2,
-  "version": "2.0.14.3",
+  "version": "2.1.0.0",
   "releaseProfile": "patch",
-  "protectedFragmentIntent": [],
+  "protectedFragmentIntent": [
+    "ps:New-PopupForm",
+    "ps:Show-OrTogglePopup"
+  ],
   "repositoryDeleteIntent": []
 }

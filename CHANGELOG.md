@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.1.0.0 - Personalized scene dashboard (LBS-312)
+
+- Replace the Settings navigation band with Customize layout only during scene management; use a dedicated layout submode with direct compact/wide selection, native drag/drop feedback, keyboard reorder, and Undo/Cancel/Save.
+- Keep an isolated ordered ID/span draft, preserve the fixed two-column packing and all eight themes, and persist only the exact validated layout through the existing atomic schema 4 transaction. Reject stale libraries and preserve all boot and power intents.
+- Keep execution and scene content operations separate from layout, retain unsaved layout on ordinary popup hiding, and restore management after Save or Cancel. Preserve all existing boot and privilege boundaries.
+
 ## v2.0.14.3 - Final scene selection cleanup (LBS-364)
 
 - Remove redundant decorative checkmarks from the symbol, theme and power-choice radio controls; keep their existing selected perimeters, surfaces, native radio semantics and system High Contrast colors.

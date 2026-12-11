@@ -225,6 +225,361 @@ function Add-SceneViewportInputHandlers {
     foreach($child in $Control.Controls){Add-SceneViewportInputHandlers -Control $child}
 }
 
+
+# LBS-312: independent presentation-only layout transaction. The saved library
+# context remains authoritative; only its ordered ID/span projection is edited.
+function Get-SceneLayoutPanel {
+    param([Windows.Forms.Form]$Form)
+    if(-not $Form -or $Form.IsDisposed){return $null}
+    $root=$Form.Controls['PopupRoot']
+    if($root){return $root.Controls['SceneLibraryPanel']}
+    return $null
+}
+
+function Test-SceneLayoutAdmission {
+    param([Windows.Forms.Panel]$Panel)
+    return ($Panel -and $Panel.Visible -and $Panel.Tag.Editing -and
+        $script:ActiveMainView -ceq 'BootScenes' -and -not $script:IsManageEntriesMode -and
+        -not $script:RestartVerification -and -not $script:BootNextPendingGuid -and
+        -not $script:DefaultTargetChangePending -and -not $script:ActiveOwnedDialog -and
+        -not $script:ActiveAuxiliaryPopup -and -not (Test-MaintenanceBusy))
+}
+
+function Test-SceneLayoutDirty {
+    param($State)
+    return ($null -ne $State -and -not (Test-SceneLayoutEqualCore -Left $State.Draft.Original -Right $State.Draft.Entries))
+}
+
+function Start-SceneLayoutMode {
+    param([Windows.Forms.Panel]$Panel)
+    if(-not (Test-SceneLayoutAdmission $Panel) -or $Panel.Tag.Layout -or
+        $Panel.Tag.Context.Status -cne 'Loaded' -or $Panel.Tag.Context.Scenes.Count -eq 0){return}
+    $fresh=Get-SceneLibraryContext -Path (Get-SceneLibraryPath)
+    if($fresh.Status -cne 'Loaded' -or $fresh.Token -cne $Panel.Tag.Context.Token){
+        $Panel.Tag.Context=$fresh
+        $Panel.Tag.Fingerprint=''
+        Update-SceneTiles -Panel $Panel -Scale ([double]$Panel.FindForm().Tag)
+        Show-ScenePersistenceNotice
+        return
+    }
+    $viewport=$Panel.Controls['SceneTileViewport']
+    $Panel.Tag.Layout=[pscustomobject]@{
+        Draft=(New-SceneLayoutDraftCore -Scenes $fresh.Scenes -Token $fresh.Token)
+        OriginalScroll=($viewport.Tag.Offset/$viewport.Tag.Scale)
+        Conflict=$false;Dragging=$false;DragId='';DragToken='';AcceptedIndex=$null;Marker=$null
+    }
+    $Panel.Tag.Fingerprint=''
+    Update-SceneMainViewLayout -Form $Panel.FindForm()
+    $cancel=$Panel.Parent.Controls['SceneLayoutFooter'].Controls['SceneLayoutCancel']
+    if($cancel.CanFocus){[void]$cancel.Focus()}
+}
+
+function Update-SceneLayoutChrome {
+    param([Windows.Forms.Panel]$Panel,[bool]$Editing,[bool]$LayoutMode)
+    $root=$Panel.Parent
+    $settings=$root.Controls['SettingsPanel']
+    $footer=$root.Controls['SceneLayoutFooter']
+    $status=$Panel.Controls['SceneLayoutStatus']
+    if($script:ActiveMainView -cne 'BootScenes' -or $script:IsManageEntriesMode){
+        if($footer){$footer.Visible=$false}
+        return
+    }
+    if($settings){
+        $key=if($Editing){'Scenes.Layout.Entry'}else{'Scenes.SettingsNavigation'}
+        $settings.AccessibleName=Get-LocalizedString -Key $key
+        $settings.Controls['MoreSettingsButton'].Text=$settings.AccessibleName
+        $settings.Controls['MoreSettingsButton'].AccessibleName=$settings.AccessibleName
+        $settings.Visible=-not $LayoutMode
+        if($script:BootTypeToolTip){
+            $tip=Get-LocalizedString -Key $(if($Editing){'Scenes.Layout.Entry'}else{'Tooltip.Settings'})
+            foreach($control in @($settings)+@($settings.Controls)){if($script:BootTypeToolTip.GetToolTip($control) -cne $tip){$script:BootTypeToolTip.SetToolTip($control,$tip)}}
+        }
+        $settings.Invalidate()
+    }
+    if(-not $footer -or -not $status){return}
+    $footer.Visible=$LayoutMode
+    $status.Visible=$LayoutMode
+    $Panel.Controls['SceneTileViewport'].AllowDrop=$LayoutMode
+    if(-not $LayoutMode){return}
+    $state=$Panel.Tag.Layout
+    $dirty=Test-SceneLayoutDirty $state
+    $key=if($state.Conflict){'Scenes.Layout.ConflictShort'}elseif($dirty){'Scenes.CardDirty'}else{'Scenes.CardUnchanged'}
+    $status.Text=Get-LocalizedString -Key $key
+    $status.AccessibleName=$status.Text
+    $status.ForeColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}elseif($state.Conflict -or $dirty){$script:ColorWarning}else{$script:ColorSecondary}
+    if($script:BootTypeToolTip -and $script:BootTypeToolTip.GetToolTip($status) -cne $status.Text){$script:BootTypeToolTip.SetToolTip($status,$status.Text)}
+    $undo=$footer.Controls['SceneLayoutUndo'];$cancel=$footer.Controls['SceneLayoutCancel'];$save=$footer.Controls['SceneLayoutSave']
+    $undo.Text=Get-LocalizedString -Key 'Manage.Undo'
+    $cancel.Text=Get-LocalizedString -Key 'Common.Cancel'
+    $save.Text=Get-LocalizedString -Key 'Scenes.Layout.Save'
+    foreach($button in @($undo,$cancel,$save)){$button.AccessibleName=$button.Text}
+    $available=(Test-SceneLayoutAdmission $Panel) -and -not $state.Dragging
+    $undo.Enabled=($available -and -not $state.Conflict -and $state.Draft.Undo.Count -gt 0)
+    $cancel.Enabled=$available
+    $save.Enabled=($available -and -not $state.Conflict -and $dirty)
+    foreach($button in @($undo,$cancel,$save)){
+        $button.TabStop=$button.Enabled
+        $button.Cursor=if($button.Enabled){[Windows.Forms.Cursors]::Hand}else{[Windows.Forms.Cursors]::Default}
+    }
+    $footer.BringToFront()
+}
+
+function Complete-SceneLayoutMode {
+    param([Windows.Forms.Panel]$Panel,[switch]$Save)
+    if(-not (Test-SceneLayoutAdmission $Panel) -or -not $Panel.Tag.Layout -or $Panel.Tag.Layout.Dragging){return}
+    $state=$Panel.Tag.Layout
+    if($Save){
+        if($state.Conflict -or -not (Test-SceneLayoutDirty $state)){return}
+        try{
+            $Panel.Tag.Context=Complete-SceneLayoutChange -Path (Get-SceneLibraryPath) -Token $state.Draft.Token -Layout $state.Draft.Entries
+        } catch {
+            $fresh=Get-SceneLibraryContext -Path (Get-SceneLibraryPath)
+            $state.Conflict=($fresh.Status -cne 'Loaded' -or $fresh.Token -cne $state.Draft.Token)
+            $Panel.Tag.Fingerprint=''
+            Update-SceneTiles -Panel $Panel -Scale ([double]$Panel.FindForm().Tag)
+            if($state.Conflict){
+                Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Scenes.Title') -Heading (Get-LocalizedString -Key 'Scenes.Layout.ConflictShort') -Message (Get-LocalizedString -Key 'Scenes.Layout.ConflictDetail') -Kind Error
+            }else{Show-ScenePersistenceNotice}
+            return
+        }
+    }else{
+        # Re-read after explicit cancellation; never overwrite external data.
+        $Panel.Tag.Context=Get-SceneLibraryContext -Path (Get-SceneLibraryPath)
+    }
+    $Panel.Tag.Layout=$null
+    $Panel.Tag.Fingerprint=''
+    $form=$Panel.FindForm()
+    Update-SceneMainViewLayout -Form $form
+    if(-not $Save){
+        Set-SceneViewportOffset -Viewport $Panel.Controls['SceneTileViewport'] -Offset ([int][Math]::Round($state.OriginalScroll*[double]$form.Tag))
+    }
+    $settings=$Panel.Parent.Controls['SettingsPanel']
+    if($settings -and $settings.CanFocus){[void]$settings.Focus()}
+}
+
+function Invoke-SceneLayoutOperation {
+    param([Windows.Forms.Panel]$Panel,[string]$Operation,[string]$Id,$Span,$Index)
+    if(-not (Test-SceneLayoutAdmission $Panel) -or -not $Panel.Tag.Layout -or
+        $Panel.Tag.Layout.Dragging -or $Panel.Tag.Layout.Conflict){return}
+    if(Set-SceneLayoutDraftCore -Draft $Panel.Tag.Layout.Draft -Operation $Operation -Id $Id -Span $Span -Index $Index){
+        Update-SceneTiles -Panel $Panel -Scale ([double]$Panel.FindForm().Tag)
+    }
+}
+
+function Invoke-SceneLayoutUndo {
+    param([Windows.Forms.Panel]$Panel)
+    if(-not (Test-SceneLayoutAdmission $Panel) -or -not $Panel.Tag.Layout -or
+        $Panel.Tag.Layout.Dragging -or $Panel.Tag.Layout.Conflict){return}
+    if(Undo-SceneLayoutDraftCore -Draft $Panel.Tag.Layout.Draft){
+        Update-SceneTiles -Panel $Panel -Scale ([double]$Panel.FindForm().Tag)
+    }
+}
+
+function Invoke-SceneLayoutKeyboardMove {
+    param([Windows.Forms.Control]$Control,[Windows.Forms.KeyEventArgs]$EventArgs)
+    if($EventArgs.Modifiers -ne [Windows.Forms.Keys]::Control){return}
+    $panel=Get-SceneLayoutPanel -Form $Control.FindForm()
+    if(-not (Test-SceneLayoutAdmission $panel) -or -not $panel.Tag.Layout -or $panel.Tag.Layout.Dragging -or $panel.Tag.Layout.Conflict){return}
+    $entries=$panel.Tag.Layout.Draft.Entries
+    $from=-1
+    for($i=0;$i -lt $entries.Count;$i++){if($entries[$i].id -ceq $Control.Tag.Id){$from=$i;break}}
+    if($from -lt 0){return}
+    $to=$from
+    switch($EventArgs.KeyCode){
+        Left {$to=[Math]::Max(0,$from-1)}
+        Up {$to=[Math]::Max(0,$from-1)}
+        Right {$to=[Math]::Min($entries.Count-1,$from+1)}
+        Down {$to=[Math]::Min($entries.Count-1,$from+1)}
+        Home {$to=0}
+        End {$to=$entries.Count-1}
+        default {return}
+    }
+    $EventArgs.Handled=$true;$EventArgs.SuppressKeyPress=$true
+    Invoke-SceneLayoutOperation -Panel $panel -Operation Move -Id $Control.Tag.Id -Index ([int]$to)
+}
+
+function Get-SceneLayoutDropDecision {
+    param([Windows.Forms.Panel]$Viewport,[object[]]$Entries,[string]$Id,[Drawing.Point]$Point)
+    if(-not $Viewport.ClientRectangle.Contains($Point)){return $null}
+    $scale=[double]$Viewport.Tag.Scale
+    $x=$Point.X/$scale
+    $y=($Point.Y+$Viewport.Tag.Offset)/$scale
+    $placements=@(Get-SceneGridPlacements -Scenes $Entries)
+    if($placements.Count -lt 2){return $null}
+    $from=-1;$slot=$placements.Count
+    for($i=0;$i -lt $placements.Count;$i++){
+        if($placements[$i].Scene.id -ceq $Id){$from=$i}
+        $r=$placements[$i].Bounds
+        if($slot -eq $placements.Count -and ($y -lt $r.Top -or ($y -le $r.Bottom+4 -and $x -lt ($r.Left+$r.Width/2.0)))){$slot=$i}
+    }
+    if($from -lt 0){return $null}
+    $index=if($slot -gt $from){$slot-1}else{$slot}
+    if($index -eq $from){return $null}
+    $r=if($slot -lt $placements.Count){$placements[$slot].Bounds}else{$placements[-1].Bounds}
+    $edge=if($slot -lt $placements.Count){$r.Left-4}else{$r.Right+4}
+    return [pscustomobject]@{
+        Index=[int]$index
+        Bounds=[Drawing.Rectangle]::new(
+            [int][Math]::Round(($edge-1)*$scale),
+            ([int][Math]::Round(($r.Top+8)*$scale)-$Viewport.Tag.Offset),
+            [Math]::Max(2,[int][Math]::Round(3*$scale)),
+            [int][Math]::Round(($r.Height-16)*$scale))
+    }
+}
+
+function Set-SceneLayoutDropFeedback {
+    param([Windows.Forms.Control]$Control,[Windows.Forms.DragEventArgs]$EventArgs,[switch]$Commit)
+    $EventArgs.Effect=[Windows.Forms.DragDropEffects]::None
+    $viewport=Get-SceneViewportFromControl -Control $Control
+    if(-not $viewport){return}
+    $panel=$viewport.Parent
+    $state=$panel.Tag.Layout
+    if(-not $state -or -not $state.Dragging -or $state.Conflict -or -not (Test-SceneLayoutAdmission $panel)){return}
+    if($state.Marker){$state.Marker.Visible=$false}
+    if($Commit){$state.AcceptedIndex=$null}
+    try{
+        $format='LenovoBootSelector.SceneLayoutDrag'
+        if(-not $EventArgs.Data.GetDataPresent($format,$false) -or
+            $EventArgs.Data.GetData($format,$false) -cne $state.DragToken -or
+            -not ($EventArgs.AllowedEffect -band [Windows.Forms.DragDropEffects]::Move)){return}
+        $point=$viewport.PointToClient([Drawing.Point]::new($EventArgs.X,$EventArgs.Y))
+        if(-not $viewport.ClientRectangle.Contains($point)){return}
+        if(-not $Commit){
+            $edge=[Math]::Max(8,[int][Math]::Round(24*$viewport.Tag.Scale))
+            $bar=$panel.Controls['SceneScroll']
+            $step=[Math]::Max(1,[int][Math]::Round($bar.SmallChange/2.0))
+            if($point.Y -lt $edge){Set-SceneViewportOffset -Viewport $viewport -Offset ($viewport.Tag.Offset-$step)}
+            elseif($point.Y -gt $viewport.ClientSize.Height-$edge){Set-SceneViewportOffset -Viewport $viewport -Offset ($viewport.Tag.Offset+$step)}
+        }
+        $decision=Get-SceneLayoutDropDecision -Viewport $viewport -Entries $state.Draft.Entries -Id $state.DragId -Point $point
+        if(-not $decision){return}
+        $EventArgs.Effect=[Windows.Forms.DragDropEffects]::Move
+        if($Commit){$state.AcceptedIndex=$decision.Index}
+        elseif($state.Marker){
+            $state.Marker.Bounds=$decision.Bounds
+            $state.Marker.Visible=$true;$state.Marker.BringToFront()
+        }
+    }catch{
+        $EventArgs.Effect=[Windows.Forms.DragDropEffects]::None
+        if($state.Marker){$state.Marker.Visible=$false}
+    }
+}
+
+function Add-SceneLayoutDropHandlers {
+    param([Windows.Forms.Control]$Control,[switch]$Children)
+    $Control.AllowDrop=$true
+    $Control.Add_DragEnter({param($sender,$eventArgs) Set-SceneLayoutDropFeedback -Control $sender -EventArgs $eventArgs})
+    $Control.Add_DragOver({param($sender,$eventArgs) Set-SceneLayoutDropFeedback -Control $sender -EventArgs $eventArgs})
+    $Control.Add_DragDrop({param($sender,$eventArgs) Set-SceneLayoutDropFeedback -Control $sender -EventArgs $eventArgs -Commit})
+    $Control.Add_DragLeave({
+        param($sender,$eventArgs)
+        $vp=Get-SceneViewportFromControl -Control $sender
+        if($vp -and $vp.Parent.Tag.Layout -and $vp.Parent.Tag.Layout.Marker){$vp.Parent.Tag.Layout.Marker.Visible=$false}
+    })
+    if($Children){foreach($child in $Control.Controls){Add-SceneLayoutDropHandlers -Control $child -Children}}
+}
+
+function Invoke-SceneLayoutDrag {
+    param([Windows.Forms.Control]$Control)
+    $panel=Get-SceneLayoutPanel -Form $Control.FindForm()
+    if(-not (Test-SceneLayoutAdmission $panel) -or -not $panel.Tag.Layout -or $panel.Tag.Layout.Dragging -or $panel.Tag.Layout.Conflict){return}
+    $state=$panel.Tag.Layout
+    if($state.Draft.Entries.Count -lt 2 -or $Control.Name -cne 'SceneLayout-Grip'){return}
+    $viewport=$panel.Controls['SceneTileViewport']
+    $state.Dragging=$true;$state.DragId=$Control.Tag.Id
+    $state.DragToken=[guid]::NewGuid().ToString('D');$state.AcceptedIndex=$null
+    $effect=[Windows.Forms.DragDropEffects]::None
+    $failed=$false
+    try{
+        $marker=New-Object Windows.Forms.Panel
+        $marker.Name='SceneLayoutDropMarker';$marker.TabStop=$false
+        $marker.BackColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Highlight}else{$script:ColorAccent}
+        $marker.Visible=$false
+        $state.Marker=$marker;$viewport.Controls.Add($marker)
+        $data=New-Object Windows.Forms.DataObject
+        $data.SetData('LenovoBootSelector.SceneLayoutDrag',$false,$state.DragToken)
+        Update-SceneLayoutChrome -Panel $panel -Editing $true -LayoutMode $true
+        $effect=$Control.DoDragDrop($data,[Windows.Forms.DragDropEffects]::Move)
+    }catch{
+        $failed=$true
+    }finally{
+        if($state.Marker){$state.Marker.Dispose();$state.Marker=$null}
+        $state.Dragging=$false;$state.DragToken='';$state.DragId=''
+    }
+    if($failed){
+        Update-SceneTiles -Panel $panel -Scale ([double]$panel.FindForm().Tag)
+        Show-LenovoNoticeDialog -Title (Get-LocalizedString -Key 'Scenes.Title') -Heading (Get-LocalizedString -Key 'Scenes.Layout.DragFailed') -Message (Get-LocalizedString -Key 'Scenes.Layout.DragFailedDetail') -Kind Error
+        return
+    }
+    if([object]::ReferenceEquals($panel.Tag.Layout,$state) -and $effect -eq [Windows.Forms.DragDropEffects]::Move -and $null -ne $state.AcceptedIndex){
+        Invoke-SceneLayoutOperation -Panel $panel -Operation Move -Id $Control.Tag.Id -Index ([int]$state.AcceptedIndex)
+    }
+    if([object]::ReferenceEquals($panel.Tag.Layout,$state)){
+        $state.AcceptedIndex=$null
+        Update-SceneTiles -Panel $panel -Scale ([double]$panel.FindForm().Tag)
+    }
+}
+
+function Add-SceneLayoutCardActions {
+    param([Windows.Forms.Panel]$Card,$Scene,[int]$Width,[Windows.Forms.ToolTip]$ToolTip,[switch]$Blocked)
+    $left=[int][Math]::Round(($Width-132)/2.0)
+    $grip=New-SceneUiButton -Text '' -X $left -Y 152 -Width 28 -Height 28
+    $grip.Name='SceneLayout-Grip';$grip.Tag=[pscustomobject]@{Id=$Scene.id;Press=[Drawing.Point]::Empty;Armed=$false}
+    $grip.AccessibleName=(Get-LocalizedString -Key 'Scenes.Layout.Move')+' '+$Scene.name
+    $grip.AccessibleDescription=Get-LocalizedString -Key 'Scenes.Layout.MoveHint'
+    $grip.Cursor=[Windows.Forms.Cursors]::SizeAll
+    $grip.Add_Paint({
+        param($sender,$eventArgs)
+        $ink=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::ControlText}elseif(-not $sender.Enabled){[LenovoInteractionPalette]::Disabled}elseif($sender.ClientRectangle.Contains($sender.PointToClient([Windows.Forms.Cursor]::Position))){[LenovoInteractionPalette]::Hover}else{[LenovoInteractionPalette]::Normal}
+        Paint-SceneEditorGlyph -Icon 'grip' -Graphics $eventArgs.Graphics -Size $sender.ClientSize -Ink $ink -GlyphFactor 1.15
+    })
+    $grip.Add_MouseDown({
+        param($sender,$eventArgs)
+        if($eventArgs.Button -eq [Windows.Forms.MouseButtons]::Left){$sender.Tag.Press=$sender.PointToScreen($eventArgs.Location);$sender.Tag.Armed=$true}
+    })
+    $grip.Add_MouseUp({param($sender,$eventArgs) $sender.Tag.Armed=$false})
+    $grip.Add_MouseMove({
+        param($sender,$eventArgs)
+        if(-not $sender.Tag.Armed -or $eventArgs.Button -ne [Windows.Forms.MouseButtons]::Left){return}
+        $p=$sender.PointToScreen($eventArgs.Location);$threshold=[Windows.Forms.SystemInformation]::DragSize
+        if([Math]::Abs($p.X-$sender.Tag.Press.X) -ge $threshold.Width/2 -or [Math]::Abs($p.Y-$sender.Tag.Press.Y) -ge $threshold.Height/2){
+            $sender.Tag.Armed=$false
+            Invoke-SceneLayoutDrag -Control $sender
+        }
+    })
+    $grip.Add_PreviewKeyDown({
+        param($sender,$eventArgs)
+        if($eventArgs.Modifiers -eq [Windows.Forms.Keys]::Control -and $eventArgs.KeyCode -in @([Windows.Forms.Keys]::Left,[Windows.Forms.Keys]::Right,[Windows.Forms.Keys]::Up,[Windows.Forms.Keys]::Down,[Windows.Forms.Keys]::Home,[Windows.Forms.Keys]::End)){$eventArgs.IsInputKey=$true}
+    })
+    $grip.Add_KeyDown({param($sender,$eventArgs) Invoke-SceneLayoutKeyboardMove -Control $sender -EventArgs $eventArgs})
+    $Card.Controls.Add($grip)
+    if($ToolTip){$ToolTip.SetToolTip($grip,$grip.AccessibleDescription)}
+    for($span=1;$span -le 2;$span++){
+        $button=New-SceneUiButton -Text (Get-LocalizedString -Key ('Scenes.Layout.Span'+$span)) -X ($left+32+($span-1)*52) -Y 152 -Width 48 -Height 28
+        $button.Name='SceneLayout-Span'+$span
+        $button.Tag=[pscustomobject]@{Id=$Scene.id;Span=$span}
+        $selected=($Scene.span -eq $span)
+        $button.AccessibleName=(Get-LocalizedString -Key ('Scenes.Layout.Size'+$span))+' '+$Scene.name
+        $button.AccessibleDescription=Get-LocalizedString -Key $(if($selected){'Scenes.Layout.Selected'}else{'Scenes.Layout.ResizeHint'})
+        if($selected){
+            $button.FlatAppearance.BorderColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Highlight}else{$script:ColorAccent}
+            $button.BackColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Highlight}else{[Drawing.Color]::FromArgb(50,50,50)}
+            if([Windows.Forms.SystemInformation]::HighContrast){$button.ForeColor=[Drawing.SystemColors]::HighlightText}
+        }
+        $button.Add_Click({
+            param($sender,$eventArgs)
+            Invoke-SceneLayoutOperation -Panel (Get-SceneLayoutPanel -Form $sender.FindForm()) -Operation Resize -Id $sender.Tag.Id -Span $sender.Tag.Span
+        })
+        $Card.Controls.Add($button)
+        if($ToolTip){$ToolTip.SetToolTip($button,$button.AccessibleName+' — '+$button.AccessibleDescription)}
+    }
+    if($Blocked){
+        foreach($button in @($Card.Controls | Where-Object {$_.Name -clike 'SceneLayout-*'})){
+            $button.Enabled=$false;$button.TabStop=$false;$button.Cursor=[Windows.Forms.Cursors]::Default
+        }
+    }
+}
+
 function Add-PopupSceneSection {
     param([Windows.Forms.Panel]$Root)
     $tabs=New-Object Windows.Forms.Panel
@@ -248,10 +603,13 @@ function Add-PopupSceneSection {
     $panel=New-Object Windows.Forms.Panel
     $panel.Name='SceneLibraryPanel';$panel.Bounds=[Drawing.Rectangle]::new(0,88,390,522)
     $panel.BackColor=$script:ColorBackground
-    $panel.Tag=[pscustomobject]@{Context=(Get-SceneLibraryContext -Path (Get-SceneLibraryPath));Fingerprint='';WheelAttached=$false;Editing=$false}
+    $panel.Tag=[pscustomobject]@{Context=(Get-SceneLibraryContext -Path (Get-SceneLibraryPath));Fingerprint='';WheelAttached=$false;Editing=$false;Layout=$null}
     $heading=New-Label -Text (Get-LocalizedString -Key 'Scenes.MyScenes') -Font ([Drawing.Font]::new('Segoe UI',[single]9,[Drawing.FontStyle]::Bold)) -ForeColor $script:ColorSecondary -X 16 -Y 5 -Width 210 -Height 30
     $heading.Name='SceneLibraryHeading'
     $panel.Controls.Add($heading)
+    $layoutStatus=New-Label -Text '' -Font ([Drawing.Font]::new('Segoe UI',[single]8.5)) -ForeColor $script:ColorSecondary -X 215 -Y 5 -Width 159 -Height 30
+    $layoutStatus.Name='SceneLayoutStatus';$layoutStatus.TextAlign=[Drawing.ContentAlignment]::MiddleRight;$layoutStatus.AutoEllipsis=$true;$layoutStatus.Visible=$false
+    $panel.Controls.Add($layoutStatus)
     $mode=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Mode.Edit') -Glyph 'edit' -X 264 -Y 6 -Width 110
     $mode.Name='SceneModeButton'
     $mode.Add_Click({param($sender,$eventArgs) Switch-SceneManagementMode -Panel $sender.Parent})
@@ -270,6 +628,8 @@ function Add-PopupSceneSection {
     $viewport.Tag=[pscustomobject]@{Offset=0;ContentHeight=0;Scale=[double]1;Busy=$false}
     $panel.Controls.Add($viewport)
     Add-SceneViewportInputHandlers -Control $viewport
+    Add-SceneLayoutDropHandlers -Control $viewport
+    $viewport.AllowDrop=$false
     $scroll=New-Object LenovoVerticalScrollBar
     $scroll.Name='SceneScroll';$scroll.Bounds=[Drawing.Rectangle]::new(382,42,8,480)
     $scroll.AccessibleRole=[Windows.Forms.AccessibleRole]::ScrollBar
@@ -287,6 +647,21 @@ function Add-PopupSceneSection {
     $scroll.BringToFront()
     $panel.Visible=$false
     $Root.Controls.Add($panel)
+
+    # A peer of SettingsPanel occupies the same band only during layout editing.
+    $footer=if('LenovoSatinChromePanel' -as [type]){New-Object LenovoSatinChromePanel}else{New-Object Windows.Forms.Panel}
+    $footer.Name='SceneLayoutFooter';$footer.Bounds=[Drawing.Rectangle]::new(0,610,390,38);$footer.BackColor=$script:ColorSurface;$footer.Visible=$false
+    $undo=New-SceneUiButton -Text (Get-LocalizedString -Key 'Manage.Undo') -X 12 -Y 4 -Width 112 -Height 30
+    $undo.Name='SceneLayoutUndo'
+    $undo.Add_Click({param($sender,$eventArgs) Invoke-SceneLayoutUndo -Panel (Get-SceneLayoutPanel -Form $sender.FindForm())})
+    $cancel=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Common.Cancel') -Glyph 'x' -X 132 -Y 4 -Width 118 -Height 30 -Footer
+    $cancel.Name='SceneLayoutCancel'
+    $cancel.Add_Click({param($sender,$eventArgs) Complete-SceneLayoutMode -Panel (Get-SceneLayoutPanel -Form $sender.FindForm())})
+    $save=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Layout.Save') -Glyph 'check' -X 258 -Y 4 -Width 120 -Height 30 -Footer -Primary
+    $save.Name='SceneLayoutSave'
+    $save.Add_Click({param($sender,$eventArgs) Complete-SceneLayoutMode -Panel (Get-SceneLayoutPanel -Form $sender.FindForm()) -Save})
+    foreach($button in @($undo,$cancel,$save)){$footer.Controls.Add($button)}
+    $Root.Controls.Add($footer)
     # The existing settings row owns navigation and focus in both views.
     # Paint only the scene-view glyph; no second clickable child or handler.
     $settings=$Root.Controls['SettingsPanel']
@@ -300,7 +675,9 @@ function Add-PopupSceneSection {
             $saved=$eventArgs.Graphics.Save()
             try {
                 $eventArgs.Graphics.TranslateTransform([single](8*$scale),0)
-                Paint-SceneEditorGlyph -Icon 'gear' -Graphics $eventArgs.Graphics -Size ([Drawing.Size]::new([int][Math]::Round(32*$scale),$sender.Height)) -Ink $ink -GlyphFactor 0.9
+                $p=$sender.Parent.Controls['SceneLibraryPanel']
+                $icon=if($p -and $p.Tag.Editing){'grid'}else{'gear'}
+                Paint-SceneEditorGlyph -Icon $icon -Graphics $eventArgs.Graphics -Size ([Drawing.Size]::new([int][Math]::Round(32*$scale),$sender.Height)) -Ink $ink -GlyphFactor 0.9
             } finally {$eventArgs.Graphics.Restore($saved)}
         })
     }
@@ -313,6 +690,8 @@ function Update-SceneMainViewLayout {
     if (-not $root) { return }
     $tabs=$root.Controls['MainViewTabs'];$panel=$root.Controls['SceneLibraryPanel']
     if (-not $tabs -or -not $panel) { return }
+    # Do not recreate or expose navigation over a native drag session.
+    if($panel.Tag.Layout -and $panel.Tag.Layout.Dragging){return}
     # The existing form wheel route remains untouched. Attach the peer scene
     # route once, so wheel input over the grid also works with focus elsewhere.
     if(-not $panel.Tag.WheelAttached){
@@ -331,7 +710,7 @@ function Update-SceneMainViewLayout {
             $p=$sender.Controls['PopupRoot'].Controls['SceneLibraryPanel']
             if(-not $p -or $p.IsDisposed){return}
             if(-not $sender.Visible){
-                if($p.Tag.Editing){$p.Tag.Editing=$false;$p.Tag.Fingerprint=''}
+                if($p.Tag.Editing -and -not $p.Tag.Layout){$p.Tag.Editing=$false;$p.Tag.Fingerprint=''}
             }elseif($script:ActiveMainView -ceq 'BootScenes' -and -not $script:IsManageEntriesMode){
                 Update-SceneTiles -Panel $p -Scale ([double]$sender.Tag)
             }
@@ -351,7 +730,7 @@ function Update-SceneMainViewLayout {
         if($sceneTab.Bounds -ne $leftBounds){$sceneTab.Bounds=$leftBounds}
         if($targetTab.Bounds -ne $rightBounds){$targetTab.Bounds=$rightBounds}
     }
-    $locked=($script:RestartVerification -or $script:BootNextPendingGuid -or $script:DefaultTargetChangePending -or (Test-MaintenanceBusy))
+    $locked=($script:RestartVerification -or $script:BootNextPendingGuid -or $script:DefaultTargetChangePending -or (Test-MaintenanceBusy) -or $panel.Tag.Layout)
     foreach ($button in $tabs.Controls) {
         $selected=([string]$button.Tag -ceq $script:ActiveMainView)
         $key=if ($button.Tag -ceq 'BootScenes') {'Scenes.Title'} else {'Scenes.TargetsTab'}
@@ -399,6 +778,13 @@ function Update-SceneMainViewLayout {
     }
     $panel.Visible=$scenes
     if ($scenes) {Update-SceneTiles -Panel $panel -Scale $scale}
+    else{
+        if($root.Controls['SceneLayoutFooter']){$root.Controls['SceneLayoutFooter'].Visible=$false}
+        if($settings -and $script:BootTypeToolTip){
+            $tip=Get-LocalizedString -Key 'Tooltip.Settings'
+            foreach($control in @($settings)+@($settings.Controls)){if($script:BootTypeToolTip.GetToolTip($control) -cne $tip){$script:BootTypeToolTip.SetToolTip($control,$tip)}}
+        }
+    }
     $maintenance=$root.Controls['MaintenanceStatePanel']
     if ($maintenance -and $maintenance.Tag -is [bool]) {
         $maintenance.Visible=($maintenance.Tag -and (-not $scenes -or (Test-MaintenanceBusy)))
@@ -410,6 +796,8 @@ function Update-SceneMainViewLayout {
 function Invoke-SceneMainViewChange {
     param([Windows.Forms.Form]$Form,[string]$View)
     if ($script:IsManageEntriesMode -or $script:RestartVerification -or $script:BootNextPendingGuid -or $script:DefaultTargetChangePending -or (Test-MaintenanceBusy) -or $script:ActiveOwnedDialog -or $script:ActiveAuxiliaryPopup) { return }
+    $p=Get-SceneLayoutPanel -Form $Form
+    if ($p -and $p.Tag.Layout) {return}
     if ($View -cnotin @('BootScenes','BootTargets')) { return }
     if ($View -cne $script:ActiveMainView) {
         try {[void](Set-AppMainView -View $View)}
@@ -422,6 +810,7 @@ function Invoke-SceneMainViewChange {
 function Switch-SceneManagementMode {
     param([Windows.Forms.Panel]$Panel)
     if(-not $Panel -or -not $Panel.Visible -or $script:ActiveMainView -cne 'BootScenes' -or $script:IsManageEntriesMode -or $script:RestartVerification -or $script:ActiveOwnedDialog -or $script:ActiveAuxiliaryPopup -or (Test-MaintenanceBusy)){return}
+    if($Panel.Tag.Layout){return}
     $context=$Panel.Tag.Context
     if($context.Status -cnotin @('Missing','Loaded') -or $context.Scenes.Count -eq 0){return}
     $Panel.Tag.Editing=-not $Panel.Tag.Editing
@@ -444,7 +833,7 @@ function Add-SceneTileLabel {
 # Normal scene actions enter the single owned execution surface directly.
 function Invoke-SceneExecutionPresentation {
     param([Windows.Forms.Panel]$Panel,[string]$Id,[Windows.Forms.Control]$Trigger)
-    if(-not $Panel -or -not $Panel.Visible -or $Panel.Tag.Editing -or $script:ActiveMainView -cne 'BootScenes' -or
+    if(-not $Panel -or -not $Panel.Visible -or $Panel.Tag.Editing -or $Panel.Tag.Layout -or $script:ActiveMainView -cne 'BootScenes' -or
         $script:ActiveOwnedDialog -or $script:ActiveAuxiliaryPopup -or (Test-SceneInspectionBlocked) -or
         -not $Trigger -or $Trigger.IsDisposed -or $Trigger.Name -cne 'SceneExecuteButton' -or
         $Trigger.Tag.Id -cne $Id -or $Trigger.FindForm() -ne $Panel.FindForm()) {return}
@@ -505,7 +894,7 @@ function Set-SceneCardTheme {
 }
 
 function New-SceneCard {
-    param([ValidateSet('Draft','Reserved','Saved')][string]$Mode,[int]$X,[int]$Y,[int]$Width,[string]$Operation,$Scene,[Windows.Forms.ToolTip]$ToolTip,[switch]$Management,[switch]$InspectionBlocked)
+    param([ValidateSet('Draft','Reserved','Saved')][string]$Mode,[int]$X,[int]$Y,[int]$Width,[string]$Operation,$Scene,[Windows.Forms.ToolTip]$ToolTip,[switch]$Management,[switch]$InspectionBlocked,[switch]$Layout,[switch]$LayoutBlocked)
     $hc=[Windows.Forms.SystemInformation]::HighContrast
     $primary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorPrimary}
     $secondary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorSecondary}
@@ -564,7 +953,9 @@ function New-SceneCard {
     $powerValue.TextAlign=[Drawing.ContentAlignment]::MiddleLeft
     # Status is not a per-card execution verdict. The draft's local change
     # state is displayed in the editor footer instead.
-    if($Mode -ceq 'Saved' -and -not $Management){
+    if($Mode -ceq 'Saved' -and $Layout){
+        Add-SceneLayoutCardActions -Card $card -Scene $Scene -Width $Width -ToolTip $ToolTip -Blocked:$LayoutBlocked
+    }elseif($Mode -ceq 'Saved' -and -not $Management){
         $review=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.Execute') -Glyph 'play' -X 8 -Y 152 -Width ($Width-16)
         $review.Name='SceneExecuteButton'
         $review.Tag=[pscustomobject]@{Id=$Scene.id}
@@ -661,8 +1052,8 @@ function Set-SceneCardContent {
 }
 
 function New-SceneTile {
-    param($Scene,[int]$X,[int]$Y,[int]$Width,[double]$Scale,[switch]$Management,[switch]$InspectionBlocked)
-    $tile=New-SceneCard -Mode Saved -X $X -Y $Y -Width $Width -Scene $Scene -ToolTip $script:BootTypeToolTip -Management:$Management -InspectionBlocked:$InspectionBlocked
+    param($Scene,[int]$X,[int]$Y,[int]$Width,[double]$Scale,[switch]$Management,[switch]$InspectionBlocked,[switch]$Layout,[switch]$LayoutBlocked)
+    $tile=New-SceneCard -Mode Saved -X $X -Y $Y -Width $Width -Scene $Scene -ToolTip $script:BootTypeToolTip -Management:$Management -InspectionBlocked:$InspectionBlocked -Layout:$Layout -LayoutBlocked:$LayoutBlocked
     $tile.Tag=$Scene.id
     if($Scene.themeId -cne 'graphite-grey'){Set-SceneCardTheme -Card $tile -ThemeId $Scene.themeId}
     $default=if($Scene.defaultIntent -ceq 'KeepUnchanged'){Get-LocalizedString -Key 'Scenes.EditorKeepDefault'}else{Get-SceneTargetText -Guid $Scene.defaultTarget}
@@ -670,7 +1061,7 @@ function New-SceneTile {
     Set-SceneCardContent -Card $tile -Title $Scene.name -Icon $Scene.icon -DefaultText $default -NextText (Get-SceneTargetText -Guid $Scene.nextTarget) -PowerAction $Scene.powerAction -ToolTip $script:BootTypeToolTip -DefaultAccent $defaultAccent -NextAccent (Get-SceneTargetAccent -Guid $Scene.nextTarget) -DefaultKeepUnchanged:($Scene.defaultIntent -ceq 'KeepUnchanged')
     Set-PopupControlPhysicalScale -Control $tile -Scale $Scale -UseStoredBaseline $false
     $tile.DesignScale=$Scale
-    $tile.AccessibleDescription=if (-not $Management) {Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'}else{Get-LocalizedString -Key 'Scenes.StoredOnly'}
+    $tile.AccessibleDescription=if($Layout){Get-LocalizedString -Key 'Scenes.Layout.CardHint'}elseif(-not $Management){Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'}else{Get-LocalizedString -Key 'Scenes.StoredOnly'}
     if($script:BootTypeToolTip){$script:BootTypeToolTip.SetToolTip($tile,$tile.Text+[Environment]::NewLine+$tile.AccessibleDescription)}
     return $tile
 }
@@ -745,6 +1136,7 @@ function Update-SceneTiles {
     # Freeze the visible scene projection from reservation through cleanup;
     # no replacement of the selected card or its normal ink under the scrim.
     if($script:RestartVerification -and $script:RestartVerification.Kind -ceq 'Scene'){return}
+    if($Panel.Tag.Layout -and $Panel.Tag.Layout.Dragging){return}
     $viewport=$Panel.Controls['SceneTileViewport']
     $context=$Panel.Tag.Context
     $locale=Get-ActiveLocale
@@ -756,20 +1148,22 @@ function Update-SceneTiles {
     $locked=[bool]$script:RestartVerification
     if(-not $valid -or $empty){$Panel.Tag.Editing=$false}
     $editing=[bool]$Panel.Tag.Editing
-    $caption.Text=Get-LocalizedString -Key $(if($editing){'Scenes.Mode.Heading'}else{'Scenes.MyScenes'})
-    $caption.Width=[int][Math]::Round($(if($editing){120}else{210})*$Scale)
+    $layoutMode=($null -ne $Panel.Tag.Layout)
+    $caption.Text=Get-LocalizedString -Key $(if($layoutMode){'Scenes.Layout.Entry'}elseif($editing){'Scenes.Mode.Heading'}else{'Scenes.MyScenes'})
+    $caption.Width=[int][Math]::Round($(if($editing -and -not $layoutMode){120}else{210})*$Scale)
     $caption.AccessibleName=$caption.Text
-    $caption.AccessibleDescription=Get-LocalizedString -Key 'Scenes.ExecutionUnavailable'
+    $caption.AccessibleDescription=Get-LocalizedString -Key $(if($layoutMode){'Scenes.Layout.CardHint'}else{'Scenes.ExecutionUnavailable'})
     if($script:BootTypeToolTip){$script:BootTypeToolTip.SetToolTip($caption,$caption.AccessibleDescription)}
     $mode.Text=Get-LocalizedString -Key $(if($editing){'Scenes.Mode.Done'}else{'Scenes.Mode.Edit'})
     $mode.AccessibleName=$mode.Text
     $mode.Glyph=if($editing){'check'}else{'edit'}
     $mode.Emphasized=$editing
-    $modeVisible=($valid -and -not $empty)
+    $modeVisible=($valid -and -not $empty -and -not $layoutMode)
     $mode.Visible=$modeVisible;$mode.Enabled=($modeVisible -and -not $locked);$mode.TabStop=$mode.Enabled
     $create.Text=Get-LocalizedString -Key 'Scenes.New';$create.AccessibleName=$create.Text
-    $createVisible=($valid -and $editing)
+    $createVisible=($valid -and $editing -and -not $layoutMode)
     $create.Visible=$createVisible;$create.Enabled=($createVisible -and -not $locked);$create.TabStop=$create.Enabled
+    Update-SceneLayoutChrome -Panel $Panel -Editing $editing -LayoutMode $layoutMode
     # Rebuild only for real presentation changes; never read firmware or the
     # scene file on a background refresh. Preserve scroll/focus where possible.
     $inspectionBlocked=(Test-SceneInspectionBlocked)
@@ -778,7 +1172,9 @@ function Update-SceneTiles {
         $defaultInk=if($scene.defaultIntent -ceq 'KeepUnchanged'){[Drawing.Color]::Empty}else{Get-SceneTargetAccent -Guid $scene.defaultTarget}
         @($scene.id,$t.Default,$t.Next,$defaultInk.ToArgb(),(Get-SceneTargetAccent -Guid $scene.nextTarget).ToArgb(),$inspectionBlocked)
     })
-    $fingerprint=ConvertTo-Json -Compress -Depth 6 -InputObject @($context.Status,$context.Token,$locale,$Scale,$editing,$locked,$projection)
+    $layoutBlocked=($layoutMode -and ($Panel.Tag.Layout.Conflict -or -not (Test-SceneLayoutAdmission $Panel)))
+    $layoutFingerprint=if($layoutMode){@($Panel.Tag.Layout.Draft.Entries,$layoutBlocked)}else{$null}
+    $fingerprint=ConvertTo-Json -Compress -Depth 6 -InputObject @($context.Status,$context.Token,$locale,$Scale,$editing,$locked,$projection,$layoutMode,$layoutFingerprint)
     if ($Panel.Tag.Fingerprint -ceq $fingerprint) {return}
     # Keep the originating tile/button alive for the shared modal cutout.
     # Reconcile the latest cached projection after the editor closes.
@@ -790,7 +1186,7 @@ function Update-SceneTiles {
     if ($viewport.ContainsFocus) {
         foreach ($tile in $viewport.Controls) {
             foreach ($control in $tile.Controls) {
-                if ($control.Focused -and $control.Tag -and ($control.Name -like 'SceneAction-*' -or $control.Name -ceq 'SceneExecuteButton')) {$focusId=$control.Tag.Id;$focusAction=$control.Name}
+                if ($control.Focused -and $control.Tag -and ($control.Name -like 'SceneAction-*' -or $control.Name -like 'SceneLayout-*' -or $control.Name -ceq 'SceneExecuteButton')) {$focusId=$control.Tag.Id;$focusAction=$control.Name}
             }
         }
     }
@@ -835,12 +1231,14 @@ function Update-SceneTiles {
             Add-SceneViewportInputHandlers -Control $state
             $contentHeight=[int][Math]::Round(354*$Scale)
         } else {
-            $placements=@(Get-SceneGridPlacements -Scenes $context.Scenes)
+            $renderScenes=if($layoutMode){(New-SceneLayoutChangeCore -Scenes $context.Scenes -Layout $Panel.Tag.Layout.Draft.Entries).Scenes}else{$context.Scenes}
+            $placements=@(Get-SceneGridPlacements -Scenes @($renderScenes))
             foreach($placement in $placements){
                 $r=$placement.Bounds
-                $tile=New-SceneTile -Scene $placement.Scene -X $r.X -Y $r.Y -Width $r.Width -Scale $Scale -Management:$editing -InspectionBlocked:([bool]$inspectionBlocked)
+                $tile=New-SceneTile -Scene $placement.Scene -X $r.X -Y $r.Y -Width $r.Width -Scale $Scale -Management:$editing -InspectionBlocked:([bool]$inspectionBlocked) -Layout:$layoutMode -LayoutBlocked:$layoutBlocked
                 $viewport.Controls.Add($tile)
                 Add-SceneViewportInputHandlers -Control $tile
+                if($layoutMode){Add-SceneLayoutDropHandlers -Control $tile -Children}
             }
             $bottom=$placements[-1].Bounds.Bottom
             $contentHeight=[int][Math]::Round(($bottom+12)*$Scale)
@@ -918,6 +1316,8 @@ function Paint-SceneEditorGlyph {
         $pen.LineJoin=[Drawing.Drawing2D.LineJoin]::Round
         $paths=@()
         switch -CaseSensitive ($Icon) {
+            'grid' {$paths=@('2,2 10,2 10,10 2,10 2,2','14,2 22,2 22,10 14,10 14,2','2,14 10,14 10,22 2,22 2,14','14,14 22,14 22,22 14,22 14,14')}
+            'grip' {$paths=@('4,6 20,6','4,12 20,12','4,18 20,18')}
             'gear' {$paths=@('9,2 15,2 16,5 19,5 22,9 20,12 22,15 19,19 16,19 15,22 9,22 8,19 5,19 2,15 4,12 2,9 5,5 8,5 9,2','12,8 15,9 16,12 15,15 12,16 9,15 8,12 9,9 12,8')}
             'edit' {$paths=@('3,21 4,15 16,3 21,8 9,20 3,21','13,6 18,11','4,15 9,20')}
             'duplicate' {$paths=@('7,7 21,7 21,21 7,21 7,7','17,3 3,3 3,17')}
@@ -1535,7 +1935,7 @@ function Invoke-SceneLibraryAction {
     if ($context.Status -cnotin @('Missing','Loaded')) {return}
     # Admission is mode-aware even if a stale native action is invoked.
     if(-not $Panel.Visible -or $script:ActiveMainView -cne 'BootScenes' -or $Operation -cnotin @('Create','Edit','Duplicate','Delete')){return}
-    if(-not $Panel.Tag.Editing -and -not ($Operation -ceq 'Create' -and $context.Scenes.Count -eq 0)){return}
+    if($Panel.Tag.Layout -or (-not $Panel.Tag.Editing -and -not ($Operation -ceq 'Create' -and $context.Scenes.Count -eq 0))){return}
     $owner=$Panel.FindForm()
     try {
         $scene=if($Operation -cne 'Create'){Get-SceneByIdCore -Scenes $context.Scenes -Id $Id}else{$null}
