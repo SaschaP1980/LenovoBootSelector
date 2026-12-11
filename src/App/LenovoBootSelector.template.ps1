@@ -2789,8 +2789,8 @@ public static class LenovoScenePowerGlyph
 {
     public static void DrawRestart(Graphics g,Pen pen,float size) {
         float u=size/24f;
-        g.DrawArc(pen,2.5f*u,2.5f*u,19*u,19*u,30f,305f);
-        g.DrawLines(pen,new PointF[]{new PointF(20.6f*u,2.1f*u),new PointF(20.6f*u,8f*u),new PointF(14.7f*u,8f*u)});
+        g.DrawArc(pen,3f*u,3f*u,18*u,18*u,32f,303f);
+        g.DrawLines(pen,new PointF[]{new PointF(20.2f*u,2.2f*u),new PointF(20.2f*u,8.2f*u),new PointF(14.2f*u,8.2f*u)});
     }
 }
 public sealed class LenovoSceneActionButton : Button
@@ -3019,24 +3019,31 @@ public sealed class LenovoSceneThemeMaterial
             { "bordeaux", new LenovoSceneThemeMaterial("2B181F","41252F","623644","573540","493039","F296B1","633B48","41252F","41252F","34222A") }
         };
     public static readonly Func<LenovoActionButton,PaintEventArgs,bool,bool,bool> ManagementPaintProvider=PaintManagementAction;
+    // Static illustration is a paint-only projection, never an enabled state.
+    public static bool IsIllustratedManagementAction(LenovoActionButton button) {
+        var card=button.Parent as LenovoScenePreviewCard;
+        return !button.Enabled && card!=null && card.Name=="SceneEditorPreview" &&
+            (button.Name=="SceneAction-Edit" || button.Name=="SceneAction-Duplicate" || button.Name=="SceneAction-Delete");
+    }
     private static bool PaintManagementAction(LenovoActionButton button,PaintEventArgs e,bool hovered,bool down) {
         var sceneCard=button.Parent as LenovoScenePreviewCard;
         if(sceneCard==null || SystemInformation.HighContrast) return false;
         var theme=sceneCard.ThemeMaterial;
-        // A draft is a passive card projection, not a row of available actions.
-        if(!button.Enabled && sceneCard.Name=="SceneEditorPreview") {
-            e.Graphics.Clear(sceneCard.BackColor);
-            return true;
+        bool illustrated=IsIllustratedManagementAction(button);
+        bool visualEnabled=button.Enabled || illustrated;
+        if(illustrated) { hovered=button.Name!="SceneAction-Duplicate"; down=false; }
+        // Graphite retains canonical saved idle/pressed/disabled paths.
+        if(theme==null && (!visualEnabled || !hovered || down)) {
+            if(illustrated) { e.Graphics.Clear(sceneCard.BackColor); return true; }
+            return false;
         }
-        // Graphite retains its canonical idle, pressed and disabled paths.
-        if(theme==null && (!button.Enabled || !hovered || down)) return false;
-        Color edge=theme==null?LenovoInteractionPalette.Hover:theme.ActionEdge(button.Enabled,hovered,down);
-        if(button.Enabled && hovered && button.Name=="SceneAction-Delete") edge=LenovoInteractionPalette.Hover;
+        Color edge=theme==null?LenovoInteractionPalette.Hover:theme.ActionEdge(visualEnabled,hovered,down);
+        if(visualEnabled && hovered && button.Name=="SceneAction-Delete") edge=LenovoInteractionPalette.Hover;
         e.Graphics.Clear(sceneCard.BackColor);
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
         int inset=Math.Max(1,(int)Math.Round(button.Width/28f));
         var bounds=new Rectangle(inset,inset,Math.Max(1,button.Width-2*inset-1),Math.Max(1,button.Height-2*inset-1));
-        using(var fill=theme==null?new SolidBrush(button.FlatAppearance.MouseOverBackColor):theme.ActionBrush(bounds,button.Enabled,hovered,down)) e.Graphics.FillEllipse(fill,bounds);
+        using(var fill=theme==null?new SolidBrush(button.FlatAppearance.MouseOverBackColor):theme.ActionBrush(bounds,visualEnabled,hovered,down)) e.Graphics.FillEllipse(fill,bounds);
         using(var pen=new Pen(edge)) e.Graphics.DrawEllipse(pen,bounds);
         return true;
     }
@@ -3108,28 +3115,30 @@ public sealed class LenovoSceneThemeOption : RadioButton
     protected override void OnSystemColorsChanged(EventArgs e) { base.OnSystemColorsChanged(e); Invalidate(); }
     protected override void OnPaint(PaintEventArgs e) {
         bool hc=SystemInformation.HighContrast;
-        float scale=Math.Max(.1f,Height/32f);
+        float scale=Math.Max(.1f,Height/34f);
         Color surface=hc?SystemColors.Control:BackColor;
         Color ink=hc?SystemColors.ControlText:ForeColor;
         e.Graphics.Clear(surface);
         int inset=Math.Max(2,(int)Math.Round(3*scale));
         Rectangle sample=new Rectangle(inset,inset,Math.Max(1,Width-2*inset),Math.Max(1,Height-2*inset));
+        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+        using(var path=LenovoSceneChoiceSurface.Path(sample,3*scale))
         using(var fill=hc?new SolidBrush(Checked?SystemColors.Highlight:SystemColors.Window):ThemeMaterial==null?
-            LenovoSatinMaterial.CreateSurfaceBrush(sample,GraphiteSurface,LenovoSatinRole.Card,false):ThemeMaterial.CardBrush(sample))
-            e.Graphics.FillRectangle(fill,sample);
-        Color border=hc?SystemColors.WindowText:ThemeMaterial==null?Color.FromArgb(62,62,62):ThemeMaterial.Contour;
-        using(var pen=new Pen(border)) e.Graphics.DrawRectangle(pen,sample.X,sample.Y,Math.Max(0,sample.Width-1),Math.Max(0,sample.Height-1));
+            LenovoSatinMaterial.CreateSurfaceBrush(sample,GraphiteSurface,LenovoSatinRole.Card,false):ThemeMaterial.CardBrush(sample)) {
+            e.Graphics.FillPath(fill,path);
+            Color border=hc?SystemColors.WindowText:ThemeMaterial==null?Color.FromArgb(62,62,62):ThemeMaterial.Contour;
+            using(var pen=new Pen(border)) e.Graphics.DrawPath(pen,path);
+        }
         Color symbol=hc?(Checked?SystemColors.HighlightText:SystemColors.WindowText):ThemeMaterial==null?LenovoInteractionPalette.Hover:ThemeMaterial.Symbol;
         int dot=Math.Max(2,(int)Math.Round(5*scale));
         using(var brush=new SolidBrush(symbol)) e.Graphics.FillEllipse(brush,sample.X+inset,sample.Y+inset,dot,dot);
-        if(Checked) {
-            float x=Width/2f,y=Height/2f;
-            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-            using(var pen=new Pen(hc?SystemColors.HighlightText:Color.White,Math.Max(1,1.7f*scale)))
-                e.Graphics.DrawLines(pen,new PointF[]{new PointF(x-5*scale,y),new PointF(x-1*scale,y+4*scale),new PointF(x+6*scale,y-4*scale)});
-        }
-        if(Checked || hot) using(var pen=new Pen(hc?SystemColors.Highlight:Checked?LenovoInteractionPalette.Hover:Color.FromArgb(128,128,128),Checked?Math.Max(1,scale):1))
-            e.Graphics.DrawRectangle(pen,1,1,Math.Max(0,Width-3),Math.Max(0,Height-3));
+        if(Checked)
+            LenovoSceneChoiceSurface.DrawSelectionCheck(e.Graphics,Width/2f-6*scale,Height/2f-6*scale,scale,
+                hc?SystemColors.HighlightText:LenovoInteractionPalette.Hover);
+        if(Checked || hot)
+            using(var path=LenovoSceneChoiceSurface.Path(new Rectangle(1,1,Math.Max(1,Width-2),Math.Max(1,Height-2)),4*scale))
+            using(var pen=new Pen(hc?SystemColors.Highlight:Checked?Color.FromArgb(225,37,27):Color.FromArgb(128,128,128),Checked?Math.Max(1,scale):1))
+                e.Graphics.DrawPath(pen,path);
         if(Focused && LenovoFocusInk.KeyboardCueVisible(true))
             LenovoFocusInk.DrawGeometry(e.Graphics,LenovoFocusInk.Inset(ClientRectangle,scale,3f),scale,LenovoFocusGeometry.Contour,hc,ink,surface);
     }
@@ -3194,7 +3203,7 @@ public sealed class LenovoScenePreviewCard : Panel
 public static class LenovoSceneChoiceSurface
 {
     public const int RadiusDesign=4;
-    private static GraphicsPath Path(Rectangle b,float radius) {
+    internal static GraphicsPath Path(Rectangle b,float radius) {
         float w=Math.Max(1,b.Width-1),h=Math.Max(1,b.Height-1);
         float d=Math.Min(Math.Min(w,h),Math.Max(1,radius*2));
         float x=b.Left,y=b.Top;
@@ -3202,6 +3211,17 @@ public static class LenovoSceneChoiceSurface
         p.AddArc(x,y,d,d,180,90); p.AddArc(x+w-d,y,d,d,270,90);
         p.AddArc(x+w-d,y+h-d,d,d,0,90); p.AddArc(x,y+h-d,d,d,90,90); p.CloseFigure();
         return p;
+    }
+    // Shared persistent-selection check; focus and admission remain native.
+    public static void DrawSelectionCheck(Graphics g,float x,float y,float scale,Color ink) {
+        var state=g.Save();
+        try {
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var pen=new Pen(ink,Math.Max(1,1.6f*scale))) {
+                pen.StartCap=LineCap.Round; pen.EndCap=LineCap.Round; pen.LineJoin=LineJoin.Round;
+                g.DrawLines(pen,new PointF[]{new PointF(x,y+6*scale),new PointF(x+4*scale,y+10*scale),new PointF(x+12*scale,y+2*scale)});
+            }
+        }finally{g.Restore(state);}
     }
     public static void PaintField(Graphics g,Rectangle bounds,Color background,Color fill,Color border,float scale,bool satin) {
         var state=g.Save();
@@ -3383,6 +3403,7 @@ public sealed class LenovoSceneTargetSelector : Button
     private int ownerDismissMessage=-1;
     [DllImport("user32.dll")] private static extern int GetMessageTime();
     public System.Collections.Generic.List<LenovoSceneTargetChoice> Items { get { return items; } }
+    public int FieldDesignHeight { get; set; }
     public Font TitleFont { get; set; }
     public Font SubtitleFont { get; set; }
     public Font GlyphFont { get; set; }
@@ -3414,10 +3435,58 @@ public sealed class LenovoSceneTargetSelector : Button
         UseVisualStyleBackColor=false; AccessibleRole=AccessibleRole.ComboBox; Cursor=Cursors.Hand;
         BackColor=Color.FromArgb(36,36,36); PrimaryInk=Color.FromArgb(238,238,238);
         SecondaryInk=Color.FromArgb(184,184,184); SelectedSurface=Color.FromArgb(50,50,50);
-        AccentColor=Color.FromArgb(225,37,27);
+        AccentColor=Color.FromArgb(225,37,27); FieldDesignHeight=42;
         SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
     }
-    private int U(double units) { return Math.Max(1,(int)Math.Round(units * Height / 42.0)); }
+    private float DesignScale { get { return Height/(float)Math.Max(1,FieldDesignHeight); } }
+    private int U(double units) { return Math.Max(1,(int)Math.Round(units * DesignScale)); }
+    // Closed two-line fields keep their fixed height. Measure GDI line
+    // metrics in the actual paint context instead of assuming 18/16 pixels.
+    // Only the compact projection may use a smaller font; popup and
+    // single-line fields retain the canonical fonts and geometry.
+    private int[] LayoutCompactText(Graphics g,Rectangle bounds,string title,string subtitle,Color ink,Color secondary,bool draw) {
+        Font originalTitle=TitleFont??Font, originalSubtitle=SubtitleFont??Font;
+        Font titleFont=originalTitle, subtitleFont=originalSubtitle;
+        int inset=U(1), available=Math.Max(1,bounds.Height-2*inset);
+        var measureFlags=TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine;
+        var probe=new Size(32767,32767);
+        string titleProbe=String.IsNullOrEmpty(title)?"Ag":title;
+        string subtitleProbe=String.IsNullOrEmpty(subtitle)?"Ag":subtitle;
+        int titleHeight=0,subtitleHeight=0;
+        try {
+            for(int step=0;step<=8;step++) {
+                titleHeight=Math.Max(TextRenderer.MeasureText(g,titleProbe,titleFont,probe,measureFlags).Height,TextRenderer.MeasureText(g,"Ag",titleFont,probe,measureFlags).Height);
+                subtitleHeight=Math.Max(TextRenderer.MeasureText(g,subtitleProbe,subtitleFont,probe,measureFlags).Height,TextRenderer.MeasureText(g,"Ag",subtitleFont,probe,measureFlags).Height);
+                if(titleHeight+subtitleHeight<=available || step==8) break;
+                float nextTitle=Math.Max(8f,originalTitle.SizeInPoints-(step+1)*0.5f);
+                float nextSubtitle=Math.Max(8f,originalSubtitle.SizeInPoints-(step+1)*0.5f);
+                if(nextTitle>=titleFont.SizeInPoints && nextSubtitle>=subtitleFont.SizeInPoints) break;
+                if(!Object.ReferenceEquals(titleFont,originalTitle)) titleFont.Dispose();
+                if(!Object.ReferenceEquals(subtitleFont,originalSubtitle)) subtitleFont.Dispose();
+                titleFont=originalTitle; subtitleFont=originalSubtitle;
+                titleFont=new Font(originalTitle.FontFamily,nextTitle,originalTitle.Style,GraphicsUnit.Point);
+                subtitleFont=new Font(originalSubtitle.FontFamily,nextSubtitle,originalSubtitle.Style,GraphicsUnit.Point);
+            }
+            int upper=Math.Min(titleHeight,Math.Max(1,available-1));
+            int lower=Math.Min(subtitleHeight,Math.Max(0,available-upper));
+            int gap=Math.Min(U(1),Math.Max(0,available-upper-lower));
+            int top=Math.Max(inset,(bounds.Height-upper-lower-gap)/2);
+            int lowerTop=top+upper+gap;
+            if(draw) {
+                var flags=measureFlags|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis;
+                TextRenderer.DrawText(g,title??String.Empty,titleFont,new Rectangle(bounds.Left,bounds.Top+top,bounds.Width,upper),ink,flags);
+                if(lower>0) TextRenderer.DrawText(g,subtitle??String.Empty,subtitleFont,new Rectangle(bounds.Left,bounds.Top+lowerTop,bounds.Width,lower),secondary,flags);
+            }
+            return new int[]{titleHeight,subtitleHeight,upper,lower,top,lowerTop,(int)Math.Round(titleFont.SizeInPoints*10),(int)Math.Round(subtitleFont.SizeInPoints*10)};
+        }finally{
+            if(!Object.ReferenceEquals(titleFont,originalTitle)) titleFont.Dispose();
+            if(!Object.ReferenceEquals(subtitleFont,originalSubtitle)) subtitleFont.Dispose();
+        }
+    }
+    public int[] GetCompactTextMetrics(Graphics g) {
+        var item=SelectedItem;
+        return LayoutCompactText(g,ClientRectangle,item==null?EmptyText:item.Title,item==null?String.Empty:item.Subtitle,PrimaryInk,SecondaryInk,false);
+    }
     private void PaintChoice(Graphics g, Rectangle b, int index, bool field, bool hover, bool focus, bool pressed, bool enabled)
     {
         bool hc=SystemInformation.HighContrast;
@@ -3429,7 +3498,7 @@ public sealed class LenovoSceneTargetSelector : Button
             (enabled?PrimaryInk:LenovoInteractionPalette.DisabledText);
         Color secondary=hc || !enabled ? ink : SecondaryInk;
         Color border=hc?SystemColors.WindowText:(!enabled?Color.FromArgb(65,65,65):pressed?Color.FromArgb(148,148,148):hover?Color.FromArgb(112,112,112):Color.FromArgb(80,80,80));
-        if(field && !hc) LenovoSceneChoiceSurface.PaintField(g,b,Parent==null?BackColor:Parent.BackColor,surface,border,Height/42f,enabled && !hover && !focus && !pressed);
+        if(field && !hc) LenovoSceneChoiceSurface.PaintField(g,b,Parent==null?BackColor:Parent.BackColor,surface,border,DesignScale,enabled && !hover && !focus && !pressed);
         else using (var brush=new SolidBrush(surface)) g.FillRectangle(brush,b);
         if (chosen) using (var brush=new SolidBrush(hc ? ink : enabled?Color.FromArgb(158,158,158):LenovoInteractionPalette.Disabled))
             g.FillRectangle(brush,b.Left,b.Top,U(3),b.Height);
@@ -3458,9 +3527,13 @@ public sealed class LenovoSceneTargetSelector : Button
         if (String.IsNullOrEmpty(subtitle)) {
             TextRenderer.DrawText(g,title??String.Empty,TitleFont??Font,new Rectangle(left,b.Top,width,b.Height),ink,flags);
         } else {
-            int upper=U(21);
-            TextRenderer.DrawText(g,title??String.Empty,TitleFont??Font,new Rectangle(left,b.Top+U(2),width,upper),ink,flags);
-            TextRenderer.DrawText(g,subtitle,SubtitleFont??Font,new Rectangle(left,b.Top+upper+U(1),width,Math.Max(1,b.Height-upper-U(3))),secondary,flags);
+            if(field && FieldDesignHeight==36) {
+                LayoutCompactText(g,new Rectangle(left,b.Top,width,b.Height),title,subtitle,ink,secondary,true);
+            } else {
+                int upper=U(21);
+                TextRenderer.DrawText(g,title??String.Empty,TitleFont??Font,new Rectangle(left,b.Top+U(2),width,upper),ink,flags);
+                TextRenderer.DrawText(g,subtitle,SubtitleFont??Font,new Rectangle(left,b.Top+upper+U(1),width,Math.Max(1,b.Height-upper-U(3))),secondary,flags);
+            }
         }
         if (field || chosen) {
             float cx=actionRect.Left+actionRect.Width/2f, cy=b.Top+b.Height/2f;
@@ -3473,7 +3546,7 @@ public sealed class LenovoSceneTargetSelector : Button
         focus=focus && LenovoFocusInk.KeyboardCueVisible(true);
         if (field || focus) {
             if(hc) using (var pen=new Pen(border)) g.DrawRectangle(pen,b.Left,b.Top,Math.Max(0,b.Width-1),Math.Max(0,b.Height-1));
-            if (focus) LenovoFocusInk.DrawGeometry(g,Rectangle.Inflate(b,-U(3),-U(3)),Height/42f,
+            if (focus) LenovoFocusInk.DrawGeometry(g,Rectangle.Inflate(b,-U(3),-U(3)),DesignScale,
                 field?LenovoFocusGeometry.Contour:LenovoFocusGeometry.Corners,hc,ink,surface);
         }
     }
@@ -3518,7 +3591,7 @@ public sealed class LenovoSceneTargetSelector : Button
         if (drop!=null) { drop.Dispose(); drop=null; }
         rows.Clear(); restoreFocus=false;
         Rectangle field=RectangleToScreen(ClientRectangle), work=Screen.FromControl(this).WorkingArea;
-        rowHeight=Height;
+        rowHeight=U(42);
         int below=work.Bottom-field.Bottom, above=field.Top-work.Top;
         bool useBelow=below>=Math.Min(items.Count,6)*rowHeight+2 || below>=above;
         int room=useBelow?below:above;
