@@ -2789,8 +2789,8 @@ public static class LenovoScenePowerGlyph
 {
     public static void DrawRestart(Graphics g,Pen pen,float size) {
         float u=size/24f;
-        g.DrawArc(pen,3*u,3*u,18*u,18*u,32f,283f);
-        g.DrawLines(pen,new PointF[]{new PointF(18.36f*u,1.8f*u),new PointF(18.36f*u,5.64f*u),new PointF(14.2f*u,5.64f*u)});
+        g.DrawArc(pen,2.5f*u,2.5f*u,19*u,19*u,30f,305f);
+        g.DrawLines(pen,new PointF[]{new PointF(20.6f*u,2.1f*u),new PointF(20.6f*u,8f*u),new PointF(14.7f*u,8f*u)});
     }
 }
 public sealed class LenovoSceneActionButton : Button
@@ -2974,7 +2974,7 @@ public sealed class LenovoSceneStatusLabel : Label
         int side=Math.Max(1,(int)Math.Round(12*scale)),gap=Math.Max(1,(int)Math.Round(5*scale));
         var flags=TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.EndEllipsis;
         int textWidth=Math.Min(Math.Max(1,Width-side-gap),TextRenderer.MeasureText(e.Graphics,Text,Font,new Size(Width,Height),flags).Width);
-        int left=Math.Max(0,Width-side-gap-textWidth);
+        int left=TextAlign==ContentAlignment.MiddleLeft?0:Math.Max(0,Width-side-gap-textWidth);
         var saved=e.Graphics.Save();
         try {
             e.Graphics.TranslateTransform(left,(Height-side)/2f);
