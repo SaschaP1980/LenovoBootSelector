@@ -149,3 +149,7 @@ After the owner rejected the first native layout and approved a refined visual c
 ### LBS-364 — v2.0.14.2 polishing
 
 The editor retains its 390 x 793 footprint, with 36-design-pixel closed target selectors and 42-design-pixel popup rows, 34-design-pixel theme swatches, balanced group spacing and a more generous 76-design-pixel footer. The shared selection check and matched power-choice optical scale preserve native radio state and accessibility. The centered draft card demonstrates Edit theme hover, Duplicate idle and Delete destructive hover through the same management painter as saved cards; illustrative paint is not enablement, focus or action admission. High Contrast retains system-disabled semantics. All eight themes, saved-card geometry, draft transactions, boot/power intent and safety owners remain unchanged. Actual owner visual acceptance remains pending.
+
+### LBS-364 — v2.0.14.3 final selection cleanup
+
+The existing selected perimeter, surface and glyph/theme cues confirm the symbol, theme and power choices without redundant decorative checkmarks. Native checked state, exclusive radio groups, accessible names, system High Contrast, keyboard focus, Save and popup row checkmarks, layout, preview and action ownership remain unchanged. Owner visual acceptance of the implementing version remains separate from technical qualification.
