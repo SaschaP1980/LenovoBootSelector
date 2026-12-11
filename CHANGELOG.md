@@ -1,5 +1,13 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.14.1 - Scene editor visual acceptance Hotfix (LBS-364)
+
+- Remove the redundant Optional symbol label and description; retain exactly one explicit symbol choice including No symbol.
+- Refine the integrated header and three thin Lenovo-red section separators, field and helper spacing, and left-aligned change-status footer; use system ink in High Contrast.
+- Match regular-weight power choice typography and refine the canonical circular Restart arrowhead, preserving Shutdown and all scene action semantics.
+- Retain the eight theme swatches, exact saved-card preview geometry, passive management icons and all transaction, focus and modality owners. Increase the editor design height from 742 to 793 for measurable breathing room.
+- Extend the existing native scene editor group by 32 assertions and reconcile prior optional-label and layout contracts.
+
 ## v2.0.14.0 - Boot Scenes editor consistency (LBS-364)
 
 - Align selected symbol, theme and name counter metadata; retain all eight inline themes, compact editor height and live draft preview.

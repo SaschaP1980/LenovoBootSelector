@@ -1396,6 +1396,27 @@ function Test-Lbs364SelectorStateRaster($Selector) {
     }finally{$g.Dispose();$bitmap.Dispose()}
 }
 
+# LBS-364 Hotfix: the arrowhead must be an actual part of the shared
+# native vector, not just a small arc that passes a generic bounding test.
+function Test-Lbs364HotfixRestartArrow([double]$Scale) {
+    $size=[int][Math]::Round(48*$Scale)
+    $bmp=[Drawing.Bitmap]::new($size,$size)
+    $g=[Drawing.Graphics]::FromImage($bmp)
+    $pen=[Drawing.Pen]::new([Drawing.Color]::White,[single](1.7*$size/24.0))
+    try {
+        $g.Clear([Drawing.Color]::Black)
+        $g.SmoothingMode=[Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $pen.StartCap=[Drawing.Drawing2D.LineCap]::Round;$pen.EndCap=$pen.StartCap
+        $pen.LineJoin=[Drawing.Drawing2D.LineJoin]::Round
+        [LenovoScenePowerGlyph]::DrawRestart($g,$pen,[single]$size)
+        foreach($xy in @(@(20.6,4),@(17,8),@(2.5,12),@(12,21.5))){
+            $pixel=$bmp.GetPixel([int][Math]::Round($xy[0]*$size/24.0),[int][Math]::Round($xy[1]*$size/24.0))
+            if($pixel.R -lt 180){return $false}
+        }
+        return $true
+    }finally{$pen.Dispose();$g.Dispose();$bmp.Dispose()}
+}
+
 function Invoke-Lbs364EditorTests($TargetGuid) {
     $oldLocale=Get-ActiveLocale
     $before=(Get-SceneLibraryContext (Get-SceneLibraryPath)).Token
@@ -1416,10 +1437,27 @@ function Invoke-Lbs364EditorTests($TargetGuid) {
                         Assert-Ui ($aligned -and $st.SelectedLabel.Top -eq (Get-UiControl $editor 'SceneEditorSymbolLabel').Top -and $st.ThemeValue.Top -eq $st.ThemeLabel.Top -and $st.SelectedLabel.Text -ceq (Get-LocalizedString -Key 'Scenes.Icon.game') -and $st.ThemeLabel.Text -ceq (Get-LocalizedString -Key 'Scenes.Theme.Label') -and $st.ThemeValue.Text -ceq (Get-SceneThemeName 'graphite-grey')) "LBS364 $case aligned secondary metadata"
                         $divider=Get-UiControl $editor 'SceneEditorBehaviorDivider'
                         $footer=Get-UiControl $editor 'SceneEditorFooter'
-                        Assert-Ui ($area.Contains($editor.Bounds) -and $divider.Top -gt $st.ThemeRow.Bottom -and $st.Default.Top -gt $divider.Bottom -and $st.Preview.Bottom -lt $footer.Top -and $st.PreviewStatus.Parent -eq $footer -and $st.PreviewStatus.Bottom -le $st.Save.Top -and $st.Save.Bottom -le $footer.Height -and ($scale -eq 1 -or $st.Root.AutoScroll)) "LBS364 $case compact layout and footer status"
+                        Assert-Ui ($area.Contains($editor.Bounds) -and $divider.Top -gt $st.ThemeRow.Bottom -and $st.Default.Top -gt $divider.Bottom -and $st.Preview.Bottom -lt $footer.Top -and $st.PreviewStatus.Parent -eq $footer -and $st.PreviewStatus.Bottom -le $st.Save.Top -and $st.Save.Bottom -le $footer.Height -and ($scale -eq 1 -or ($st.Root.AutoScroll -and $st.Root.AutoScrollMinSize.Width -eq 975 -and $st.Root.AutoScrollMinSize.Height -eq 1983))) "LBS364 $case compact layout and footer status"
                         Assert-Ui ($st.Default.TitleFont.Equals($st.Next.TitleFont) -and $st.Default.SelectedSurface -eq [Drawing.Color]::FromArgb(50,50,50) -and $st.Next.SelectedSurface -eq $st.Default.SelectedSurface -and (Get-UiControl $editor 'SceneEditorPowerLabel').Text -ceq (Get-LocalizedString -Key 'Scenes.Card.PowerLabel') -and $st.DefaultHint.Text -ceq (Get-LocalizedString -Key 'Scenes.EditorDefaultHint') -and (Get-UiControl $editor 'SceneEditorNextHint').Text -ceq (Get-LocalizedString -Key 'Scenes.EditorNextHint')) "LBS364 $case neutral target hierarchy and independent intent wording"
                         Assert-Ui ((Test-Lbs364SelectorStateRaster $st.Default) -and (Test-Lbs364SelectorStateRaster $st.Next)) "LBS364 $case actual selector painter neutral idle selected hover pressed and disabled surfaces"
-                        Assert-Ui ($st.Symbols[0].Parent.AccessibleDescription -ceq (Get-LocalizedString -Key 'Scenes.EditorOptional') -and @($st.ThemeOptions).Count -eq 8 -and $st.PreviewStatus.StatusKind -ceq 'unchanged' -and -not $st.Save.Enabled -and $st.PreviewStatus.AccessibleName -ceq $st.PreviewStatus.Text) "LBS364 $case optional and unchanged accessible state"
+                        Assert-Ui ($null -eq (Get-UiControl $editor 'SceneEditorOptional') -and [string]::IsNullOrEmpty($st.Symbols[0].Parent.AccessibleDescription) -and @($st.Symbols|Where-Object Checked).Count -eq 1 -and @($st.ThemeOptions).Count -eq 8 -and $st.PreviewStatus.StatusKind -ceq 'unchanged' -and -not $st.Save.Enabled -and $st.PreviewStatus.AccessibleName -ceq $st.PreviewStatus.Text) "LBS364 $case exclusive symbol and unchanged accessible state"
+                        $previewLine=Get-UiControl $editor 'SceneEditorPreviewDivider'
+                        $footerLine=Get-UiControl $editor 'SceneEditorFooterDivider'
+                        $headerLine=Get-UiControl $editor 'SceneEditorHeaderAccent'
+                        $expectedInk=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::ControlText}else{$script:ColorAccent}
+                        $lineFit=$true
+                        foreach($line in @($divider,$previewLine,$footerLine,$headerLine)){
+                            $lineFit=$lineFit -and $null -ne $line -and $line.BackColor -eq $expectedInk -and $line.Height -ge [Math]::Floor($scale) -and $line.Height -le [Math]::Ceiling($scale) -and -not $line.TabStop
+                        }
+                        Assert-Ui ($lineFit -and $divider.Left -eq $previewLine.Left -and $divider.Width -eq $footerLine.Width -and $headerLine.Width -eq $headerLine.Parent.Width -and $headerLine.Bottom -eq $headerLine.Parent.Height -and $previewLine.Top -gt (Get-UiControl $editor 'SceneEditorPowerHint').Bottom -and $footerLine.Top -gt $st.Preview.Bottom -and $footer.Top -ge $footerLine.Bottom) "LBS364H $case three thin Lenovo section lines and horizontal header accent"
+                        $nameField=$st.Name.Parent;$defaultLabel=Get-UiControl $editor 'SceneEditorDefaultLabel';$nextLabel=Get-UiControl $editor 'SceneEditorNextLabel';$nextHint=Get-UiControl $editor 'SceneEditorNextHint';$powerLabel=Get-UiControl $editor 'SceneEditorPowerLabel';$powerRow=$st.PowerButtons[0].Parent
+                        $gaps=@(($st.Default.Top-$defaultLabel.Bottom),($st.DefaultHint.Top-$st.Default.Bottom),($nextLabel.Top-$st.DefaultHint.Bottom),($st.Next.Top-$nextLabel.Bottom),($nextHint.Top-$st.Next.Bottom),($powerLabel.Top-$nextHint.Bottom),($powerRow.Top-$powerLabel.Bottom),($st.Save.Top-$st.PreviewStatus.Bottom),($footer.Height-$st.Save.Bottom))
+                        Assert-Ui (@($gaps|Where-Object {$_ -lt [Math]::Floor(3*$scale)}).Count -eq 0 -and $nextLabel.Top-$st.DefaultHint.Bottom -ge [Math]::Floor(8*$scale) -and $powerLabel.Top-$nextHint.Bottom -ge [Math]::Floor(16*$scale) -and $st.PreviewStatus.TextAlign -eq [Drawing.ContentAlignment]::MiddleLeft -and $st.PreviewStatus.Left -eq $st.Save.Parent.Controls['SceneEditorCancel'].Left -and $nameField.Bottom -lt (Get-UiControl $editor 'SceneEditorSymbolLabel').Top) "LBS364H $case measured helper and footer breathing room"
+                        Assert-Ui (@($st.PowerButtons|Where-Object {$_.Font.Bold -or -not $_.Font.Equals($st.Next.TitleFont)}).Count -eq 0 -and (Test-Lbs364HotfixRestartArrow $scale)) "LBS364H $case regular power typography and recognizable shared arrowhead"
+                        (Get-UiControl $editor 'SceneSymbol-none').Checked=$true
+                        $noneOk=$st.SelectedIcon -ceq 'none' -and $st.SelectedLabel.Text -ceq (Get-LocalizedString -Key 'Scenes.Icon.none') -and $st.PreviewGlyph.Tag -ceq 'none' -and -not $st.PreviewGlyph.Visible -and $st.PreviewTitle.Left -eq [int][Math]::Round(8*$scale) -and @($st.Symbols|Where-Object Checked).Count -eq 1 -and $st.Save.Enabled
+                        (Get-UiControl $editor 'SceneSymbol-game').Checked=$true
+                        Assert-Ui ($noneOk -and $st.SelectedIcon -ceq 'game' -and $st.PreviewGlyph.Tag -ceq 'game' -and $st.PreviewTitle.Left -eq [int][Math]::Round(34*$scale) -and @($st.Symbols|Where-Object Checked).Count -eq 1 -and -not $st.Save.Enabled -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $before) "LBS364H $case no-symbol selection accurately projects and reverts without persistence"
                         $st.Name.Text='Changed';$dirty=$st.Save.Enabled -and $st.PreviewStatus.StatusKind -ceq 'dirty'
                         $st.Name.Text='';$invalid=-not $st.Save.Enabled
                         $st.Name.Text=$record.name
@@ -1514,8 +1552,8 @@ try {
     if($Lbs304Only){Invoke-Lbs304ThemeTests $b;return}
     if($Lbs364Only){
         Invoke-Lbs364EditorTests $b
-        Write-Host "LBS364 EDITOR TOTAL $script:checks/176"
-        if($script:checks -ne 176){throw 'Unexpected LBS364 focused total'}
+        Write-Host "LBS364 EDITOR TOTAL $script:checks/208"
+        if($script:checks -ne 208){throw 'Unexpected LBS364 focused total'}
         return
     }
     if($Lbs351Only){
@@ -1624,7 +1662,7 @@ try {
         Assert-Ui ($editor.FormBorderStyle -eq [Windows.Forms.FormBorderStyle]::None -and (Get-UiControl $editor 'SceneEditorHeader').BackColor -eq $script:ColorHeader -and (Get-UiControl $editor 'DialogClose').DialogResult -eq [Windows.Forms.DialogResult]::Cancel) 'Scene editor uses integrated dark dialog header'
         Assert-Ui (@($editor.Tag.PowerButtons).Count -eq 2 -and $editor.Tag.SelectedPowerAction -ceq 'Restart') 'Scene editor exposes two power intents and restart default'
         Assert-Ui ($editor.Tag.Name.Parent.Name -ceq 'SceneEditorNameField' -and $editor.Tag.Name.Left -ge 6 -and $editor.Tag.Name.Top -gt 0 -and $editor.Tag.Name.Parent.Height -lt 36) 'Scene editor name field has real inset and compact height'
-        Assert-Ui ($editor.Tag.Root.AutoScrollMinSize.Height -le 742 -and $editor.Tag.Root.Controls['SceneEditorFooter'].Top -ge 488) 'Scene editor uses compact design geometry'
+        Assert-Ui ($editor.Tag.Root.AutoScrollMinSize.Height -le 793 -and $editor.Tag.Root.Controls['SceneEditorFooter'].Top -ge 488) 'Scene editor uses compact design geometry'
         Assert-Ui ($editor.Tag.Preview.Height -eq 184 -and $editor.Tag.Save.Height -eq 36 -and $editor.CancelButton.Height -eq 36 -and $editor.Tag.Symbols[0].Height -eq 32 -and $editor.Tag.PowerButtons[0].Height -eq 32 -and $editor.Tag.Preview.Bottom -lt $editor.Tag.Save.Parent.Top) 'Scene editor prioritizes preview space and footer hit areas within the compact editor footprint'
         Assert-Ui ($editor.Tag.Name.MaxLength -eq 40 -and $editor.Tag.Name.BackColor -ne [Drawing.SystemColors]::Window) 'Scene editor dark bounded name input'
         Assert-Ui (@($editor.Tag.Symbols).Count -eq 7 -and @($editor.Tag.Symbols | Where-Object Checked).Count -eq 1 -and $editor.Tag.SelectedIcon -ceq 'none') 'Scene editor exposes seven mutually exclusive native symbols'
@@ -2173,7 +2211,7 @@ try {
         $probe.Tag.Next.SelectedIndex=0
         Assert-Ui ($probe.Tag.PreviewNext.DotAccent -eq $probe.Tag.Next.SelectedItem.DisplayAccent -and $probe.Tag.Preview.DesignScale -eq 2.5 -and $probe.Tag.PreviewNext.Width -gt 300) 'UX45 target color and scale retained at 250 percent'
         Assert-Ui ($probe.Tag.Preview.Height -eq 460 -and $probe.Tag.PreviewPowerGlyph.Top -eq $probe.Tag.PreviewPower.Top -and $probe.Tag.PreviewPower.Bottom -lt $probe.Tag.Preview.StatusDividerY -and $probe.Tag.Save.Height -eq 90 -and $probe.Tag.PowerButtons[0].Height -eq 80) 'Scene editor preview and footer preserve scaled spacing at 250 percent'
-        Assert-Ui ($probe.ClientSize.Height -le $area.Height -and $probe.ClientSize.Width -le $area.Width -and $probe.Tag.Root.AutoScroll -and $probe.Tag.Root.AutoScrollMinSize.Height -eq 1855 -and $probe.Tag.Preview.CornerRadius -eq 15 -and $probe.Tag.Name.Parent.Width -eq 895 -and $probe.Tag.Name.Left -ge 15) 'Scene editor 250 percent layout retains scroll access on constrained work area'
+        Assert-Ui ($probe.ClientSize.Height -le $area.Height -and $probe.ClientSize.Width -le $area.Width -and $probe.Tag.Root.AutoScroll -and $probe.Tag.Root.AutoScrollMinSize.Height -eq 1983 -and $probe.Tag.Root.AutoScrollMinSize.Width -eq 975 -and $probe.Tag.Preview.CornerRadius -eq 15 -and $probe.Tag.Name.Parent.Width -eq 895 -and $probe.Tag.Name.Left -ge 15) 'Scene editor 250 percent layout retains scroll access on constrained work area'
     } finally {$probe.Dispose()}
     # Real target model and alias, not inference from a display name.
     $oldEntries=$script:CurrentEntries;$oldAliases=$script:EntryAliases
@@ -2202,7 +2240,7 @@ try {
         $probe.Tag.Default.SelectedIndex=1
         Assert-Ui ($probe.Tag.DefaultHint.Text -ceq 'Setzt beim Ausführen den dauerhaften Standard.') 'UX47 localized German concrete hint'
         $probe.Tag.Default.SelectedIndex=0
-        Assert-Ui ($probe.Text -ceq 'Szene erstellen' -and $probe.Tag.Save.Text -ceq 'Speichern' -and $probe.Tag.Default.SelectedItem.Label -ceq 'Unverändert lassen' -and (Get-UiControl $probe 'SceneEditorOptional').Text -ceq 'Optional') 'Scene editor German approved terminology'
+        Assert-Ui ($probe.Text -ceq 'Szene erstellen' -and $probe.Tag.Save.Text -ceq 'Speichern' -and $probe.Tag.Default.SelectedItem.Label -ceq 'Unverändert lassen' -and $null -eq (Get-UiControl $probe 'SceneEditorOptional') -and $probe.Tag.SelectedLabel.Text -ceq 'Kein Symbol' -and @($probe.Tag.Symbols|Where-Object Checked).Count -eq 1) 'Scene editor German approved terminology'
     } finally {$probe.Dispose()}
     Update-SceneMainViewLayout -Form $script:Popup
     Assert-Ui ($tabs.Controls['MainView-BootScenes'].Text -ceq 'Start-Szenen' -and $tabs.Controls['MainView-BootTargets'].Text -ceq 'Startziele') 'German tab localization'
@@ -2281,8 +2319,8 @@ try {
     }
     [void](Set-ActiveLocale -Locale de-DE -Persist)
     Invoke-Lbs327ResultTests
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/721"
-    if($script:checks -ne 721){exit 1}
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/753"
+    if($script:checks -ne 753){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)
