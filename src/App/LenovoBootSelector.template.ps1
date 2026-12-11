@@ -3014,15 +3014,17 @@ public sealed class LenovoSceneThemeMaterial
     public static readonly Func<LenovoActionButton,PaintEventArgs,bool,bool,bool> ManagementPaintProvider=PaintManagementAction;
     private static bool PaintManagementAction(LenovoActionButton button,PaintEventArgs e,bool hovered,bool down) {
         var sceneCard=button.Parent as LenovoScenePreviewCard;
-        if(sceneCard==null || !sceneCard.HasCustomTheme) return false;
+        if(sceneCard==null || SystemInformation.HighContrast) return false;
         var theme=sceneCard.ThemeMaterial;
-        Color edge=theme.ActionEdge(button.Enabled,hovered,down);
+        // Graphite retains its canonical idle, pressed and disabled paths.
+        if(theme==null && (!button.Enabled || !hovered || down)) return false;
+        Color edge=theme==null?LenovoInteractionPalette.Hover:theme.ActionEdge(button.Enabled,hovered,down);
         if(button.Enabled && hovered && button.Name=="SceneAction-Delete") edge=LenovoInteractionPalette.Hover;
         e.Graphics.Clear(sceneCard.BackColor);
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
         int inset=Math.Max(1,(int)Math.Round(button.Width/28f));
         var bounds=new Rectangle(inset,inset,Math.Max(1,button.Width-2*inset-1),Math.Max(1,button.Height-2*inset-1));
-        using(var fill=theme.ActionBrush(bounds,button.Enabled,hovered,down)) e.Graphics.FillEllipse(fill,bounds);
+        using(var fill=theme==null?new SolidBrush(button.FlatAppearance.MouseOverBackColor):theme.ActionBrush(bounds,button.Enabled,hovered,down)) e.Graphics.FillEllipse(fill,bounds);
         using(var pen=new Pen(edge)) e.Graphics.DrawEllipse(pen,bounds);
         return true;
     }
@@ -3098,64 +3100,26 @@ public sealed class LenovoSceneThemeOption : RadioButton
         Color surface=hc?SystemColors.Control:BackColor;
         Color ink=hc?SystemColors.ControlText:ForeColor;
         e.Graphics.Clear(surface);
-        int inset=Math.Max(2,(int)Math.Round(5*scale));
-        int sw=Math.Max(1,(int)Math.Round(48*scale));
-        Rectangle sample=new Rectangle(inset,inset,sw,Math.Max(1,Height-2*inset));
-        using(var fill=hc?new SolidBrush(SystemColors.Window):ThemeMaterial==null?
+        int inset=Math.Max(2,(int)Math.Round(3*scale));
+        Rectangle sample=new Rectangle(inset,inset,Math.Max(1,Width-2*inset),Math.Max(1,Height-2*inset));
+        using(var fill=hc?new SolidBrush(Checked?SystemColors.Highlight:SystemColors.Window):ThemeMaterial==null?
             LenovoSatinMaterial.CreateSurfaceBrush(sample,GraphiteSurface,LenovoSatinRole.Card,false):ThemeMaterial.CardBrush(sample))
             e.Graphics.FillRectangle(fill,sample);
         Color border=hc?SystemColors.WindowText:ThemeMaterial==null?Color.FromArgb(62,62,62):ThemeMaterial.Contour;
         using(var pen=new Pen(border)) e.Graphics.DrawRectangle(pen,sample.X,sample.Y,Math.Max(0,sample.Width-1),Math.Max(0,sample.Height-1));
-        Color symbol=hc?SystemColors.WindowText:ThemeMaterial==null?LenovoInteractionPalette.Hover:ThemeMaterial.Symbol;
+        Color symbol=hc?(Checked?SystemColors.HighlightText:SystemColors.WindowText):ThemeMaterial==null?LenovoInteractionPalette.Hover:ThemeMaterial.Symbol;
         int dot=Math.Max(2,(int)Math.Round(5*scale));
         using(var brush=new SolidBrush(symbol)) e.Graphics.FillEllipse(brush,sample.X+inset,sample.Y+inset,dot,dot);
-        int left=sample.Right+inset*2, reserve=Math.Max(18,(int)Math.Round(26*scale));
-        TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(left,0,Math.Max(1,Width-left-reserve),Height),ink,
-            TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis);
         if(Checked) {
-            float x=Width-reserve/2f,y=Height/2f;
-            using(var pen=new Pen(hc?SystemColors.Highlight:LenovoInteractionPalette.Hover,Math.Max(1,1.7f*scale)))
+            float x=Width/2f,y=Height/2f;
+            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var pen=new Pen(hc?SystemColors.HighlightText:Color.White,Math.Max(1,1.7f*scale)))
                 e.Graphics.DrawLines(pen,new PointF[]{new PointF(x-5*scale,y),new PointF(x-1*scale,y+4*scale),new PointF(x+6*scale,y-4*scale)});
         }
-        if(Checked || hot) using(var pen=new Pen(hc?SystemColors.Highlight:Checked?LenovoInteractionPalette.Hover:Color.FromArgb(82,82,82)))
-            e.Graphics.DrawRectangle(pen,0,0,Math.Max(0,Width-1),Math.Max(0,Height-1));
+        if(Checked || hot) using(var pen=new Pen(hc?SystemColors.Highlight:Checked?LenovoInteractionPalette.Hover:Color.FromArgb(128,128,128),Checked?Math.Max(1,scale):1))
+            e.Graphics.DrawRectangle(pen,1,1,Math.Max(0,Width-3),Math.Max(0,Height-3));
         if(Focused && LenovoFocusInk.KeyboardCueVisible(true))
             LenovoFocusInk.DrawGeometry(e.Graphics,LenovoFocusInk.Inset(ClientRectangle,scale,3f),scale,LenovoFocusGeometry.Contour,hc,ink,surface);
-    }
-}
-
-// A short, bounded reveal does not resize or reflow either owned window.
-public sealed class LenovoSceneThemePickerForm : Form
-{
-    private Timer reveal;
-    private System.Diagnostics.Stopwatch clock;
-    public int RevealDirection { get; set; }
-    private void SetRevealRegion(int width) {
-        Region old=Region;
-        Region=new Region(new Rectangle(RevealDirection<0?Width-width:0,0,width,Height));
-        if(old!=null)old.Dispose();
-    }
-    private void FinishReveal() {
-        if(reveal!=null){reveal.Stop();reveal.Dispose();reveal=null;}
-        Region old=Region;Region=null;if(old!=null)old.Dispose();
-    }
-    protected override void OnShown(EventArgs e) {
-        if(RevealDirection!=0 && !SystemInformation.HighContrast && SystemInformation.IsMenuAnimationEnabled) {
-            clock=System.Diagnostics.Stopwatch.StartNew();
-            SetRevealRegion(Math.Max(1,Width/5));
-            reveal=new Timer();reveal.Interval=15;
-            reveal.Tick+=delegate {
-                double t=Math.Min(1,clock.Elapsed.TotalMilliseconds/120);
-                if(t>=1){FinishReveal();return;}
-                SetRevealRegion(Math.Max(1,(int)Math.Round(Width*(.2+.8*t))));
-            };
-            reveal.Start();
-        }
-        base.OnShown(e);
-    }
-    protected override void Dispose(bool disposing) {
-        if(disposing)FinishReveal();
-        base.Dispose(disposing);
     }
 }
 
