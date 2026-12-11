@@ -1,5 +1,12 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.14.2 - Scene editor UX polishing (LBS-364)
+
+- Compact both closed scene target selectors to 36 design pixels while retaining 42-design-pixel popup rows, independent target semantics and full accessible labels.
+- Rebalance editor spacing and footer clearance within the same 390 x 793 footprint; enlarge the eight inline Premium Satin swatches and unify persistent selection check styling.
+- Harmonize shared scene Restart and Shutdown optical sizing. Project Edit hover, Duplicate idle and Delete destructive hover in the static disabled preview using the shared saved-card management painter.
+- Preserve exact card spans, themes, native focus and modality, Save-only persistence, and all execution and privilege boundaries. Reconcile native DPI and raster contracts.
+
 ## v2.0.14.1 - Scene editor visual acceptance Hotfix (LBS-364)
 
 - Remove the redundant Optional symbol label and description; retain exactly one explicit symbol choice including No symbol.
