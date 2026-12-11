@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.13.0 - Premium Satin scene deletion confirmation (LBS-351)
+
+- Replace the legacy fixed deletion dialog with the shared application-owned dark confirmation layout, semantic warning, close action and safe Cancel default.
+- Show the selected saved scene's independent default and next boot intents and power action in DE/EN, using cached target presentation and passive glyphs; explicitly distinguish deletion from boot or power changes.
+- Retain the existing ID-bound deletion and transaction boundary; extend native scene coverage for localization, long and unresolved values, DPI layout, modal cancellation and focus continuity.
+
 ## v2.0.12.2 - Inline scene themes and consistent round hover (LBS-304)
 
 - Replace the theme flyout with eight directly visible swatch buttons and a selected theme name; selection updates the draft, with Save-only persistence.
