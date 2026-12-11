@@ -1088,7 +1088,7 @@ function Update-SceneEditorPreview {
     $state.DefaultHint.AccessibleName=$state.DefaultHint.Text
     $state.ValidatedRecord=Get-SceneEditorValidatedRecord -State $state
     $state.IsDirty=($state.Operation -cne 'Edit' -or (Test-SceneEditorRecordChanged -Record $state.ValidatedRecord -Original $state.Original))
-    $state.Save.Enabled=($null -ne $state.ValidatedRecord -and $state.IsDirty -and $selected.Count -eq 1 -and $power.Count -eq 1 -and -not $state.ThemePicker)
+    $state.Save.Enabled=($null -ne $state.ValidatedRecord -and $state.IsDirty -and $selected.Count -eq 1 -and $power.Count -eq 1)
     Set-SceneSaveButtonVisual -Button $state.Save
     $status=$state.PreviewStatus
     $status.Text=Get-LocalizedString -Key $(if($state.Operation -cne 'Edit'){'Scenes.CardDraft'}elseif($state.IsDirty){'Scenes.CardDirty'}else{'Scenes.CardUnchanged'})
@@ -1101,7 +1101,7 @@ function Update-SceneEditorPreview {
     $defaultAccent=if($default -and $default.Guid){$default.DisplayAccent}else{[Drawing.Color]::Empty}
     $nextAccent=if($next -and $next.Guid){$next.DisplayAccent}else{[Drawing.Color]::Empty}
     if($state.ThemeId -cne 'graphite-grey' -or $state.Preview.ThemeMaterial){Set-SceneCardTheme -Card $state.Preview -ThemeId $state.ThemeId}
-    Update-SceneThemeField -Form $Form
+    Update-SceneThemeOptions -Form $Form
     Set-SceneCardContent -Card $state.Preview -Title $name -Icon $state.SelectedIcon -DefaultText $defaultText -NextText $nextText -PowerAction $state.SelectedPowerAction -ToolTip $state.ToolTip -DefaultAccent $defaultAccent -NextAccent $nextAccent -DefaultKeepUnchanged:($null -ne $default -and -not $default.Guid)
     foreach($combo in @($state.Default,$state.Next)){
         $fullText=if($combo.SelectedItem){[string]$combo.SelectedItem.Label}else{''}
@@ -1110,199 +1110,36 @@ function Update-SceneEditorPreview {
     }
 }
 
-function Update-SceneThemeField {
+# The editor owns the entire theme draft; native radio events are exclusive.
+function Update-SceneThemeOptions {
     param([Windows.Forms.Form]$Form)
     $state=$Form.Tag
-    $field=$state.ThemeField
-    if(-not $field){return}
-    $field.Text=(Get-LocalizedString -Key 'Scenes.Theme.Label')+'  '+(Get-SceneThemeName $state.ThemeId)
-    $field.AccessibleName=$field.Text
-    $field.Tag=$state.ThemeId
-    $field.FlatAppearance.BorderColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::ControlText}elseif($state.ThemePicker){$script:ColorAccent}else{[Drawing.Color]::FromArgb(82,82,82)}
-    $state.ToolTip.SetToolTip($field,$field.Text)
-    $field.Invalidate()
-}
-
-function Get-SceneThemePickerPlacement {
-    param([Drawing.Rectangle]$WorkingArea,[Drawing.Rectangle]$EditorBounds,[Drawing.Rectangle]$TriggerBounds,[Drawing.Rectangle]$PreviewBounds,[Drawing.Size]$DesiredSize,[double]$Scale)
-    $gap=[Math]::Max(3,[int][Math]::Round(8*$Scale))
-    $left=[Math]::Max(0,$EditorBounds.Left-$gap-$WorkingArea.Left)
-    $right=[Math]::Max(0,$WorkingArea.Right-$EditorBounds.Right-$gap)
-    $width=[Math]::Min($DesiredSize.Width,$WorkingArea.Width)
-    $height=[Math]::Min($DesiredSize.Height,$WorkingArea.Height)
-    $direction=0
-    if($left -ge $width){$direction=-1}
-    elseif($right -ge $width){$direction=1}
-    elseif([Math]::Max($left,$right) -ge [int][Math]::Round(160*$Scale)){
-        $direction=if($left -ge $right){-1}else{1}
-        $width=[Math]::Min($width,[Math]::Max($left,$right))
-    }
-    if($direction -ne 0){
-        $x=if($direction -lt 0){$EditorBounds.Left-$gap-$width}else{$EditorBounds.Right+$gap}
-        $y=[Math]::Max($WorkingArea.Top,[Math]::Min($WorkingArea.Bottom-$height,$TriggerBounds.Top))
-    }else{
-        # A screen-filling editor leaves no side. Constrain a scrollable
-        # surface to the larger region above or below the visible preview.
-        $visible=[Drawing.Rectangle]::Intersect($WorkingArea,$PreviewBounds)
-        $above=if($visible.IsEmpty){$WorkingArea.Height}else{$visible.Top-$WorkingArea.Top}
-        $below=if($visible.IsEmpty){0}else{$WorkingArea.Bottom-$visible.Bottom}
-        $height=[Math]::Min($height,[Math]::Max($above,$below))
-        if($height -lt [int][Math]::Round(100*$Scale)){return $null}
-        $x=[Math]::Max($WorkingArea.Left,[Math]::Min($WorkingArea.Right-$width,$TriggerBounds.Left))
-        $y=if($above -ge $below){$WorkingArea.Top}else{$visible.Bottom}
-    }
-    if($width -lt 1 -or $height -lt 1){return $null}
-    return [pscustomobject]@{Bounds=[Drawing.Rectangle]::new($x,$y,$width,$height);Direction=$direction}
-}
-
-function Set-ScenePickerDraftTheme {
-    param([Windows.Forms.Form]$Picker,[string]$ThemeId)
-    $state=$Picker.Tag
-    if($state.Syncing){return}
-    $state.Syncing=$true
+    $state.ThemeSyncing=$true
     try {
-        $id=ConvertTo-SceneThemeIdCore $ThemeId
-        $state.Editor.Tag.ThemeId=$id
-        foreach($option in $state.Options){
-            if($option.Tag -ceq $id -and -not $option.Checked){$option.Checked=$true}
+        foreach($option in $state.ThemeOptions){
+            $option.Checked=($option.Tag -ceq $state.ThemeId)
         }
-        Update-SceneEditorPreview -Form $state.Editor
-    }finally{$state.Syncing=$false}
-}
-
-function Close-SceneThemePicker {
-    param([Windows.Forms.Form]$Editor)
-    $picker=$Editor.Tag.ThemePicker
-    if($picker -and -not $picker.IsDisposed -and -not $picker.Disposing){$picker.Close()}
-}
-
-function Show-SceneThemePicker {
-    param([Windows.Forms.Form]$Editor)
-    $editorState=$Editor.Tag
-    if($editorState.ThemePicker){Close-SceneThemePicker -Editor $Editor;return}
-    $scale=if($editorState.Scale -gt 0){[double]$editorState.Scale}else{1.0}
-    $area=[Windows.Forms.Screen]::FromControl($Editor).WorkingArea
-    $trigger=$editorState.ThemeField.RectangleToScreen($editorState.ThemeField.ClientRectangle)
-    $preview=$editorState.Preview.RectangleToScreen($editorState.Preview.ClientRectangle)
-    $desired=Get-LenovoDialogScaledSize -DesignSize ([Drawing.Size]::new(300,354)) -Scale $scale
-    $placement=Get-SceneThemePickerPlacement -WorkingArea $area -EditorBounds $Editor.Bounds -TriggerBounds $trigger -PreviewBounds $preview -DesiredSize $desired -Scale $scale
-    if(-not $placement){
-        $editorState.ToolTip.Show((Get-LocalizedString -Key 'Scenes.Theme.Space'),$editorState.ThemeField,3000)
-        return
-    }
-    $picker=New-Object LenovoSceneThemePickerForm
-    $picker.Name='SceneThemePicker';$picker.Text=Get-LocalizedString -Key 'Scenes.Theme.Label'
-    $picker.AccessibleName=$picker.Text
-    $picker.StartPosition=[Windows.Forms.FormStartPosition]::Manual
-    $picker.FormBorderStyle=[Windows.Forms.FormBorderStyle]::None
-    $picker.AutoScaleMode=[Windows.Forms.AutoScaleMode]::None
-    $picker.ShowInTaskbar=$false;$picker.TopMost=$Editor.TopMost
-    $picker.KeyPreview=$true;$picker.ClientSize=[Drawing.Size]::new(300,354)
-    $picker.RevealDirection=$placement.Direction
-    $hc=[Windows.Forms.SystemInformation]::HighContrast
-    $picker.BackColor=if($hc){[Drawing.SystemColors]::Control}else{[Drawing.Color]::FromArgb(23,23,23)}
-    $ink=if($hc){[Drawing.SystemColors]::ControlText}else{$script:ColorPrimary}
-    $root=New-Object Windows.Forms.Panel
-    $root.Name='SceneThemePickerViewport';$root.Bounds=[Drawing.Rectangle]::new(0,0,300,354)
-    $picker.Controls.Add($root)
-    $body=New-Object Windows.Forms.Panel
-    $body.Name='SceneThemePickerBody';$body.Bounds=[Drawing.Rectangle]::new(0,0,300,354)
-    $root.Controls.Add($body)
-    $header=New-Object LenovoSatinChromePanel
-    $header.Bounds=[Drawing.Rectangle]::new(0,0,300,36);$header.BackColor=if($hc){[Drawing.SystemColors]::Control}else{$script:ColorHeader}
-    $body.Controls.Add($header)
-    $accent=New-Object Windows.Forms.Panel
-    $accent.Bounds=[Drawing.Rectangle]::new(0,0,3,36);$accent.BackColor=if($hc){[Drawing.SystemColors]::Highlight}else{$script:ColorAccent}
-    $header.Controls.Add($accent)
-    $font=[Drawing.Font]::new('Segoe UI',[single]10)
-    [void](Add-SceneEditorLabel $header 'SceneThemePickerTitle' $picker.Text $font $ink 12 4 244 28)
-    $close=New-SceneUiButton -Text ([string][char]0x00D7) -X 260 -Y 4 -Width 32 -Height 28
-    $close.AccessibleName=Get-LocalizedString -Key 'Common.Cancel'
-    $header.Controls.Add($close)
-    $options=@()
-    $i=0
-    foreach($id in @(Get-SceneThemeIdsCore)){
-        $option=New-Object LenovoSceneThemeOption
-        $option.Name='SceneThemeOption-'+$id
-        $option.Tag=$id
-        $option.Text=Get-SceneThemeName $id
-        $option.AccessibleName=$option.Text
-        $option.ThemeMaterial=Get-SceneThemeMaterial $id
-        $option.GraphiteSurface=$script:ColorSurface
-        $option.BackColor=$picker.BackColor;$option.ForeColor=$ink;$option.Font=$font
-        $option.Bounds=[Drawing.Rectangle]::new(12,(40+34*$i),276,32)
-        $option.TabIndex=$i
-        $option.Add_CheckedChanged({
-            param($sender,$eventArgs)
-            $form=$sender.FindForm()
-            if($sender.Checked -and $form.Tag){Set-ScenePickerDraftTheme -Picker $form -ThemeId ([string]$sender.Tag)}
-        })
-        $body.Controls.Add($option);$options+=@($option);$i++
-    }
-    $reset=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.Theme.Default') -X 12 -Y 320 -Width 134 -Height 28
-    $reset.Name='SceneThemeReset';$reset.TabIndex=8;$body.Controls.Add($reset)
-    $apply=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.Theme.Apply') -X 154 -Y 320 -Width 134 -Height 28
-    $apply.Name='SceneThemeApply';$apply.TabIndex=9;$body.Controls.Add($apply)
-    $picker.Tag=[pscustomobject]@{Editor=$Editor;Original=$editorState.ThemeId;Options=$options;Syncing=$false;Applied=$false;Connector=$null}
-    Set-ScenePickerDraftTheme -Picker $picker -ThemeId $editorState.ThemeId
-    $reset.Add_Click({Set-ScenePickerDraftTheme -Picker $this.FindForm() -ThemeId 'graphite-grey'})
-    $apply.Add_Click({
-        $form=$this.FindForm()
-        $form.Tag.Applied=$true;$form.Close()
-    })
-    $close.Add_Click({$this.FindForm().Close()})
-    $picker.Add_KeyDown({
-        param($sender,$eventArgs)
-        if($eventArgs.KeyCode -eq [Windows.Forms.Keys]::Escape){$eventArgs.SuppressKeyPress=$true;$sender.Close()}
-    })
-    $picker.Add_FormClosed({
-        param($sender,$eventArgs)
-        $state=$sender.Tag;$editor=$state.Editor
-        if($state.Connector){$state.Connector.Dispose();$state.Connector=$null}
-        if($editor -and -not $editor.IsDisposed -and -not $editor.Disposing){
-            $editor.Tag.ThemePicker=$null
-            if(-not $state.Applied){$editor.Tag.ThemeId=$state.Original}
-            Update-SceneEditorPreview -Form $editor
-        }
-    })
-    $picker.Add_Disposed({$font.Dispose()}.GetNewClosure())
-    try {
-        Set-PopupControlPhysicalScale -Control $picker -Scale $scale -UseStoredBaseline $false
-        $picker.Bounds=$placement.Bounds
-        $root.Dock=[Windows.Forms.DockStyle]::Fill
-        $root.AutoScroll=$true;$root.AutoScrollMinSize=$desired
-        $editorState.ThemePicker=$picker
-        Update-SceneEditorPreview -Form $Editor
-        $picker.Show($Editor)
-        # Reuse the existing non-activating, hit-transparent connector;
-        # it refuses overlapping, right-side and out-of-work-area bridges.
-        if($placement.Direction -lt 0){
-            Initialize-AuxiliaryOwnerDimmer
-            $ownerBounds=$Editor.RectangleToScreen($Editor.ClientRectangle)
-            $anchor=[Drawing.Rectangle]::new($ownerBounds.Left,$trigger.Top,$trigger.Right-$ownerBounds.Left,$trigger.Height)
-            $bridge=[LenovoAuxiliaryConnector]::GetConnectorBounds($area,$ownerBounds,$anchor,$picker.Bounds,$scale)
-            if(-not $bridge.IsEmpty){
-                $connector=New-Object LenovoAuxiliaryConnector
-                $connector.TopMost=$picker.TopMost
-                $connector.SetGeometry($bridge,$(if($hc){[Drawing.SystemColors]::Highlight}else{$script:ColorAccent}))
-                $picker.Tag.Connector=$connector;$connector.Show($picker)
-            }
-        }
-        $selected=@($options | Where-Object Checked)
-        if($selected.Count -eq 1){[void]$selected[0].Focus()}
-    }catch{
-        $editorState.ThemePicker=$null
-        if(-not $picker.IsDisposed){$picker.Dispose()}
-        Update-SceneEditorPreview -Form $Editor
-        throw
-    }
+        $state.ThemeLabel.Text=(Get-LocalizedString -Key 'Scenes.Theme.Label')+'  '+(Get-SceneThemeName $state.ThemeId)
+        $state.ThemeLabel.AccessibleName=$state.ThemeLabel.Text
+        $state.ToolTip.SetToolTip($state.ThemeLabel,$state.ThemeLabel.Text)
+    }finally{$state.ThemeSyncing=$false}
 }
 
 function Complete-SceneEditorDpiLayout {
     param([Windows.Forms.Form]$Form,[double]$Scale,[Drawing.Rectangle]$WorkingArea)
     # The one-shot modal scaler owns bounds; repair measured input and work-area clipping.
-    $desired=Get-LenovoDialogScaledSize -DesignSize ([Drawing.Size]::new(390,722)) -Scale $Scale
+    $desired=Get-LenovoDialogScaledSize -DesignSize ([Drawing.Size]::new(390,742)) -Scale $Scale
     $Form.Tag.Preview.DesignScale=$Scale
+    # Round both horizontal endpoints against the measured row width so the
+    # final swatch remains fully visible at fractional scale factors.
+    $row=$Form.Tag.ThemeRow
+    $i=0
+    foreach($option in $Form.Tag.ThemeOptions){
+        $left=[int][Math]::Round((45*$i)*$row.ClientSize.Width/358.0)
+        $right=[int][Math]::Round((45*$i+43)*$row.ClientSize.Width/358.0)
+        $option.Bounds=[Drawing.Rectangle]::new($left,0,[Math]::Max(1,$right-$left),$row.ClientSize.Height)
+        $i++
+    }
     Update-SceneEditorPreview -Form $Form
     $field=$Form.Tag.Name.Parent
     $inset=[Math]::Max(1,[int][Math]::Round(8*$Scale))
@@ -1334,9 +1171,9 @@ function New-SceneEditorForm {
     $primary=if($hc){[Drawing.SystemColors]::ControlText}else{$script:ColorPrimary}
     $secondary=if($hc){[Drawing.SystemColors]::ControlText}else{$script:ColorSecondary}
     $headerColor=if($hc){[Drawing.SystemColors]::Control}else{$script:ColorHeader}
-    $form.BackColor=$background;$form.ClientSize=[Drawing.Size]::new(390,722)
+    $form.BackColor=$background;$form.ClientSize=[Drawing.Size]::new(390,742)
     $body=New-Object Windows.Forms.Panel
-    $body.Name='SceneEditorRoot';$body.Bounds=[Drawing.Rectangle]::new(0,0,390,722);$body.BackColor=$background
+    $body.Name='SceneEditorRoot';$body.Bounds=[Drawing.Rectangle]::new(0,0,390,742);$body.BackColor=$background
     $form.Controls.Add($body)
     $regular=[Drawing.Font]::new('Segoe UI',[single]10)
     $bold=[Drawing.Font]::new('Segoe UI',[single]9,[Drawing.FontStyle]::Bold)
@@ -1419,27 +1256,26 @@ function New-SceneEditorForm {
     }
     $selectedLabel=Add-SceneEditorLabel $body 'SceneEditorSelected' '' $small $secondary 16 160 358 14
     $selectedLabel.TextAlign=[Drawing.ContentAlignment]::MiddleCenter
-    $themeField=New-SceneUiButton -Text '' -X 16 -Y 178 -Width 358 -Height 28
-    $themeField.Name='SceneThemeField'
-    $themeField.Padding=[Windows.Forms.Padding]::new(30,0,30,0)
-    $themeField.Add_Paint({
-        param($sender,$eventArgs)
-        $scale=$sender.Height/28.0
-        $size=[Math]::Max(1,[int][Math]::Round(16*$scale))
-        $rect=[Drawing.Rectangle]::new([int][Math]::Round(8*$scale),[int](($sender.Height-$size)/2),$size,$size)
-        if($sender.Tag -is [string]){
-            $material=Get-SceneThemeMaterial $sender.Tag
-            $hc=[Windows.Forms.SystemInformation]::HighContrast
-            $brush=if($hc){[Drawing.SolidBrush]::new([Drawing.SystemColors]::Window)}elseif($material){$material.CardBrush($rect)}else{[LenovoSatinMaterial]::CreateSurfaceBrush($rect,$script:ColorSurface,[LenovoSatinRole]::Card,$false)}
-            $pen=[Drawing.Pen]::new($(if($hc){[Drawing.SystemColors]::WindowText}elseif($material){$material.Contour}else{[Drawing.Color]::FromArgb(128,128,128)}))
-            try{$eventArgs.Graphics.FillRectangle($brush,$rect);$eventArgs.Graphics.DrawRectangle($pen,$rect)}finally{$brush.Dispose();$pen.Dispose()}
-        }
-        $x=[single]($sender.Width-12*$scale);$y=[single]($sender.Height/2.0)
-        $pen=[Drawing.Pen]::new($sender.ForeColor,[single][Math]::Max(1,1.5*$scale))
-        try{$eventArgs.Graphics.DrawLines($pen,[Drawing.PointF[]]@([Drawing.PointF]::new($x,$y-4*$scale),[Drawing.PointF]::new($x-4*$scale,$y),[Drawing.PointF]::new($x,$y+4*$scale)))}finally{$pen.Dispose()}
-    })
-    $themeField.Add_Click({Show-SceneThemePicker -Editor $this.FindForm()})
-    $body.Controls.Add($themeField)
+    $themeLabel=Add-SceneEditorLabel $body 'SceneThemeLabel' '' $bold $primary 16 178 358 16
+    $themeRow=New-Object Windows.Forms.Panel
+    $themeRow.Name='SceneThemeOptions';$themeRow.Bounds=[Drawing.Rectangle]::new(16,196,358,28)
+    $body.Controls.Add($themeRow)
+    $themeOptions=@();$i=0
+    $initialTheme=if($Scene){$Scene.themeId}else{'graphite-grey'}
+    foreach($id in @(Get-SceneThemeIdsCore)){
+        $option=New-Object LenovoSceneThemeOption
+        $option.Name='SceneThemeOption-'+$id;$option.Tag=$id
+        $option.Text=Get-SceneThemeName $id;$option.AccessibleName=$option.Text
+        $option.ThemeMaterial=Get-SceneThemeMaterial $id
+        $option.GraphiteSurface=$script:ColorSurface
+        $option.BackColor=$background;$option.ForeColor=$primary;$option.Font=$small
+        $option.Bounds=[Drawing.Rectangle]::new((45*$i),0,43,28)
+        $option.TabIndex=$i
+        $themeRow.Controls.Add($option)
+        $option.Checked=($id -ceq $initialTheme)
+        $tip.SetToolTip($option,$option.AccessibleName)
+        $themeOptions+=@($option);$i++
+    }
     foreach($y in @(208,384)){
         $line=New-Object Windows.Forms.Panel
         $line.Bounds=[Drawing.Rectangle]::new(16,$y,358,1)
@@ -1541,11 +1377,22 @@ function New-SceneEditorForm {
     $close.Bounds=[Drawing.Rectangle]::new(350,7,30,30)
     $header.TabIndex=$body.Controls.Count
     $draftId=if($Operation -ceq 'Edit'){$Scene.id}else{[guid]::NewGuid().ToString('D')}
-    $form.Tag=[pscustomobject]@{DraftId=$draftId;ValidatedRecord=$null;IsDirty=$false;Root=$body;Body=$body;Close=$close;Scale=0;Name=$name;Symbols=$symbols;PowerButtons=$powerButtons;SelectedPowerAction='';PowerHint=$powerHint;DefaultHint=$defaultHint;PreviewPower=$previewPower;PreviewPowerGlyph=$previewPowerGlyph;SelectedIcon='';SelectedLabel=$selectedLabel;Counter=$counter;Default=$default;Next=$next;Preview=$preview;PreviewStatus=$previewStatus;PreviewTitle=$previewTitle;PreviewGlyph=$previewGlyph;PreviewDefault=$previewDefault;PreviewNext=$previewNext;Save=$save;ToolTip=$tip;Result=$null;Operation=$Operation;Original=$Scene;ThemeField=$themeField;ThemePicker=$null;ThemeId=$(if($Scene){$Scene.themeId}else{'graphite-grey'})}
-    $form.Add_FormClosing({Close-SceneThemePicker -Editor $this})
-    $form.Add_LocationChanged({Close-SceneThemePicker -Editor $this})
-    $form.Add_SizeChanged({Close-SceneThemePicker -Editor $this})
-    $body.Add_Scroll({Close-SceneThemePicker -Editor $this.FindForm()})
+    # Reserve one additional 20-design-pixel row for the inline catalog.
+    # Preserve the remaining editor geometry and the exact card size.
+    foreach($control in $body.Controls){
+        if($control.Top -ge 208){$control.Top+=20}
+    }
+    $form.Tag=[pscustomobject]@{DraftId=$draftId;ValidatedRecord=$null;IsDirty=$false;Root=$body;Body=$body;Close=$close;Scale=0;Name=$name;Symbols=$symbols;PowerButtons=$powerButtons;SelectedPowerAction='';PowerHint=$powerHint;DefaultHint=$defaultHint;PreviewPower=$previewPower;PreviewPowerGlyph=$previewPowerGlyph;SelectedIcon='';SelectedLabel=$selectedLabel;Counter=$counter;Default=$default;Next=$next;Preview=$preview;PreviewStatus=$previewStatus;PreviewTitle=$previewTitle;PreviewGlyph=$previewGlyph;PreviewDefault=$previewDefault;PreviewNext=$previewNext;Save=$save;ToolTip=$tip;Result=$null;Operation=$Operation;Original=$Scene;ThemeLabel=$themeLabel;ThemeRow=$themeRow;ThemeOptions=$themeOptions;ThemeSyncing=$false;ThemeId=$(if($Scene){$Scene.themeId}else{'graphite-grey'})}
+    foreach($option in $themeOptions){
+        $option.Add_CheckedChanged({
+            param($sender,$eventArgs)
+            $editor=$sender.FindForm()
+            if($editor.Tag -and -not $editor.Tag.ThemeSyncing -and $sender.Checked){
+                $editor.Tag.ThemeId=ConvertTo-SceneThemeIdCore $sender.Tag
+                Update-SceneEditorPreview -Form $editor
+            }
+        })
+    }
     $name.Add_TextChanged({param($sender,$eventArgs) Update-SceneEditorPreview -Form $sender.FindForm()})
     foreach($combo in @($default,$next)){$combo.Add_SelectedIndexChanged({param($sender,$eventArgs) Update-SceneEditorPreview -Form $sender.FindForm()})}
     foreach($radio in @($symbols)+@($powerButtons)){
