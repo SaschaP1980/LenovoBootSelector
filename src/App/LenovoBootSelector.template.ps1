@@ -3132,9 +3132,6 @@ public sealed class LenovoSceneThemeOption : RadioButton
         Color symbol=hc?(Checked?SystemColors.HighlightText:SystemColors.WindowText):ThemeMaterial==null?LenovoInteractionPalette.Hover:ThemeMaterial.Symbol;
         int dot=Math.Max(2,(int)Math.Round(5*scale));
         using(var brush=new SolidBrush(symbol)) e.Graphics.FillEllipse(brush,sample.X+inset,sample.Y+inset,dot,dot);
-        if(Checked)
-            LenovoSceneChoiceSurface.DrawSelectionCheck(e.Graphics,Width/2f-6*scale,Height/2f-6*scale,scale,
-                hc?SystemColors.HighlightText:LenovoInteractionPalette.Hover);
         if(Checked || hot)
             using(var path=LenovoSceneChoiceSurface.Path(new Rectangle(1,1,Math.Max(1,Width-2),Math.Max(1,Height-2)),4*scale))
             using(var pen=new Pen(hc?SystemColors.Highlight:Checked?Color.FromArgb(225,37,27):Color.FromArgb(128,128,128),Checked?Math.Max(1,scale):1))
@@ -3211,17 +3208,6 @@ public static class LenovoSceneChoiceSurface
         p.AddArc(x,y,d,d,180,90); p.AddArc(x+w-d,y,d,d,270,90);
         p.AddArc(x+w-d,y+h-d,d,d,0,90); p.AddArc(x,y+h-d,d,d,90,90); p.CloseFigure();
         return p;
-    }
-    // Shared persistent-selection check; focus and admission remain native.
-    public static void DrawSelectionCheck(Graphics g,float x,float y,float scale,Color ink) {
-        var state=g.Save();
-        try {
-            g.SmoothingMode=SmoothingMode.AntiAlias;
-            using(var pen=new Pen(ink,Math.Max(1,1.6f*scale))) {
-                pen.StartCap=LineCap.Round; pen.EndCap=LineCap.Round; pen.LineJoin=LineJoin.Round;
-                g.DrawLines(pen,new PointF[]{new PointF(x,y+6*scale),new PointF(x+4*scale,y+10*scale),new PointF(x+12*scale,y+2*scale)});
-            }
-        }finally{g.Restore(state);}
     }
     public static void PaintField(Graphics g,Rectangle bounds,Color background,Color fill,Color border,float scale,bool satin) {
         var state=g.Save();

@@ -1461,6 +1461,41 @@ function Test-Lbs364CompactTextFit($Selector,[double]$Scale) {
     }finally{$g.Dispose();$bmp.Dispose()}
 }
 
+# LBS-364 final polish: the perimeter and native checked state own
+# selection. Inspect only the former checkmark regions, not the glyph,
+# theme dot, perimeter, label or independent keyboard focus cue.
+function Test-Lbs364NoSelectionMark($Control,[string]$Kind) {
+    if($null -eq $Control -or -not ($Control -is [Windows.Forms.RadioButton]) -or [string]::IsNullOrEmpty($Control.AccessibleName)){return $false}
+    if([Windows.Forms.SystemInformation]::HighContrast){return $true}
+    $bmp=[Drawing.Bitmap]::new($Control.Width,$Control.Height)
+    try{
+        $Control.DrawToBitmap($bmp,$Control.ClientRectangle)
+        $scale=if($Kind -ceq 'theme'){$Control.Height/34.0}else{$Control.Height/32.0}
+        switch($Kind){
+            'symbol' {$left=[int][Math]::Ceiling($Control.Width-11*$scale);$right=[int][Math]::Floor($Control.Width-3*$scale);$top=[int][Math]::Ceiling(3*$scale);$bottom=[int][Math]::Floor(10*$scale)}
+            'theme' {$left=[int][Math]::Ceiling($Control.Width/2.0-7*$scale);$right=[int][Math]::Floor($Control.Width/2.0+7*$scale);$top=[int][Math]::Ceiling($Control.Height/2.0-7*$scale);$bottom=[int][Math]::Floor($Control.Height/2.0+7*$scale)}
+            'power' {$left=[int][Math]::Ceiling($Control.Width-21*$scale);$right=[int][Math]::Floor($Control.Width-6*$scale);$top=[int][Math]::Ceiling(8*$scale);$bottom=[int][Math]::Floor($Control.Height-8*$scale)}
+            default {return $false}
+        }
+        $ink=[LenovoInteractionPalette]::Hover
+        $count=0
+        for($y=$top;$y -lt $bottom;$y++){for($x=$left;$x -lt $right;$x++){
+            $c=$bmp.GetPixel($x,$y)
+            if([Math]::Abs($c.R-$ink.R) -le 12 -and [Math]::Abs($c.G-$ink.G) -le 12 -and [Math]::Abs($c.B-$ink.B) -le 12){$count++}
+        }}
+        if($count -ne 0){Write-Host "LBS364 unexpected selection-mark ink $($Control.Name): $count pixels"}
+        return ($count -eq 0)
+    }finally{$bmp.Dispose()}
+}
+
+function Test-Lbs364SelectionSurfaces($State) {
+    $symbols=@($State.Symbols|Where-Object Checked);$themes=@($State.ThemeOptions|Where-Object Checked);$powers=@($State.PowerButtons|Where-Object Checked)
+    if($symbols.Count -ne 1 -or $themes.Count -ne 1 -or $powers.Count -ne 1){return $false}
+    $edge=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Highlight}else{$script:ColorAccent}
+    return ($symbols[0].FlatAppearance.BorderSize -eq 1 -and $symbols[0].FlatAppearance.BorderColor -eq $edge -and $powers[0].FlatAppearance.BorderColor -eq $edge -and
+        (Test-Lbs364NoSelectionMark $symbols[0] 'symbol') -and (Test-Lbs364NoSelectionMark $themes[0] 'theme') -and (Test-Lbs364NoSelectionMark $powers[0] 'power'))
+}
+
 function Invoke-Lbs364EditorTests($TargetGuid) {
     $oldLocale=Get-ActiveLocale
     $before=(Get-SceneLibraryContext (Get-SceneLibraryPath)).Token
@@ -1486,7 +1521,7 @@ function Invoke-Lbs364EditorTests($TargetGuid) {
                         Write-Host "LBS364 $case selector diagnostics default=$($st.Default.Height)/$($st.Default.FieldDesignHeight) next=$($st.Next.Height)/$($st.Next.FieldDesignHeight) theme=$($st.ThemeRow.Height) fits=$defaultFit/$nextFit fontEqual=$($st.Default.TitleFont.Equals($st.Next.TitleFont))"
                         Assert-Ui ($st.Default.Height -eq [int][Math]::Round(36*$scale) -and $st.Next.Height -eq $st.Default.Height -and $st.Default.FieldDesignHeight -eq 36 -and $st.Next.FieldDesignHeight -eq 36 -and $st.ThemeRow.Height -eq [int][Math]::Round(34*$scale) -and $defaultFit -and $nextFit -and $st.Default.TitleFont.Equals($st.Next.TitleFont) -and $st.Default.SelectedSurface -eq [Drawing.Color]::FromArgb(50,50,50) -and $st.Next.SelectedSurface -eq $st.Default.SelectedSurface -and (Get-UiControl $editor 'SceneEditorPowerLabel').Text -ceq (Get-LocalizedString -Key 'Scenes.Card.PowerLabel') -and $st.DefaultHint.Text -ceq (Get-LocalizedString -Key 'Scenes.EditorDefaultHint') -and (Get-UiControl $editor 'SceneEditorNextHint').Text -ceq (Get-LocalizedString -Key 'Scenes.EditorNextHint')) "LBS364 $case neutral target hierarchy and independent intent wording"
                         Assert-Ui ((Test-Lbs364SelectorStateRaster $st.Default) -and (Test-Lbs364SelectorStateRaster $st.Next)) "LBS364 $case actual selector painter neutral idle selected hover pressed and disabled surfaces"
-                        Assert-Ui ($null -eq (Get-UiControl $editor 'SceneEditorOptional') -and [string]::IsNullOrEmpty($st.Symbols[0].Parent.AccessibleDescription) -and @($st.Symbols|Where-Object Checked).Count -eq 1 -and @($st.ThemeOptions).Count -eq 8 -and $st.PreviewStatus.StatusKind -ceq 'unchanged' -and -not $st.Save.Enabled -and $st.PreviewStatus.AccessibleName -ceq $st.PreviewStatus.Text) "LBS364 $case exclusive symbol and unchanged accessible state"
+                        Assert-Ui ($null -eq (Get-UiControl $editor 'SceneEditorOptional') -and [string]::IsNullOrEmpty($st.Symbols[0].Parent.AccessibleDescription) -and @($st.Symbols|Where-Object Checked).Count -eq 1 -and @($st.ThemeOptions).Count -eq 8 -and $st.PreviewStatus.StatusKind -ceq 'unchanged' -and -not $st.Save.Enabled -and $st.PreviewStatus.AccessibleName -ceq $st.PreviewStatus.Text -and (Test-Lbs364SelectionSurfaces $st)) "LBS364 $case exclusive selection surfaces without decorative marks and unchanged accessible state"
                         $previewLine=Get-UiControl $editor 'SceneEditorPreviewDivider'
                         $footerLine=Get-UiControl $editor 'SceneEditorFooterDivider'
                         $headerLine=Get-UiControl $editor 'SceneEditorHeaderAccent'
@@ -1520,7 +1555,7 @@ function Invoke-Lbs364EditorTests($TargetGuid) {
                                     $a=$st.Preview.Controls['SceneAction-'+$op];$b=$tile.Controls['SceneAction-'+$op]
                                     $passive=$passive -and -not $a.Enabled -and -not $a.TabStop -and $a.Bounds -eq $b.Bounds -and $a.AccessibleDescription -ceq (Get-LocalizedString -Key 'Scenes.EditorPreviewActionUnavailable') -and $b.Enabled
                                 }
-                                Assert-Ui ($passive -and $st.ThemeValue.Text -ceq (Get-SceneThemeName $id) -and $st.Preview.Size -eq $tile.Size -and (Test-Lbs364IllustratedManagementRaster $st.Preview $tile)) "LBS364 $case $id illustrative noninteractive preview retains card geometry and shared action surfaces"
+                                Assert-Ui ($passive -and $st.ThemeValue.Text -ceq (Get-SceneThemeName $id) -and $st.Preview.Size -eq $tile.Size -and (Test-Lbs364IllustratedManagementRaster $st.Preview $tile) -and (Test-Lbs364NoSelectionMark (@($st.ThemeOptions|Where-Object Checked)[0]) 'theme')) "LBS364 $case $id illustrative noninteractive preview retains card geometry and shared action surfaces"
                             }finally{$tile.Dispose()}
                         }
                     }finally{$editor.Dispose()}
@@ -1802,22 +1837,9 @@ try {
             Assert-Ui (-not $placeholder.TabStop -and $placeholder.Controls.Count -eq 2 -and $placeholder.Controls['SceneReservedTitle'].Text -ceq (Get-LocalizedString -Key 'Scenes.New') -and $placeholder.Controls['SceneReservedDetail'].Text -ceq (Get-LocalizedString -Key 'Scenes.CardReserved') -and $bitmap.GetPixel(0,0).ToArgb() -ne $bitmap.GetPixel(20,20).ToArgb()) 'UX08 reserved position has localized text and rounded raster, not loading skeleton'
         } finally {$bitmap.Dispose()}
         Assert-Ui ((Get-SceneLibraryContext (Get-SceneLibraryPath)).Scenes.Count -eq 0) 'Scene editor insertion placeholder is never persisted'
-        $powerBitmaps=@(foreach($button in $editor.Tag.PowerButtons){
-            $bitmap=[Drawing.Bitmap]::new($button.Width,$button.Height)
-            $button.DrawToBitmap($bitmap,[Drawing.Rectangle]::new(0,0,$bitmap.Width,$bitmap.Height))
-            $bitmap
-        })
-        try {
-            $checkedInk=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::HighlightText}else{[LenovoInteractionPalette]::Hover}
-            $counts=@(foreach($bmp in $powerBitmaps){
-                $n=0
-                for($y=8;$y -lt $bmp.Height-8;$y++){for($x=$bmp.Width-21;$x -lt $bmp.Width-6;$x++){if($bmp.GetPixel($x,$y).ToArgb() -eq $checkedInk.ToArgb()){$n++}}}
-                $n
-            })
-            Assert-Ui ($counts[1] -gt 3 -and $counts[0] -eq 0 -and @($editor.Tag.PowerButtons | Where-Object {$_ -is [Windows.Forms.RadioButton] -and $_.Checked}).Count -eq 1) 'UX43 native power choices paint selected check only and preserve radio semantics'
-        } finally {foreach($bitmap in $powerBitmaps){$bitmap.Dispose()}}
+        Assert-Ui ((Test-Lbs364SelectionSurfaces $editor.Tag) -and @($editor.Tag.PowerButtons|Where-Object {-not (Test-Lbs364NoSelectionMark $_ 'power')}).Count -eq 0) 'UX43 native choices retain exclusive selected perimeters without decorative checkmarks'
         (Get-UiControl $editor 'ScenePower-Shutdown').Checked=$true
-        Assert-Ui ($editor.Tag.SelectedPowerAction -ceq 'Shutdown' -and $editor.Tag.PreviewPower.Text.Contains((Get-LocalizedString -Key 'Scenes.Power.Shutdown')) -and $editor.Tag.PreviewPowerGlyph.Tag -ceq 'shutdown' -and @($editor.Tag.PowerButtons | Where-Object Checked).Count -eq 1) 'Scene editor shutdown selection updates live preview'
+        Assert-Ui ($editor.Tag.SelectedPowerAction -ceq 'Shutdown' -and $editor.Tag.PreviewPower.Text.Contains((Get-LocalizedString -Key 'Scenes.Power.Shutdown')) -and $editor.Tag.PreviewPowerGlyph.Tag -ceq 'shutdown' -and @($editor.Tag.PowerButtons | Where-Object Checked).Count -eq 1 -and (Test-Lbs364SelectionSurfaces $editor.Tag)) 'Scene editor shutdown selection updates live preview'
         if(-not $editor.Tag.Save.Enabled){throw 'Valid scene not saveable'}
         $save=$editor.Tag.Save
         $oldCursor=[Windows.Forms.Cursor]::Position

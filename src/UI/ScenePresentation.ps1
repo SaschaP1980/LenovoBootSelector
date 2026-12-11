@@ -902,11 +902,6 @@ function Paint-SceneEditorSymbol {
     $hoverFrame=$hot -and -not $Button.Checked -and -not $hc -and ([Windows.Forms.Control]::MouseButtons -band [Windows.Forms.MouseButtons]::Left) -eq 0
     [LenovoSceneChoiceSurface]::RoundRadioEdges($Graphics,$Button,$hoverFrame)
     Paint-SceneEditorGlyph -Icon ([string]$Button.Tag) -Graphics $Graphics -Size $Button.ClientSize -Ink $ink -GlyphFactor 1.0
-    if($Button.Checked){
-        $scale=[single]($Button.Height/32.0)
-        $checkInk=if($hc){[Drawing.SystemColors]::HighlightText}else{[LenovoInteractionPalette]::Hover}
-        [LenovoSceneChoiceSurface]::DrawSelectionCheck($Graphics,[single]($Button.Width-12*$scale),[single](2*$scale),[single](0.65*$scale),$checkInk)
-    }
 }
 
 function Paint-SceneEditorGlyph {
@@ -1344,13 +1339,6 @@ function New-SceneEditorForm {
                 $eventArgs.Graphics.TranslateTransform([single](4*$scale),0)
                 Paint-SceneEditorGlyph -Icon ([string]$sender.Tag).ToLowerInvariant() -Graphics $eventArgs.Graphics -Size ([Drawing.Size]::new([int](32*$scale),$sender.Height)) -Ink $ink -GlyphFactor 0.9
             } finally {$eventArgs.Graphics.Restore($saved)}
-            # Keep the native exclusive RadioButton state, but render only a
-            # selected check; an unchecked choice has no redundant indicator.
-            if($sender.Checked){
-                $hc=[Windows.Forms.SystemInformation]::HighContrast
-                $indicatorInk=if($hc){[Drawing.SystemColors]::HighlightText}else{[LenovoInteractionPalette]::Hover}
-                [LenovoSceneChoiceSurface]::DrawSelectionCheck($eventArgs.Graphics,[single]($sender.ClientSize.Width-20*$scale),[single](($sender.ClientSize.Height-12*$scale)/2),[single]$scale,$indicatorInk)
-            }
         })
         $powerRow.Controls.Add($radio);$powerButtons+=@($radio);$i++
     }

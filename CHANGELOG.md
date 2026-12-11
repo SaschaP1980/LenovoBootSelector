@@ -1,5 +1,10 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.14.3 - Final scene selection cleanup (LBS-364)
+
+- Remove redundant decorative checkmarks from the symbol, theme and power-choice radio controls; keep their existing selected perimeters, surfaces, native radio semantics and system High Contrast colors.
+- Preserve Save and popup selection checkmarks, editor and card geometry, all themes, preview rendering, native focus and safety boundaries. Reconcile the existing selection raster contract.
+
 ## v2.0.14.2 - Scene editor UX polishing (LBS-364)
 
 - Compact both closed scene target selectors to 36 design pixels while retaining 42-design-pixel popup rows, independent target semantics and full accessible labels.
