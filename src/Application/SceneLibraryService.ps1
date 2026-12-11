@@ -10,9 +10,9 @@ function Get-SceneLibraryContext {
 }
 
 function New-LocalSceneRecord {
-    param([string]$Name,[string]$Icon,[string]$DefaultIntent,$DefaultTarget,[string]$NextTarget,[string]$Id,[int]$Span=1,[string]$PowerAction='Restart',$BackgroundColor=$null)
+    param([string]$Name,[string]$Icon,[string]$DefaultIntent,$DefaultTarget,[string]$NextTarget,[string]$Id,[int]$Span=1,[string]$PowerAction='Restart',$ThemeId='graphite-grey')
     if (-not $Id) { $Id=[guid]::NewGuid().ToString('D') }
-    return ConvertTo-SceneRecordCore ([ordered]@{id=$Id;name=$Name.Trim();icon=$Icon;defaultIntent=$DefaultIntent;defaultTarget=$DefaultTarget;nextTarget=$NextTarget;span=$Span;powerAction=$PowerAction;backgroundColor=$BackgroundColor})
+    return ConvertTo-SceneRecordCore ([ordered]@{id=$Id;name=$Name.Trim();icon=$Icon;defaultIntent=$DefaultIntent;defaultTarget=$DefaultTarget;nextTarget=$NextTarget;span=$Span;powerAction=$PowerAction;themeId=$ThemeId})
 }
 
 function Complete-SceneLibraryChange {
