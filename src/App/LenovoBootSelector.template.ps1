@@ -2784,6 +2784,15 @@ public sealed class LenovoSceneNavigationTab : Button
 
 // Scene-only action visual owner. Native Button retains click, focus and
 // accessibility semantics; explicit ink avoids the native disabled-text override.
+// LBS-364: one scene-specific Restart vector for every scene surface.
+public static class LenovoScenePowerGlyph
+{
+    public static void DrawRestart(Graphics g,Pen pen,float size) {
+        float u=size/24f;
+        g.DrawArc(pen,3*u,3*u,18*u,18*u,32f,283f);
+        g.DrawLines(pen,new PointF[]{new PointF(18.36f*u,1.8f*u),new PointF(18.36f*u,5.64f*u),new PointF(14.2f*u,5.64f*u)});
+    }
+}
 public sealed class LenovoSceneActionButton : Button
 {
     private string glyph="";
@@ -2868,9 +2877,7 @@ public sealed class LenovoSceneActionButton : Button
                     case "check": e.Graphics.DrawLines(pen,new PointF[]{new PointF(2,8),new PointF(6,12),new PointF(14,4)}); break;
                     case "play": e.Graphics.DrawPolygon(pen,new PointF[]{new PointF(4,2),new PointF(13,8),new PointF(4,14)}); break;
                     case "inspect": e.Graphics.DrawEllipse(pen,2,2,8,8); e.Graphics.DrawLine(pen,9,9,14,14); break;
-                    case "restart":
-                        e.Graphics.DrawArc(pen,2.5f,2.5f,11f,11f,-48f,292f);
-                        e.Graphics.DrawLines(pen,new PointF[]{new PointF(10.5f,1.8f),new PointF(12.8f,4.2f),new PointF(9.4f,4.6f)}); break;
+                    case "restart": LenovoScenePowerGlyph.DrawRestart(e.Graphics,pen,16f); break;
                     case "shutdown":
                         e.Graphics.DrawArc(pen,2.5f,2.5f,11f,11f,-55f,290f);
                         e.Graphics.DrawLine(pen,8f,1.5f,8f,7.5f); break;
@@ -3016,6 +3023,11 @@ public sealed class LenovoSceneThemeMaterial
         var sceneCard=button.Parent as LenovoScenePreviewCard;
         if(sceneCard==null || SystemInformation.HighContrast) return false;
         var theme=sceneCard.ThemeMaterial;
+        // A draft is a passive card projection, not a row of available actions.
+        if(!button.Enabled && sceneCard.Name=="SceneEditorPreview") {
+            e.Graphics.Clear(sceneCard.BackColor);
+            return true;
+        }
         // Graphite retains its canonical idle, pressed and disabled paths.
         if(theme==null && (!button.Enabled || !hovered || down)) return false;
         Color edge=theme==null?LenovoInteractionPalette.Hover:theme.ActionEdge(button.Enabled,hovered,down);
@@ -3330,7 +3342,7 @@ public sealed class LenovoSceneTargetSelector : Button
     {
         private readonly LenovoSceneTargetSelector owner;
         private readonly int index;
-        private bool hot;
+        private bool hot, pressed;
         public ChoiceRow(LenovoSceneTargetSelector value, int i)
         {
             owner=value; index=i; TabStop=true; AutoSize=false;
@@ -3344,10 +3356,14 @@ public sealed class LenovoSceneTargetSelector : Button
             Cursor=Cursors.Hand;
         }
         protected override void OnPaint(PaintEventArgs e)
-        { owner.PaintChoice(e.Graphics, ClientRectangle, index, false, hot, Focused); }
+        { owner.PaintChoice(e.Graphics, ClientRectangle, index, false, hot, Focused, pressed, Enabled); }
         protected override void OnClick(EventArgs e) { owner.CommitChoice(index); base.OnClick(e); }
         protected override void OnMouseEnter(EventArgs e) { hot=true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hot=false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { pressed=Enabled && e.Button==MouseButtons.Left; base.OnMouseDown(e); Invalidate(); }
+        protected override void OnMouseUp(MouseEventArgs e) { pressed=false; base.OnMouseUp(e); Invalidate(); }
+        protected override void OnMouseCaptureChanged(EventArgs e) { pressed=false; base.OnMouseCaptureChanged(e); Invalidate(); }
+        protected override void OnEnabledChanged(EventArgs e) { hot=pressed=false; base.OnEnabledChanged(e); Invalidate(); }
         protected override void OnGotFocus(EventArgs e) { owner.Reveal(index); Invalidate(); base.OnGotFocus(e); }
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
         protected override bool ProcessCmdKey(ref Message m, Keys keys)
@@ -3397,23 +3413,25 @@ public sealed class LenovoSceneTargetSelector : Button
         AutoSize=false; TabStop=true; FlatStyle=FlatStyle.Flat; FlatAppearance.BorderSize=0;
         UseVisualStyleBackColor=false; AccessibleRole=AccessibleRole.ComboBox; Cursor=Cursors.Hand;
         BackColor=Color.FromArgb(36,36,36); PrimaryInk=Color.FromArgb(238,238,238);
-        SecondaryInk=Color.FromArgb(184,184,184); SelectedSurface=Color.FromArgb(64,31,29);
+        SecondaryInk=Color.FromArgb(184,184,184); SelectedSurface=Color.FromArgb(50,50,50);
         AccentColor=Color.FromArgb(225,37,27);
         SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
     }
     private int U(double units) { return Math.Max(1,(int)Math.Round(units * Height / 42.0)); }
-    private void PaintChoice(Graphics g, Rectangle b, int index, bool field, bool hover, bool focus)
+    private void PaintChoice(Graphics g, Rectangle b, int index, bool field, bool hover, bool focus, bool pressed, bool enabled)
     {
         bool hc=SystemInformation.HighContrast;
         bool chosen=!field && index==selected;
-        Color surface=hc ? ((chosen || hover) ? SystemColors.Highlight : SystemColors.Window) :
-            (chosen ? SelectedSurface : hover ? LenovoInteractionPalette.ButtonHoverSurface(BackColor) : BackColor);
-        Color ink=hc ? ((chosen || hover) ? SystemColors.HighlightText : SystemColors.WindowText) : PrimaryInk;
-        Color secondary=hc ? ink : SecondaryInk;
-        Color border=hc?SystemColors.WindowText:(hover?LenovoInteractionPalette.Hover:Color.FromArgb(80,80,80));
-        if(field && !hc) LenovoSceneChoiceSurface.PaintField(g,b,Parent==null?BackColor:Parent.BackColor,surface,border,Height/42f,Enabled && !hover && !focus && !pointerPress);
+        hover=enabled && hover; pressed=enabled && pressed; focus=enabled && focus;
+        Color surface=hc ? (!enabled?SystemColors.Control:(chosen || hover) ? SystemColors.Highlight : SystemColors.Window) :
+            (!enabled?BackColor:pressed?Color.FromArgb(65,65,65):hover?Color.FromArgb(58,58,58):chosen?SelectedSurface:BackColor);
+        Color ink=hc ? (!enabled?SystemColors.GrayText:(chosen || hover) ? SystemColors.HighlightText : SystemColors.WindowText) :
+            (enabled?PrimaryInk:LenovoInteractionPalette.DisabledText);
+        Color secondary=hc || !enabled ? ink : SecondaryInk;
+        Color border=hc?SystemColors.WindowText:(!enabled?Color.FromArgb(65,65,65):pressed?Color.FromArgb(148,148,148):hover?Color.FromArgb(112,112,112):Color.FromArgb(80,80,80));
+        if(field && !hc) LenovoSceneChoiceSurface.PaintField(g,b,Parent==null?BackColor:Parent.BackColor,surface,border,Height/42f,enabled && !hover && !focus && !pressed);
         else using (var brush=new SolidBrush(surface)) g.FillRectangle(brush,b);
-        if (chosen) using (var brush=new SolidBrush(hc ? SystemColors.HighlightText : AccentColor))
+        if (chosen) using (var brush=new SolidBrush(hc ? ink : enabled?Color.FromArgb(158,158,158):LenovoInteractionPalette.Disabled))
             g.FillRectangle(brush,b.Left,b.Top,U(3),b.Height);
         LenovoSceneTargetChoice item=index>=0 && index<items.Count ? items[index] : null;
         int right=b.Right-U(8);
@@ -3428,8 +3446,8 @@ public sealed class LenovoSceneTargetSelector : Button
         int left=b.Left+U(12);
         var flags=TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis;
         if (item!=null) {
-            Color category=hc ? ink : item.DisplayAccent;
-            if (item.Hidden && !hc) { ink=Color.FromArgb(150,150,150); secondary=Color.FromArgb(128,128,128); }
+            Color category=hc || !enabled ? ink : item.DisplayAccent;
+            if (item.Hidden && !hc && enabled) { ink=Color.FromArgb(150,150,150); secondary=Color.FromArgb(128,128,128); }
             Rectangle symbol=new Rectangle(left,b.Top,U(22),b.Height);
             TextRenderer.DrawText(g,item.Symbol??String.Empty,GlyphFont??Font,symbol,category,flags|TextFormatFlags.HorizontalCenter);
             left+=U(28);
@@ -3446,7 +3464,7 @@ public sealed class LenovoSceneTargetSelector : Button
         }
         if (field || chosen) {
             float cx=actionRect.Left+actionRect.Width/2f, cy=b.Top+b.Height/2f;
-            using (var pen=new Pen(hc?ink:(chosen||hover?LenovoInteractionPalette.Hover:SecondaryInk),U(1.5))) {
+            using (var pen=new Pen(hc || !enabled?ink:(chosen||hover?PrimaryInk:SecondaryInk),U(1.5))) {
                 pen.StartCap=LineCap.Round; pen.EndCap=LineCap.Round; pen.LineJoin=LineJoin.Round;
                 if (field) g.DrawLines(pen,new PointF[]{new PointF(cx-U(5),cy-U(2)),new PointF(cx,cy+U(3)),new PointF(cx+U(5),cy-U(2))});
                 else g.DrawLines(pen,new PointF[]{new PointF(cx-U(6),cy),new PointF(cx-U(1),cy+U(4)),new PointF(cx+U(6),cy-U(4))});
@@ -3460,7 +3478,7 @@ public sealed class LenovoSceneTargetSelector : Button
         }
     }
     protected override void OnPaint(PaintEventArgs e)
-    { PaintChoice(e.Graphics,ClientRectangle,selected,true,hot||DropDownVisible,Focused&&!DropDownVisible); }
+    { PaintChoice(e.Graphics,ClientRectangle,selected,true,hot||DropDownVisible,Focused&&!DropDownVisible,pointerPress,Enabled); }
     protected override void OnMouseEnter(EventArgs e) { hot=true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { hot=false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
