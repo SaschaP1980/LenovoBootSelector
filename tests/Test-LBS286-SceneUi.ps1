@@ -1,10 +1,10 @@
 ﻿#requires -version 5.1
 # LBS-286: native production WinForms scene paths, isolated files and no hardware.
 param([switch]$Lbs327Only,[switch]$Lbs325Only,[switch]$Lbs337Only,
-      [switch]$Lbs338BenchmarkOnly,[switch]$Lbs310Only,[switch]$Lbs355Only,[switch]$Lbs304Only,[switch]$Lbs351Only,[string]$BenchmarkSourceRoot,
+      [switch]$Lbs338BenchmarkOnly,[switch]$Lbs310Only,[switch]$Lbs355Only,[switch]$Lbs304Only,[switch]$Lbs351Only,[switch]$Lbs364Only,[string]$BenchmarkSourceRoot,
       [ValidateRange(3,20)][int]$BenchmarkIterations=5)
 if($BenchmarkSourceRoot -and -not $Lbs338BenchmarkOnly){throw 'BenchmarkSourceRoot requires Lbs338BenchmarkOnly'}
-if($Lbs338BenchmarkOnly -and ($Lbs327Only -or $Lbs325Only -or $Lbs337Only -or $Lbs310Only -or $Lbs355Only -or $Lbs304Only -or $Lbs351Only)){throw 'Benchmark mode is independent of focused assertion modes'}
+if($Lbs338BenchmarkOnly -and ($Lbs327Only -or $Lbs325Only -or $Lbs337Only -or $Lbs310Only -or $Lbs355Only -or $Lbs304Only -or $Lbs351Only -or $Lbs364Only)){throw 'Benchmark mode is independent of focused assertion modes'}
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -1202,7 +1202,7 @@ function Invoke-Lbs304ThemeTests($TargetGuid){
                                 $fits=$fits -and $options[$k].Parent -eq $row -and $row.ClientRectangle.Contains($options[$k].Bounds) -and $options[$k].Top -eq 0
                                 if($k -gt 0){$fits=$fits -and $options[$k-1].Right -le $options[$k].Left}
                             }
-                            Assert-Ui ($fits -and $row.Bottom -lt $editor.Tag.Default.Top -and $editor.Tag.ThemeLabel.Text -like '*Graphite Grey*') "LBS304 $locale/$scale eight inline swatches fit without overlap"
+                            Assert-Ui ($fits -and $row.Bottom -lt $editor.Tag.Default.Top -and $editor.Tag.ThemeValue.Text -ceq (Get-SceneThemeName 'graphite-grey')) "LBS304 $locale/$scale eight inline swatches fit without overlap"
                         }
                         $draft=$editor.Tag.Preview
                         $width=if($span -eq 1){175}else{358}
@@ -1311,7 +1311,7 @@ function Invoke-Lbs304ThemeTests($TargetGuid){
                     $option=Get-UiControl $editor ('SceneThemeOption-'+$id)
                     $option.PerformClick()
                     [Windows.Forms.Application]::DoEvents()
-                    Assert-Ui ($option.Checked -and @($options|Where-Object Checked).Count -eq 1 -and $editor.Tag.ThemeId -ceq $id -and $editor.Tag.ValidatedRecord.themeId -ceq $id -and $editor.Tag.Save.Enabled -eq ($id -cne 'graphite-grey') -and $option.AccessibleName -ceq (Get-SceneThemeName $id) -and $editor.Tag.ThemeLabel.Text.EndsWith($option.AccessibleName)) "LBS304 $locale $id native selected/live draft"
+                    Assert-Ui ($option.Checked -and @($options|Where-Object Checked).Count -eq 1 -and $editor.Tag.ThemeId -ceq $id -and $editor.Tag.ValidatedRecord.themeId -ceq $id -and $editor.Tag.Save.Enabled -eq ($id -cne 'graphite-grey') -and $option.AccessibleName -ceq (Get-SceneThemeName $id) -and $editor.Tag.ThemeValue.Text -ceq $option.AccessibleName) "LBS304 $locale $id native selected/live draft"
                 }
                 Assert-Ui (@($editor.Tag.ThemeRow.Controls|Where-Object {$_ -isnot [LenovoSceneThemeOption]}).Count -eq 0 -and $editor.OwnedForms.Count -eq 0) "LBS304 $locale no popup or arbitrary color controls"
                 $editor.Activate()
@@ -1351,6 +1351,101 @@ function Invoke-Lbs304ThemeTests($TargetGuid){
 
 # LBS-351: actual shared native deletion composition, cached identities,
 # passive glyphs and synthetic DPI/work-area qualification.
+# LBS-364: actual editor arrangement and shared passive Restart raster
+# across the curated theme catalog, both spans and both DPI scales.
+function Test-Lbs364GlyphRaster($Glyph) {
+    $bmp=[Drawing.Bitmap]::new($Glyph.Width,$Glyph.Height)
+    try{
+        $Glyph.DrawToBitmap($bmp,$Glyph.ClientRectangle)
+        $ink=$Glyph.ForeColor;$count=0
+        $minX=$bmp.Width;$maxX=-1;$minY=$bmp.Height;$maxY=-1
+        for($y=0;$y -lt $bmp.Height;$y++){for($x=0;$x -lt $bmp.Width;$x++){
+            $c=$bmp.GetPixel($x,$y)
+            if(([Math]::Abs($c.R-$ink.R)+[Math]::Abs($c.G-$ink.G)+[Math]::Abs($c.B-$ink.B)) -le 150){
+                $count++;$minX=[Math]::Min($minX,$x);$maxX=[Math]::Max($maxX,$x);$minY=[Math]::Min($minY,$y);$maxY=[Math]::Max($maxY,$y)
+            }
+        }}
+        return ($count -ge 3 -and $maxX-$minX -ge $bmp.Width*0.25 -and $maxY-$minY -ge $bmp.Height*0.25 -and $minX -gt 0 -and $minY -gt 0 -and $maxX -lt $bmp.Width-1 -and $maxY -lt $bmp.Height-1)
+    }finally{$bmp.Dispose()}
+}
+
+# Render the real selector paint owner for isolated state probes. Native
+# keyboard/pointer event admission and focus are covered by existing tests.
+function Test-Lbs364SelectorStateRaster($Selector) {
+    $method=$Selector.GetType().GetMethod('PaintChoice',[Reflection.BindingFlags]'Instance,NonPublic')
+    $bitmap=[Drawing.Bitmap]::new($Selector.Width,$Selector.Height)
+    $g=[Drawing.Graphics]::FromImage($bitmap)
+    try{
+        $hc=[Windows.Forms.SystemInformation]::HighContrast
+        $samples=@()
+        $index=$Selector.SelectedIndex
+        $states=@(
+            @(-1,$false,$false,$true),
+            @($index,$false,$false,$true),
+            @($index,$true,$false,$true),
+            @($index,$true,$true,$true),
+            @($index,$false,$false,$false)
+        )
+        foreach($state in $states){
+            $method.Invoke($Selector,@($g,$Selector.ClientRectangle,[int]$state[0],$false,[bool]$state[1],$false,[bool]$state[2],[bool]$state[3])) | Out-Null
+            $samples+=,$bitmap.GetPixel([int][Math]::Round($Selector.Height*7/42.0),[int]($Selector.Height/2))
+        }
+        $expected=if($hc){@([Drawing.SystemColors]::Window,[Drawing.SystemColors]::Highlight,[Drawing.SystemColors]::Highlight,[Drawing.SystemColors]::Highlight,[Drawing.SystemColors]::Control)}else{@($Selector.BackColor,[Drawing.Color]::FromArgb(50,50,50),[Drawing.Color]::FromArgb(58,58,58),[Drawing.Color]::FromArgb(65,65,65),$Selector.BackColor)}
+        for($i=0;$i -lt 5;$i++){if($samples[$i].ToArgb() -ne $expected[$i].ToArgb()){return $false}}
+        return ($Selector.SelectedIndex -eq $index)
+    }finally{$g.Dispose();$bitmap.Dispose()}
+}
+
+function Invoke-Lbs364EditorTests($TargetGuid) {
+    $oldLocale=Get-ActiveLocale
+    $before=(Get-SceneLibraryContext (Get-SceneLibraryPath)).Token
+    try{
+        foreach($locale in @('en-US','de-DE')){
+            [void](Set-ActiveLocale -Locale $locale)
+            foreach($scale in @(1.0,2.5)){
+                foreach($span in @(1,2)){
+                    $record=New-LocalSceneRecord -Name 'Editor fixture' -Icon game -DefaultIntent KeepUnchanged -NextTarget $TargetGuid -PowerAction Restart -Span $span
+                    $editor=New-SceneEditorForm -Operation Edit -Scene $record
+                    try{
+                        $area=if($scale -eq 1){[Drawing.Rectangle]::new(0,0,1100,850)}else{[Drawing.Rectangle]::new(0,0,1100,1100)}
+                        Set-LenovoDialogDpiLayout -Form $editor -Scale $scale -WorkingArea $area
+                        Complete-SceneEditorDpiLayout -Form $editor -Scale $scale -WorkingArea $area
+                        $st=$editor.Tag;$case="$locale/$scale span=$span"
+                        $labels=@($st.Counter,$st.SelectedLabel,$st.ThemeValue)
+                        $aligned=@($labels|Where-Object {$_.Right -ne $st.Counter.Right -or $_.TextAlign -ne [Drawing.ContentAlignment]::MiddleRight -or -not $_.Font.Equals($st.Counter.Font) -or $_.ForeColor -ne $st.Counter.ForeColor}).Count -eq 0
+                        Assert-Ui ($aligned -and $st.SelectedLabel.Top -eq (Get-UiControl $editor 'SceneEditorSymbolLabel').Top -and $st.ThemeValue.Top -eq $st.ThemeLabel.Top -and $st.SelectedLabel.Text -ceq (Get-LocalizedString -Key 'Scenes.Icon.game') -and $st.ThemeLabel.Text -ceq (Get-LocalizedString -Key 'Scenes.Theme.Label') -and $st.ThemeValue.Text -ceq (Get-SceneThemeName 'graphite-grey')) "LBS364 $case aligned secondary metadata"
+                        $divider=Get-UiControl $editor 'SceneEditorBehaviorDivider'
+                        $footer=Get-UiControl $editor 'SceneEditorFooter'
+                        Assert-Ui ($area.Contains($editor.Bounds) -and $divider.Top -gt $st.ThemeRow.Bottom -and $st.Default.Top -gt $divider.Bottom -and $st.Preview.Bottom -lt $footer.Top -and $st.PreviewStatus.Parent -eq $footer -and $st.PreviewStatus.Bottom -le $st.Save.Top -and $st.Save.Bottom -le $footer.Height -and ($scale -eq 1 -or $st.Root.AutoScroll)) "LBS364 $case compact layout and footer status"
+                        Assert-Ui ($st.Default.TitleFont.Equals($st.Next.TitleFont) -and $st.Default.SelectedSurface -eq [Drawing.Color]::FromArgb(50,50,50) -and $st.Next.SelectedSurface -eq $st.Default.SelectedSurface -and (Get-UiControl $editor 'SceneEditorPowerLabel').Text -ceq (Get-LocalizedString -Key 'Scenes.Card.PowerLabel') -and $st.DefaultHint.Text -ceq (Get-LocalizedString -Key 'Scenes.EditorDefaultHint') -and (Get-UiControl $editor 'SceneEditorNextHint').Text -ceq (Get-LocalizedString -Key 'Scenes.EditorNextHint')) "LBS364 $case neutral target hierarchy and independent intent wording"
+                        Assert-Ui ((Test-Lbs364SelectorStateRaster $st.Default) -and (Test-Lbs364SelectorStateRaster $st.Next)) "LBS364 $case actual selector painter neutral idle selected hover pressed and disabled surfaces"
+                        Assert-Ui ($st.Symbols[0].Parent.AccessibleDescription -ceq (Get-LocalizedString -Key 'Scenes.EditorOptional') -and @($st.ThemeOptions).Count -eq 8 -and $st.PreviewStatus.StatusKind -ceq 'unchanged' -and -not $st.Save.Enabled -and $st.PreviewStatus.AccessibleName -ceq $st.PreviewStatus.Text) "LBS364 $case optional and unchanged accessible state"
+                        $st.Name.Text='Changed';$dirty=$st.Save.Enabled -and $st.PreviewStatus.StatusKind -ceq 'dirty'
+                        $st.Name.Text='';$invalid=-not $st.Save.Enabled
+                        $st.Name.Text=$record.name
+                        Assert-Ui ($dirty -and $invalid -and -not $st.Save.Enabled -and $st.PreviewStatus.StatusKind -ceq 'unchanged' -and $editor.CancelButton.DialogResult -eq [Windows.Forms.DialogResult]::Cancel -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $before) "LBS364 $case dirty invalid reverted edits remain transactional"
+                        foreach($id in @(Get-SceneThemeIdsCore)){
+                            $custom=New-LocalSceneRecord -Name $record.name -Icon game -DefaultIntent KeepUnchanged -NextTarget $TargetGuid -PowerAction Restart -Span $span -Id $record.id -ThemeId $id
+                            $st.ThemeId=$id;Update-SceneEditorPreview -Form $editor
+                            $tile=New-SceneTile -Scene $custom -X 0 -Y 0 -Width $(if($span -eq 1){175}else{358}) -Scale $scale -Management
+                            try{
+                                $dg=$st.PreviewPowerGlyph;$sg=$tile.Controls['SceneEditorPreviewPowerGlyph']
+                                Assert-Ui ($dg.Tag -ceq 'restart' -and $sg.Tag -ceq 'restart' -and $dg.Size -eq $sg.Size -and $dg.ForeColor -eq $sg.ForeColor -and (Test-Lbs364GlyphRaster $dg) -and (Test-Lbs364GlyphRaster $sg)) "LBS364 $case $id bounded shared native Restart raster"
+                                $passive=$true
+                                foreach($op in @('Edit','Duplicate','Delete')){
+                                    $a=$st.Preview.Controls['SceneAction-'+$op];$b=$tile.Controls['SceneAction-'+$op]
+                                    $passive=$passive -and -not $a.Enabled -and -not $a.TabStop -and $a.Bounds -eq $b.Bounds -and $a.AccessibleDescription -ceq (Get-LocalizedString -Key 'Scenes.EditorPreviewActionUnavailable') -and $b.Enabled
+                                }
+                                Assert-Ui ($passive -and $st.ThemeValue.Text -ceq (Get-SceneThemeName $id) -and $st.Preview.Size -eq $tile.Size) "LBS364 $case $id passive preview retains card geometry"
+                            }finally{$tile.Dispose()}
+                        }
+                    }finally{$editor.Dispose()}
+                }
+            }
+        }
+    }finally{[void](Set-ActiveLocale -Locale $oldLocale)}
+}
+
 function Invoke-Lbs351DeletionTests($TargetA,$TargetB) {
     $oldLocale=Get-ActiveLocale;$oldAliases=$script:EntryAliases
     $missing='{cccccccc-3333-3333-3333-333333333333}'
@@ -1417,6 +1512,12 @@ try {
     if($Lbs355Only){Invoke-Lbs355EditorModalityTests $b;Invoke-Lbs355OwnerModalityTests $b;return}
     if($Lbs337Only){Invoke-Lbs337CardTests;return}
     if($Lbs304Only){Invoke-Lbs304ThemeTests $b;return}
+    if($Lbs364Only){
+        Invoke-Lbs364EditorTests $b
+        Write-Host "LBS364 EDITOR TOTAL $script:checks/176"
+        if($script:checks -ne 176){throw 'Unexpected LBS364 focused total'}
+        return
+    }
     if($Lbs351Only){
         Invoke-Lbs351DeletionTests $a $b
         Write-Host "LBS351 DELETION TOTAL $script:checks/56"
@@ -1424,6 +1525,7 @@ try {
         return
     }
     if(-not $Lbs325Only){Invoke-Lbs351DeletionTests $a $b}
+    if(-not $Lbs325Only){Invoke-Lbs364EditorTests $b}
     if(-not $Lbs325Only){Invoke-Lbs304ThemeTests $b}
     if(-not $Lbs325Only){Invoke-Lbs310EditorFocusTests $b}
     if(-not $Lbs325Only){Invoke-Lbs337CardTests}
@@ -1536,7 +1638,7 @@ try {
         Assert-Ui ($symbol.FlatAppearance.BorderSize -eq 1 -and @($editor.Tag.Symbols | Where-Object {-not $_.Checked -and $_.FlatAppearance.BorderSize -ne 0}).Count -eq 0 -and $editor.Tag.Symbols[0].BackColor -eq $symbol.Parent.BackColor) 'UX42 only selected native symbol retains idle border and surface'
         Assert-Ui ($editor.Tag.Default -is [LenovoSceneTargetSelector] -and $editor.Tag.Next -is [LenovoSceneTargetSelector]) 'Scene editor replaces native combo chrome with dark selectors'
         Assert-Ui ($editor.Tag.Name.Font.SizeInPoints -eq 10 -and $editor.Tag.Next.TitleFont.SizeInPoints -eq 10 -and $editor.Tag.Next.SubtitleFont.SizeInPoints -eq 9 -and $editor.Tag.PreviewTitle.Font.SizeInPoints -eq 10 -and -not $editor.Tag.PreviewTitle.Font.Bold) 'Scene editor refined typography'
-        Assert-Ui (-not $editor.Tag.Default.TitleFont.Bold -and $editor.Tag.Next.TitleFont.Bold -and (Get-UiControl $editor 'SceneEditorDefaultHint').Text -ceq (Get-LocalizedString -Key 'Scenes.EditorDefaultHint') -and (Get-UiControl $editor 'SceneEditorNextHint').Text -ceq (Get-LocalizedString -Key 'Scenes.EditorNextHint')) 'Persistent and one-shot targets have distinct hierarchy and guidance'
+        Assert-Ui ($editor.Tag.Default.TitleFont.Equals($editor.Tag.Next.TitleFont) -and -not $editor.Tag.Default.TitleFont.Bold -and (Get-UiControl $editor 'SceneEditorDefaultLabel').Text -ceq (Get-LocalizedString -Key 'Scenes.Default') -and (Get-UiControl $editor 'SceneEditorNextLabel').Text -ceq (Get-LocalizedString -Key 'Scenes.Next') -and (Get-UiControl $editor 'SceneEditorDefaultHint').Text -ceq (Get-LocalizedString -Key 'Scenes.EditorDefaultHint') -and (Get-UiControl $editor 'SceneEditorNextHint').Text -ceq (Get-LocalizedString -Key 'Scenes.EditorNextHint')) 'LBS364 persistent and one-shot targets use equal typography with distinct labels and guidance'
         Assert-Ui ($null -eq $editor.Tag.Default.SelectedItem.Guid) 'Scene editor keep-unchanged choice retains null target'
         Assert-Ui ($editor.Tag.Next.Height -eq 42 -and $editor.Tag.Next.AccessibleRole -eq [Windows.Forms.AccessibleRole]::ComboBox) 'Scene editor selector uses two-line accessible field'
         Assert-Ui ($editor.Tag.Next.Items[0].Guid -ceq '{bbbbbbbb-2222-2222-2222-222222222222}' -and $editor.Tag.Next.Items[1].Guid -ceq '{aaaaaaaa-1111-1111-1111-111111111111}' -and $editor.Tag.Default.Items[1].Guid -ceq $editor.Tag.Next.Items[0].Guid) 'Scene editor uses persisted order including hidden entries'
@@ -2179,8 +2281,8 @@ try {
     }
     [void](Set-ActiveLocale -Locale de-DE -Persist)
     Invoke-Lbs327ResultTests
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/545"
-    if($script:checks -ne 545){exit 1}
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/721"
+    if($script:checks -ne 721){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)

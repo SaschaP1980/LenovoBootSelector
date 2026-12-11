@@ -1,5 +1,12 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.14.0 - Boot Scenes editor consistency (LBS-364)
+
+- Align selected symbol, theme and name counter metadata; retain all eight inline themes, compact editor height and live draft preview.
+- Group appearance, boot intents and preview with consistent spacing, neutral scene target choices, matching power terminology and a compact footer change-status row.
+- Use one curved Restart vector across scene choices, cards, review and deletion summaries; quiet passive preview actions without changing card geometry or native execution, selection and persistence owners.
+- Extend native editor, layout and Restart raster tests across locales, design scales, card spans and themes.
+
 ## v2.0.13.0 - Premium Satin scene deletion confirmation (LBS-351)
 
 - Replace the legacy fixed deletion dialog with the shared application-owned dark confirmation layout, semantic warning, close action and safe Cancel default.
