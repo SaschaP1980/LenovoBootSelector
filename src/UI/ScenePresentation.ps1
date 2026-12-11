@@ -456,43 +456,49 @@ function Invoke-SceneExecutionPresentation {
     }
 }
 
-# LBS-304: local card material and contrast, shared by draft and saved views.
-function Get-SceneBackgroundSurface {
-    param($BackgroundColor)
-    if($null -eq $BackgroundColor){return $script:ColorSurface}
-    return [Drawing.ColorTranslator]::FromHtml((ConvertTo-SceneBackgroundColorCore $BackgroundColor))
+# LBS-304: one curated card material for saved, managed and draft views.
+function Get-SceneThemeMaterial {
+    param([string]$ThemeId)
+    return [LenovoSceneThemeMaterial]::Resolve((ConvertTo-SceneThemeIdCore $ThemeId))
 }
 
-function Set-SceneCardBackground {
-    param([LenovoScenePreviewCard]$Card,$BackgroundColor)
+function Get-SceneThemeName {
+    param([string]$ThemeId)
+    $id=ConvertTo-SceneThemeIdCore $ThemeId
+    return Get-LocalizedString -Key ('Scenes.Theme.Name.'+$id)
+}
+
+function Set-SceneCardTheme {
+    param([LenovoScenePreviewCard]$Card,[string]$ThemeId)
     $hc=[Windows.Forms.SystemInformation]::HighContrast
-    $surface=Get-SceneBackgroundSurface $BackgroundColor
-    $Card.CustomColor=($null -ne $BackgroundColor -and -not $hc)
-    $Card.BackColor=if($hc){[Drawing.SystemColors]::Window}else{$surface}
-    $primary=if($hc){[Drawing.SystemColors]::WindowText}elseif($Card.CustomColor){[LenovoSceneColor]::Ink($surface)}else{$script:ColorPrimary}
-    $secondary=if($Card.CustomColor -or $hc){$primary}else{$script:ColorSecondary}
+    $material=Get-SceneThemeMaterial $ThemeId
+    $Card.ThemeMaterial=$material
+    $Card.BackColor=if($hc){[Drawing.SystemColors]::Window}elseif($material){$material.Base}else{$script:ColorSurface}
+    $primary=if($hc){[Drawing.SystemColors]::WindowText}elseif($material){$material.Primary}else{$script:ColorPrimary}
+    $secondary=if($hc){[Drawing.SystemColors]::WindowText}elseif($material){$material.Secondary}else{$script:ColorSecondary}
     foreach($label in @($Card.Controls | Where-Object {$_ -is [Windows.Forms.Label]})){
         $label.ForeColor=if($label.Name -clike '*Label'){$secondary}else{$primary}
         if($label.Name -cin @('SceneEditorPreviewName','SceneEditorPreviewDefaultLabel')){
-            $label.ForeColor=if($Card.CustomColor){[LenovoSceneColor]::HeaderInk($surface)}elseif($label.Name -ceq 'SceneEditorPreviewDefaultLabel'){$secondary}else{$primary}
-            $label.BackColor=if($Card.CustomColor -and [LenovoSceneColor]::HeaderNeedsBackdrop($surface)){$surface}else{[Drawing.Color]::Transparent}
+            $label.BackColor=[Drawing.Color]::Transparent
         }
         $label.Invalidate()
     }
     $glyph=$Card.Controls['SceneEditorPreviewGlyph']
     if($glyph){
-        $glyph.ForeColor=if($hc){[Drawing.SystemColors]::WindowText}elseif($Card.CustomColor -and ([LenovoSceneColor]::Contrast([LenovoInteractionPalette]::Hover,$surface) -lt 3 -or [LenovoSceneColor]::Contrast([LenovoInteractionPalette]::Hover,[LenovoSceneColor]::HeaderPeak($surface)) -lt 3)){[LenovoSceneColor]::HeaderInk($surface)}else{[LenovoInteractionPalette]::Hover}
-        $glyph.BackColor=if($Card.CustomColor -and [LenovoSceneColor]::HeaderNeedsBackdrop($surface)){$surface}else{[Drawing.Color]::Transparent}
+        $glyph.ForeColor=if($hc){[Drawing.SystemColors]::WindowText}elseif($material){$material.Symbol}else{[LenovoInteractionPalette]::Hover}
+        $glyph.BackColor=[Drawing.Color]::Transparent
         $glyph.Invalidate()
     }
     $powerGlyph=$Card.Controls['SceneEditorPreviewPowerGlyph']
-    if($powerGlyph){$powerGlyph.ForeColor=$primary;$powerGlyph.BackColor=if($Card.CustomColor){[Drawing.Color]::Transparent}else{$Card.BackColor};$powerGlyph.Invalidate()}
-    # Management glyphs retain their neutral, high-contrast interaction surface.
-    # This keeps destructive hover, disabled and keyboard focus ink independent
-    # of arbitrary scene colors, including a red-on-red card.
+    if($powerGlyph){
+        $powerGlyph.ForeColor=$primary
+        $powerGlyph.BackColor=if($material -and -not $hc){[Drawing.Color]::Transparent}else{$Card.BackColor}
+        $powerGlyph.Invalidate()
+    }
     foreach($button in @($Card.Controls | Where-Object {$_.Name -clike 'SceneAction-*'})){
-        $button.BackColor=if($hc){[Drawing.SystemColors]::Window}else{$script:ColorSurface}
-        $button.FlatAppearance.MouseDownBackColor=if($hc){[Drawing.SystemColors]::ControlDark}else{[LenovoInteractionPalette]::Tint($button.BackColor)}
+        $button.BackColor=if($hc){[Drawing.SystemColors]::Window}elseif($material){$material.ActionBase}else{$script:ColorSurface}
+        $button.ForeColor=if($hc){if($button.Enabled){[Drawing.SystemColors]::ControlText}else{[Drawing.SystemColors]::GrayText}}elseif($material){$material.ActionInk($button.Enabled)}elseif($button.Enabled){[LenovoInteractionPalette]::Normal}else{[LenovoInteractionPalette]::Disabled}
+        $button.FlatAppearance.MouseDownBackColor=if($hc){[Drawing.SystemColors]::ControlDark}elseif($material){$material.Pressed}else{[LenovoInteractionPalette]::Tint($button.BackColor)}
         $button.Invalidate()
     }
     $Card.Invalidate($true)
@@ -531,7 +537,7 @@ function New-SceneCard {
     $glyph.TabStop=$false;$glyph.AccessibleRole=[Windows.Forms.AccessibleRole]::Graphic
     $glyph.Add_Paint({
         param($sender,$eventArgs)
-        $ink=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}elseif($sender.Parent.CustomColor){$sender.ForeColor}else{[LenovoInteractionPalette]::Hover}
+        $ink=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}elseif($sender.Parent.HasCustomTheme){$sender.ForeColor}else{[LenovoInteractionPalette]::Hover}
         Paint-SceneEditorGlyph -Icon ([string]$sender.Tag) -Graphics $eventArgs.Graphics -Size $sender.ClientSize -Ink $ink -GlyphFactor 1.15
     })
     $card.Controls.Add($glyph)
@@ -548,7 +554,7 @@ function New-SceneCard {
     $powerGlyph.Cursor=[Windows.Forms.Cursors]::Default
     $powerGlyph.Add_Paint({
         param($sender,$eventArgs)
-        $ink=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}elseif($sender.Parent.CustomColor){$sender.ForeColor}else{$script:ColorPrimary}
+        $ink=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}elseif($sender.Parent.HasCustomTheme){$sender.ForeColor}else{$script:ColorPrimary}
         Paint-SceneEditorGlyph -Icon ([string]$sender.Tag) -Graphics $eventArgs.Graphics -Size $sender.ClientSize -Ink $ink -GlyphFactor 1.65
     })
     $card.Controls.Add($powerGlyph)
@@ -588,13 +594,17 @@ function New-SceneCard {
             $actionLabel=Get-LocalizedString -Key ('Scenes.Action.'+$op)
             $button.AccessibleName=$actionLabel
             if($ToolTip){$ToolTip.SetToolTip($button,$actionLabel)}
-            $button.Add_Paint({
+            $paintActionGlyph={
                 param($sender,$eventArgs)
                 $hot=$sender.Enabled -and $sender.ClientRectangle.Contains($sender.PointToClient([Windows.Forms.Cursor]::Position))
-                $ink=if([Windows.Forms.SystemInformation]::HighContrast){if($sender.Enabled){[Drawing.SystemColors]::ControlText}else{[Drawing.SystemColors]::GrayText}}elseif(-not $sender.Enabled){[LenovoInteractionPalette]::Disabled}elseif($hot -and $sender.Name -ceq 'SceneAction-Delete'){[LenovoInteractionPalette]::Hover}else{[LenovoInteractionPalette]::Normal}
+                $theme=if($sender.Parent.HasCustomTheme){$sender.Parent.ThemeMaterial}else{$null}
+                $ink=if([Windows.Forms.SystemInformation]::HighContrast){if($sender.Enabled){[Drawing.SystemColors]::ControlText}else{[Drawing.SystemColors]::GrayText}}elseif($hot -and $sender.Name -ceq 'SceneAction-Delete'){[LenovoInteractionPalette]::Hover}elseif($theme){$theme.ActionInk($sender.Enabled)}elseif(-not $sender.Enabled){[LenovoInteractionPalette]::Disabled}else{[LenovoInteractionPalette]::Normal}
                 $op=$sender.Name.Substring('SceneAction-'.Length).ToLowerInvariant()
                 Paint-SceneEditorGlyph -Icon $op -Graphics $eventArgs.Graphics -Size $sender.ClientSize -Ink $ink -GlyphFactor 1.15
-            })
+            }
+            $button.Add_Paint($paintActionGlyph)
+            $button.SceneThemePaint=[LenovoSceneThemeMaterial]::ManagementPaintProvider
+            $button.Add_SceneThemePaintGlyph($paintActionGlyph)
             if($Mode -eq 'Saved'){
                 $button.Tag=[pscustomobject]@{Id=$Scene.id;Operation=$op}
                 $button.AccessibleName=$actionLabel+' '+$Scene.name
@@ -627,7 +637,7 @@ function Set-SceneCardContent {
     $left=if($hasIcon){[int][Math]::Round(34*$Card.DesignScale)}else{$inset}
     $name.Left=$left;$name.Width=[Math]::Max(1,$Card.ClientSize.Width-$left-$inset)
     $name.Text=if($Title){$Title}else{Get-LocalizedString -Key 'Scenes.Name'}
-    $name.ForeColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}elseif($Card.CustomColor){[LenovoSceneColor]::HeaderInk($Card.BackColor)}elseif($Title){$script:ColorPrimary}else{$script:ColorSecondary}
+    $name.ForeColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::WindowText}elseif($Card.HasCustomTheme){$Card.ThemeMaterial.Primary}elseif($Title){$script:ColorPrimary}else{$script:ColorSecondary}
     $labels['SceneEditorPreviewDefault'].Text=$DefaultText
     $labels['SceneEditorPreviewDefault'].DotAccent=$DefaultAccent
     $labels['SceneEditorPreviewDefault'].KeepUnchanged=[bool]$DefaultKeepUnchanged
@@ -649,7 +659,7 @@ function New-SceneTile {
     param($Scene,[int]$X,[int]$Y,[int]$Width,[double]$Scale,[switch]$Management,[switch]$InspectionBlocked)
     $tile=New-SceneCard -Mode Saved -X $X -Y $Y -Width $Width -Scene $Scene -ToolTip $script:BootTypeToolTip -Management:$Management -InspectionBlocked:$InspectionBlocked
     $tile.Tag=$Scene.id
-    if($null -ne $Scene.backgroundColor){Set-SceneCardBackground -Card $tile -BackgroundColor $Scene.backgroundColor}
+    if($Scene.themeId -cne 'graphite-grey'){Set-SceneCardTheme -Card $tile -ThemeId $Scene.themeId}
     $default=if($Scene.defaultIntent -ceq 'KeepUnchanged'){Get-LocalizedString -Key 'Scenes.EditorKeepDefault'}else{Get-SceneTargetText -Guid $Scene.defaultTarget}
     $defaultAccent=if($Scene.defaultIntent -ceq 'KeepUnchanged'){[Drawing.Color]::Empty}else{Get-SceneTargetAccent -Guid $Scene.defaultTarget}
     Set-SceneCardContent -Card $tile -Title $Scene.name -Icon $Scene.icon -DefaultText $default -NextText (Get-SceneTargetText -Guid $Scene.nextTarget) -PowerAction $Scene.powerAction -ToolTip $script:BootTypeToolTip -DefaultAccent $defaultAccent -NextAccent (Get-SceneTargetAccent -Guid $Scene.nextTarget) -DefaultKeepUnchanged:($Scene.defaultIntent -ceq 'KeepUnchanged')
@@ -1045,7 +1055,7 @@ function Get-SceneEditorValidatedRecord {
     $intent=if($target){'SetTarget'}else{'KeepUnchanged'}
     $span=if($State.Original){[int]$State.Original.span}else{1}
     try {
-        return New-LocalSceneRecord -Name $name -Icon $State.SelectedIcon -DefaultIntent $intent -DefaultTarget $target -NextTarget $State.Next.SelectedItem.Guid -Id $State.DraftId -Span $span -PowerAction $State.SelectedPowerAction -BackgroundColor $State.BackgroundColor
+        return New-LocalSceneRecord -Name $name -Icon $State.SelectedIcon -DefaultIntent $intent -DefaultTarget $target -NextTarget $State.Next.SelectedItem.Guid -Id $State.DraftId -Span $span -PowerAction $State.SelectedPowerAction -ThemeId $State.ThemeId
     } catch {
         # Invalid draft input remains editable but is not eligible for persistence.
         return $null
@@ -1055,7 +1065,7 @@ function Get-SceneEditorValidatedRecord {
 function Test-SceneEditorRecordChanged {
     param($Record,$Original)
     if($null -eq $Record){return $true}
-    foreach($key in @('name','icon','defaultIntent','defaultTarget','nextTarget','powerAction','backgroundColor')){
+    foreach($key in @('name','icon','defaultIntent','defaultTarget','nextTarget','powerAction','themeId')){
         if($Record[$key] -cne $Original[$key]){return $true}
     }
     return $false
@@ -1078,7 +1088,7 @@ function Update-SceneEditorPreview {
     $state.DefaultHint.AccessibleName=$state.DefaultHint.Text
     $state.ValidatedRecord=Get-SceneEditorValidatedRecord -State $state
     $state.IsDirty=($state.Operation -cne 'Edit' -or (Test-SceneEditorRecordChanged -Record $state.ValidatedRecord -Original $state.Original))
-    $state.Save.Enabled=($null -ne $state.ValidatedRecord -and $state.IsDirty -and $selected.Count -eq 1 -and $power.Count -eq 1 -and -not $state.ColorPicker)
+    $state.Save.Enabled=($null -ne $state.ValidatedRecord -and $state.IsDirty -and $selected.Count -eq 1 -and $power.Count -eq 1 -and -not $state.ThemePicker)
     Set-SceneSaveButtonVisual -Button $state.Save
     $status=$state.PreviewStatus
     $status.Text=Get-LocalizedString -Key $(if($state.Operation -cne 'Edit'){'Scenes.CardDraft'}elseif($state.IsDirty){'Scenes.CardDirty'}else{'Scenes.CardUnchanged'})
@@ -1090,8 +1100,8 @@ function Update-SceneEditorPreview {
     $nextText=if($next){$next.Title+$(if($next.Hidden){' ('+(Get-LocalizedString -Key 'Scenes.EditorHidden')+')'}else{''})}else{'—'}
     $defaultAccent=if($default -and $default.Guid){$default.DisplayAccent}else{[Drawing.Color]::Empty}
     $nextAccent=if($next -and $next.Guid){$next.DisplayAccent}else{[Drawing.Color]::Empty}
-    if($state.BackgroundColor -or $state.Preview.CustomColor){Set-SceneCardBackground -Card $state.Preview -BackgroundColor $state.BackgroundColor}
-    Update-SceneBackgroundField -Form $Form
+    if($state.ThemeId -cne 'graphite-grey' -or $state.Preview.ThemeMaterial){Set-SceneCardTheme -Card $state.Preview -ThemeId $state.ThemeId}
+    Update-SceneThemeField -Form $Form
     Set-SceneCardContent -Card $state.Preview -Title $name -Icon $state.SelectedIcon -DefaultText $defaultText -NextText $nextText -PowerAction $state.SelectedPowerAction -ToolTip $state.ToolTip -DefaultAccent $defaultAccent -NextAccent $nextAccent -DefaultKeepUnchanged:($null -ne $default -and -not $default.Guid)
     foreach($combo in @($state.Default,$state.Next)){
         $fullText=if($combo.SelectedItem){[string]$combo.SelectedItem.Label}else{''}
@@ -1100,22 +1110,20 @@ function Update-SceneEditorPreview {
     }
 }
 
-function Update-SceneBackgroundField {
+function Update-SceneThemeField {
     param([Windows.Forms.Form]$Form)
     $state=$Form.Tag
-    $field=$state.BackgroundField
+    $field=$state.ThemeField
     if(-not $field){return}
-    $surface=Get-SceneBackgroundSurface $state.BackgroundColor
-    $value=if($null -eq $state.BackgroundColor){Get-LocalizedString -Key 'Scenes.Background.Default'}else{$state.BackgroundColor}
-    $field.Text=(Get-LocalizedString -Key 'Scenes.Background.Label')+'  '+$value
+    $field.Text=(Get-LocalizedString -Key 'Scenes.Theme.Label')+'  '+(Get-SceneThemeName $state.ThemeId)
     $field.AccessibleName=$field.Text
-    $field.Tag=$surface
-    $field.FlatAppearance.BorderColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::ControlText}elseif($state.ColorPicker){$script:ColorAccent}else{[Drawing.Color]::FromArgb(82,82,82)}
+    $field.Tag=$state.ThemeId
+    $field.FlatAppearance.BorderColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::ControlText}elseif($state.ThemePicker){$script:ColorAccent}else{[Drawing.Color]::FromArgb(82,82,82)}
     $state.ToolTip.SetToolTip($field,$field.Text)
     $field.Invalidate()
 }
 
-function Get-SceneColorPickerPlacement {
+function Get-SceneThemePickerPlacement {
     param([Drawing.Rectangle]$WorkingArea,[Drawing.Rectangle]$EditorBounds,[Drawing.Rectangle]$TriggerBounds,[Drawing.Rectangle]$PreviewBounds,[Drawing.Size]$DesiredSize,[double]$Scale)
     $gap=[Math]::Max(3,[int][Math]::Round(8*$Scale))
     $left=[Math]::Max(0,$EditorBounds.Left-$gap-$WorkingArea.Left)
@@ -1147,46 +1155,43 @@ function Get-SceneColorPickerPlacement {
     return [pscustomobject]@{Bounds=[Drawing.Rectangle]::new($x,$y,$width,$height);Direction=$direction}
 }
 
-function Set-ScenePickerDraftColor {
-    param([Windows.Forms.Form]$Picker,$Color,[switch]$FromHex,[switch]$Reset)
+function Set-ScenePickerDraftTheme {
+    param([Windows.Forms.Form]$Picker,[string]$ThemeId)
     $state=$Picker.Tag
     if($state.Syncing){return}
     $state.Syncing=$true
     try {
-        $state.Editor.Tag.BackgroundColor=if($Reset){$null}else{ConvertTo-SceneBackgroundColorCore $Color}
-        $surface=Get-SceneBackgroundSurface $state.Editor.Tag.BackgroundColor
-        if($FromHex -or $Reset){$state.Wheel.SetColor($surface)}
-        if(-not $FromHex){$state.Hex.Text=[LenovoSceneColor]::Hex($surface)}
-        $state.Valid=$true
-        $state.Hex.BackColor=if([Windows.Forms.SystemInformation]::HighContrast){[Drawing.SystemColors]::Window}else{[Drawing.Color]::FromArgb(36,36,36)}
-        $state.Error.Text=''
-        $state.Apply.Enabled=$true
+        $id=ConvertTo-SceneThemeIdCore $ThemeId
+        $state.Editor.Tag.ThemeId=$id
+        foreach($option in $state.Options){
+            if($option.Tag -ceq $id -and -not $option.Checked){$option.Checked=$true}
+        }
         Update-SceneEditorPreview -Form $state.Editor
     }finally{$state.Syncing=$false}
 }
 
-function Close-SceneColorPicker {
+function Close-SceneThemePicker {
     param([Windows.Forms.Form]$Editor)
-    $picker=$Editor.Tag.ColorPicker
+    $picker=$Editor.Tag.ThemePicker
     if($picker -and -not $picker.IsDisposed -and -not $picker.Disposing){$picker.Close()}
 }
 
-function Show-SceneColorPicker {
+function Show-SceneThemePicker {
     param([Windows.Forms.Form]$Editor)
     $editorState=$Editor.Tag
-    if($editorState.ColorPicker){Close-SceneColorPicker -Editor $Editor;return}
+    if($editorState.ThemePicker){Close-SceneThemePicker -Editor $Editor;return}
     $scale=if($editorState.Scale -gt 0){[double]$editorState.Scale}else{1.0}
     $area=[Windows.Forms.Screen]::FromControl($Editor).WorkingArea
-    $trigger=$editorState.BackgroundField.RectangleToScreen($editorState.BackgroundField.ClientRectangle)
+    $trigger=$editorState.ThemeField.RectangleToScreen($editorState.ThemeField.ClientRectangle)
     $preview=$editorState.Preview.RectangleToScreen($editorState.Preview.ClientRectangle)
     $desired=Get-LenovoDialogScaledSize -DesignSize ([Drawing.Size]::new(300,354)) -Scale $scale
-    $placement=Get-SceneColorPickerPlacement -WorkingArea $area -EditorBounds $Editor.Bounds -TriggerBounds $trigger -PreviewBounds $preview -DesiredSize $desired -Scale $scale
+    $placement=Get-SceneThemePickerPlacement -WorkingArea $area -EditorBounds $Editor.Bounds -TriggerBounds $trigger -PreviewBounds $preview -DesiredSize $desired -Scale $scale
     if(-not $placement){
-        $editorState.ToolTip.Show((Get-LocalizedString -Key 'Scenes.Background.Space'),$editorState.BackgroundField,3000)
+        $editorState.ToolTip.Show((Get-LocalizedString -Key 'Scenes.Theme.Space'),$editorState.ThemeField,3000)
         return
     }
-    $picker=New-Object LenovoSceneColorPickerForm
-    $picker.Name='SceneColorPicker';$picker.Text=Get-LocalizedString -Key 'Scenes.Background.Label'
+    $picker=New-Object LenovoSceneThemePickerForm
+    $picker.Name='SceneThemePicker';$picker.Text=Get-LocalizedString -Key 'Scenes.Theme.Label'
     $picker.AccessibleName=$picker.Text
     $picker.StartPosition=[Windows.Forms.FormStartPosition]::Manual
     $picker.FormBorderStyle=[Windows.Forms.FormBorderStyle]::None
@@ -1198,10 +1203,10 @@ function Show-SceneColorPicker {
     $picker.BackColor=if($hc){[Drawing.SystemColors]::Control}else{[Drawing.Color]::FromArgb(23,23,23)}
     $ink=if($hc){[Drawing.SystemColors]::ControlText}else{$script:ColorPrimary}
     $root=New-Object Windows.Forms.Panel
-    $root.Name='SceneColorPickerViewport';$root.Bounds=[Drawing.Rectangle]::new(0,0,300,354)
+    $root.Name='SceneThemePickerViewport';$root.Bounds=[Drawing.Rectangle]::new(0,0,300,354)
     $picker.Controls.Add($root)
     $body=New-Object Windows.Forms.Panel
-    $body.Name='SceneColorPickerBody';$body.Bounds=[Drawing.Rectangle]::new(0,0,300,354)
+    $body.Name='SceneThemePickerBody';$body.Bounds=[Drawing.Rectangle]::new(0,0,300,354)
     $root.Controls.Add($body)
     $header=New-Object LenovoSatinChromePanel
     $header.Bounds=[Drawing.Rectangle]::new(0,0,300,36);$header.BackColor=if($hc){[Drawing.SystemColors]::Control}else{$script:ColorHeader}
@@ -1210,48 +1215,39 @@ function Show-SceneColorPicker {
     $accent.Bounds=[Drawing.Rectangle]::new(0,0,3,36);$accent.BackColor=if($hc){[Drawing.SystemColors]::Highlight}else{$script:ColorAccent}
     $header.Controls.Add($accent)
     $font=[Drawing.Font]::new('Segoe UI',[single]10)
-    [void](Add-SceneEditorLabel $header 'SceneColorPickerTitle' $picker.Text $font $ink 12 4 244 28)
+    [void](Add-SceneEditorLabel $header 'SceneThemePickerTitle' $picker.Text $font $ink 12 4 244 28)
     $close=New-SceneUiButton -Text ([string][char]0x00D7) -X 260 -Y 4 -Width 32 -Height 28
     $close.AccessibleName=Get-LocalizedString -Key 'Common.Cancel'
     $header.Controls.Add($close)
-    $wheel=New-Object LenovoSceneColorWheel
-    $wheel.Name='SceneColorWheel';$wheel.Bounds=[Drawing.Rectangle]::new(12,40,276,224)
-    $wheel.BackColor=$picker.BackColor;$wheel.AccessibleName=Get-LocalizedString -Key 'Scenes.Background.Wheel'
-    $body.Controls.Add($wheel)
-    [void](Add-SceneEditorLabel $body 'SceneColorHexLabel' 'HEX' $font $ink 12 274 44 24)
-    $hex=New-Object Windows.Forms.TextBox
-    $hex.Name='SceneColorHex';$hex.AccessibleName='HEX';$hex.MaxLength=64
-    $hex.Bounds=[Drawing.Rectangle]::new(60,274,228,24)
-    $hex.Font=$font;$hex.BackColor=if($hc){[Drawing.SystemColors]::Window}else{[Drawing.Color]::FromArgb(36,36,36)}
-    $hex.ForeColor=if($hc){[Drawing.SystemColors]::WindowText}else{$ink}
-    $body.Controls.Add($hex)
-    $errorLabel=Add-SceneEditorLabel $body 'SceneColorError' '' $font $ink 12 298 276 18
-    $reset=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.Background.Default') -X 12 -Y 320 -Width 134 -Height 28
-    $reset.Name='SceneColorReset';$body.Controls.Add($reset)
-    $apply=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.Background.Apply') -X 154 -Y 320 -Width 134 -Height 28
-    $apply.Name='SceneColorApply';$body.Controls.Add($apply)
-    $picker.Tag=[pscustomobject]@{Editor=$Editor;Original=$editorState.BackgroundColor;Wheel=$wheel;Hex=$hex;Error=$errorLabel;Apply=$apply;Syncing=$false;Valid=$true;Applied=$false;Connector=$null}
-    $surface=Get-SceneBackgroundSurface $editorState.BackgroundColor
-    $wheel.SetColor($surface);$hex.Text=[LenovoSceneColor]::Hex($surface)
-    $wheel.Add_SelectedColorChanged({
-        param($sender,$eventArgs)
-        Set-ScenePickerDraftColor -Picker $sender.FindForm() -Color ([LenovoSceneColor]::Hex($sender.SelectedColor))
-    })
-    $hex.Add_TextChanged({
-        param($sender,$eventArgs)
-        $form=$sender.FindForm();$state=$form.Tag
-        if($state.Syncing){return}
-        if($sender.Text -match '\A#[0-9A-Fa-f]{6}\z'){
-            Set-ScenePickerDraftColor -Picker $form -Color $sender.Text.ToUpperInvariant() -FromHex
-        }else{
-            $state.Valid=$false;$state.Apply.Enabled=$false
-            $state.Error.Text=Get-LocalizedString -Key 'Scenes.Background.Invalid'
-        }
-    })
-    $reset.Add_Click({Set-ScenePickerDraftColor -Picker $this.FindForm() -Reset})
+    $options=@()
+    $i=0
+    foreach($id in @(Get-SceneThemeIdsCore)){
+        $option=New-Object LenovoSceneThemeOption
+        $option.Name='SceneThemeOption-'+$id
+        $option.Tag=$id
+        $option.Text=Get-SceneThemeName $id
+        $option.AccessibleName=$option.Text
+        $option.ThemeMaterial=Get-SceneThemeMaterial $id
+        $option.GraphiteSurface=$script:ColorSurface
+        $option.BackColor=$picker.BackColor;$option.ForeColor=$ink;$option.Font=$font
+        $option.Bounds=[Drawing.Rectangle]::new(12,(40+34*$i),276,32)
+        $option.TabIndex=$i
+        $option.Add_CheckedChanged({
+            param($sender,$eventArgs)
+            $form=$sender.FindForm()
+            if($sender.Checked -and $form.Tag){Set-ScenePickerDraftTheme -Picker $form -ThemeId ([string]$sender.Tag)}
+        })
+        $body.Controls.Add($option);$options+=@($option);$i++
+    }
+    $reset=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.Theme.Default') -X 12 -Y 320 -Width 134 -Height 28
+    $reset.Name='SceneThemeReset';$reset.TabIndex=8;$body.Controls.Add($reset)
+    $apply=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.Theme.Apply') -X 154 -Y 320 -Width 134 -Height 28
+    $apply.Name='SceneThemeApply';$apply.TabIndex=9;$body.Controls.Add($apply)
+    $picker.Tag=[pscustomobject]@{Editor=$Editor;Original=$editorState.ThemeId;Options=$options;Syncing=$false;Applied=$false;Connector=$null}
+    Set-ScenePickerDraftTheme -Picker $picker -ThemeId $editorState.ThemeId
+    $reset.Add_Click({Set-ScenePickerDraftTheme -Picker $this.FindForm() -ThemeId 'graphite-grey'})
     $apply.Add_Click({
         $form=$this.FindForm()
-        if(-not $form.Tag.Valid){return}
         $form.Tag.Applied=$true;$form.Close()
     })
     $close.Add_Click({$this.FindForm().Close()})
@@ -1264,8 +1260,8 @@ function Show-SceneColorPicker {
         $state=$sender.Tag;$editor=$state.Editor
         if($state.Connector){$state.Connector.Dispose();$state.Connector=$null}
         if($editor -and -not $editor.IsDisposed -and -not $editor.Disposing){
-            $editor.Tag.ColorPicker=$null
-            if(-not $state.Applied){$editor.Tag.BackgroundColor=$state.Original}
+            $editor.Tag.ThemePicker=$null
+            if(-not $state.Applied){$editor.Tag.ThemeId=$state.Original}
             Update-SceneEditorPreview -Form $editor
         }
     })
@@ -1275,7 +1271,7 @@ function Show-SceneColorPicker {
         $picker.Bounds=$placement.Bounds
         $root.Dock=[Windows.Forms.DockStyle]::Fill
         $root.AutoScroll=$true;$root.AutoScrollMinSize=$desired
-        $editorState.ColorPicker=$picker
+        $editorState.ThemePicker=$picker
         Update-SceneEditorPreview -Form $Editor
         $picker.Show($Editor)
         # Reuse the existing non-activating, hit-transparent connector;
@@ -1292,9 +1288,10 @@ function Show-SceneColorPicker {
                 $picker.Tag.Connector=$connector;$connector.Show($picker)
             }
         }
-        [void]$hex.Focus()
+        $selected=@($options | Where-Object Checked)
+        if($selected.Count -eq 1){[void]$selected[0].Focus()}
     }catch{
-        $editorState.ColorPicker=$null
+        $editorState.ThemePicker=$null
         if(-not $picker.IsDisposed){$picker.Dispose()}
         Update-SceneEditorPreview -Form $Editor
         throw
@@ -1422,25 +1419,27 @@ function New-SceneEditorForm {
     }
     $selectedLabel=Add-SceneEditorLabel $body 'SceneEditorSelected' '' $small $secondary 16 160 358 14
     $selectedLabel.TextAlign=[Drawing.ContentAlignment]::MiddleCenter
-    $backgroundField=New-SceneUiButton -Text '' -X 16 -Y 178 -Width 358 -Height 28
-    $backgroundField.Name='SceneBackgroundField'
-    $backgroundField.Padding=[Windows.Forms.Padding]::new(30,0,30,0)
-    $backgroundField.Add_Paint({
+    $themeField=New-SceneUiButton -Text '' -X 16 -Y 178 -Width 358 -Height 28
+    $themeField.Name='SceneThemeField'
+    $themeField.Padding=[Windows.Forms.Padding]::new(30,0,30,0)
+    $themeField.Add_Paint({
         param($sender,$eventArgs)
         $scale=$sender.Height/28.0
         $size=[Math]::Max(1,[int][Math]::Round(16*$scale))
         $rect=[Drawing.Rectangle]::new([int][Math]::Round(8*$scale),[int](($sender.Height-$size)/2),$size,$size)
-        if($sender.Tag -is [Drawing.Color]){
-            $brush=[Drawing.SolidBrush]::new($sender.Tag)
-            $pen=[Drawing.Pen]::new([Drawing.Color]::FromArgb(128,128,128))
+        if($sender.Tag -is [string]){
+            $material=Get-SceneThemeMaterial $sender.Tag
+            $hc=[Windows.Forms.SystemInformation]::HighContrast
+            $brush=if($hc){[Drawing.SolidBrush]::new([Drawing.SystemColors]::Window)}elseif($material){$material.CardBrush($rect)}else{[LenovoSatinMaterial]::CreateSurfaceBrush($rect,$script:ColorSurface,[LenovoSatinRole]::Card,$false)}
+            $pen=[Drawing.Pen]::new($(if($hc){[Drawing.SystemColors]::WindowText}elseif($material){$material.Contour}else{[Drawing.Color]::FromArgb(128,128,128)}))
             try{$eventArgs.Graphics.FillRectangle($brush,$rect);$eventArgs.Graphics.DrawRectangle($pen,$rect)}finally{$brush.Dispose();$pen.Dispose()}
         }
         $x=[single]($sender.Width-12*$scale);$y=[single]($sender.Height/2.0)
         $pen=[Drawing.Pen]::new($sender.ForeColor,[single][Math]::Max(1,1.5*$scale))
         try{$eventArgs.Graphics.DrawLines($pen,[Drawing.PointF[]]@([Drawing.PointF]::new($x,$y-4*$scale),[Drawing.PointF]::new($x-4*$scale,$y),[Drawing.PointF]::new($x,$y+4*$scale)))}finally{$pen.Dispose()}
     })
-    $backgroundField.Add_Click({Show-SceneColorPicker -Editor $this.FindForm()})
-    $body.Controls.Add($backgroundField)
+    $themeField.Add_Click({Show-SceneThemePicker -Editor $this.FindForm()})
+    $body.Controls.Add($themeField)
     foreach($y in @(208,384)){
         $line=New-Object Windows.Forms.Panel
         $line.Bounds=[Drawing.Rectangle]::new(16,$y,358,1)
@@ -1542,11 +1541,11 @@ function New-SceneEditorForm {
     $close.Bounds=[Drawing.Rectangle]::new(350,7,30,30)
     $header.TabIndex=$body.Controls.Count
     $draftId=if($Operation -ceq 'Edit'){$Scene.id}else{[guid]::NewGuid().ToString('D')}
-    $form.Tag=[pscustomobject]@{DraftId=$draftId;ValidatedRecord=$null;IsDirty=$false;Root=$body;Body=$body;Close=$close;Scale=0;Name=$name;Symbols=$symbols;PowerButtons=$powerButtons;SelectedPowerAction='';PowerHint=$powerHint;DefaultHint=$defaultHint;PreviewPower=$previewPower;PreviewPowerGlyph=$previewPowerGlyph;SelectedIcon='';SelectedLabel=$selectedLabel;Counter=$counter;Default=$default;Next=$next;Preview=$preview;PreviewStatus=$previewStatus;PreviewTitle=$previewTitle;PreviewGlyph=$previewGlyph;PreviewDefault=$previewDefault;PreviewNext=$previewNext;Save=$save;ToolTip=$tip;Result=$null;Operation=$Operation;Original=$Scene;BackgroundField=$backgroundField;ColorPicker=$null;BackgroundColor=$(if($Scene){$Scene.backgroundColor}else{$null})}
-    $form.Add_FormClosing({Close-SceneColorPicker -Editor $this})
-    $form.Add_LocationChanged({Close-SceneColorPicker -Editor $this})
-    $form.Add_SizeChanged({Close-SceneColorPicker -Editor $this})
-    $body.Add_Scroll({Close-SceneColorPicker -Editor $this.FindForm()})
+    $form.Tag=[pscustomobject]@{DraftId=$draftId;ValidatedRecord=$null;IsDirty=$false;Root=$body;Body=$body;Close=$close;Scale=0;Name=$name;Symbols=$symbols;PowerButtons=$powerButtons;SelectedPowerAction='';PowerHint=$powerHint;DefaultHint=$defaultHint;PreviewPower=$previewPower;PreviewPowerGlyph=$previewPowerGlyph;SelectedIcon='';SelectedLabel=$selectedLabel;Counter=$counter;Default=$default;Next=$next;Preview=$preview;PreviewStatus=$previewStatus;PreviewTitle=$previewTitle;PreviewGlyph=$previewGlyph;PreviewDefault=$previewDefault;PreviewNext=$previewNext;Save=$save;ToolTip=$tip;Result=$null;Operation=$Operation;Original=$Scene;ThemeField=$themeField;ThemePicker=$null;ThemeId=$(if($Scene){$Scene.themeId}else{'graphite-grey'})}
+    $form.Add_FormClosing({Close-SceneThemePicker -Editor $this})
+    $form.Add_LocationChanged({Close-SceneThemePicker -Editor $this})
+    $form.Add_SizeChanged({Close-SceneThemePicker -Editor $this})
+    $body.Add_Scroll({Close-SceneThemePicker -Editor $this.FindForm()})
     $name.Add_TextChanged({param($sender,$eventArgs) Update-SceneEditorPreview -Form $sender.FindForm()})
     foreach($combo in @($default,$next)){$combo.Add_SelectedIndexChanged({param($sender,$eventArgs) Update-SceneEditorPreview -Form $sender.FindForm()})}
     foreach($radio in @($symbols)+@($powerButtons)){

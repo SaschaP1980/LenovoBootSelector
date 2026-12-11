@@ -1,5 +1,11 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.12.1 - Curated Premium Satin Boot Scenes themes (LBS-304)
+
+- Replace the arbitrary color picker with an eight-theme selector and coordinated card and action materials, preserving the original Graphite Grey appearance and the existing owned flyout and draft transaction.
+- Migrate strict scene-library schemas 1, 2 and 3 to schema 4 in memory, mapping all previously valid colors to Graphite Grey. Persist only on authorized Save; preserve identity, boot intent, exact consent binding and malformed-data protection.
+- Replace superseded color-picker assertions with focused theme selection, palette, native rendering, action state and migration coverage.
+
 ## v2.0.12.0 - Individual Boot Scenes background colors (LBS-304)
 
 - Add a mouse-operated hue and saturation wheel, brightness strip, direct HEX input and live scene preview in a left-opening owned color picker, with safe alternate placement, Apply and Graphite Grey reset.
