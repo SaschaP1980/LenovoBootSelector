@@ -1133,8 +1133,13 @@ function Update-SceneThemeOptions {
 function Complete-SceneEditorDpiLayout {
     param([Windows.Forms.Form]$Form,[double]$Scale,[Drawing.Rectangle]$WorkingArea)
     # The one-shot modal scaler owns bounds; repair measured input and work-area clipping.
-    $desired=Get-LenovoDialogScaledSize -DesignSize ([Drawing.Size]::new(390,742)) -Scale $Scale
+    $desired=Get-LenovoDialogScaledSize -DesignSize ([Drawing.Size]::new(390,793)) -Scale $Scale
     $Form.Tag.Preview.DesignScale=$Scale
+    # Independent baseline rounding can leave a one-pixel seam at fractional DPI.
+    # Anchor the thin header accent to the measured lower edge, not its old Y.
+    $header=$Form.Tag.Root.Controls['SceneEditorHeader']
+    $accent=$header.Controls['SceneEditorHeaderAccent']
+    $accent.Bounds=[Drawing.Rectangle]::new(0,($header.ClientSize.Height-$accent.Height),$header.ClientSize.Width,$accent.Height)
     # Round both horizontal endpoints against the measured row width so the
     # final swatch remains fully visible at fractional scale factors.
     $row=$Form.Tag.ThemeRow
@@ -1176,9 +1181,9 @@ function New-SceneEditorForm {
     $primary=if($hc){[Drawing.SystemColors]::ControlText}else{$script:ColorPrimary}
     $secondary=if($hc){[Drawing.SystemColors]::ControlText}else{$script:ColorSecondary}
     $headerColor=if($hc){[Drawing.SystemColors]::Control}else{$script:ColorHeader}
-    $form.BackColor=$background;$form.ClientSize=[Drawing.Size]::new(390,742)
+    $form.BackColor=$background;$form.ClientSize=[Drawing.Size]::new(390,793)
     $body=New-Object Windows.Forms.Panel
-    $body.Name='SceneEditorRoot';$body.Bounds=[Drawing.Rectangle]::new(0,0,390,742);$body.BackColor=$background
+    $body.Name='SceneEditorRoot';$body.Bounds=[Drawing.Rectangle]::new(0,0,390,793);$body.BackColor=$background
     $form.Controls.Add($body)
     $regular=[Drawing.Font]::new('Segoe UI',[single]10)
     $bold=[Drawing.Font]::new('Segoe UI',[single]9,[Drawing.FontStyle]::Bold)
@@ -1193,10 +1198,12 @@ function New-SceneEditorForm {
     $header.Name='SceneEditorHeader';$header.Bounds=[Drawing.Rectangle]::new(0,0,390,46);$header.BackColor=$headerColor
     $body.Controls.Add($header)
     $accent=New-Object Windows.Forms.Panel
-    $accent.Bounds=[Drawing.Rectangle]::new(0,0,3,46);$accent.BackColor=if($hc){[Drawing.SystemColors]::Highlight}else{$script:ColorAccent};$header.Controls.Add($accent)
+    $separatorInk=if($hc){[Drawing.SystemColors]::ControlText}else{$script:ColorAccent}
+    $accent.Name='SceneEditorHeaderAccent';$accent.TabStop=$false
+    $accent.Bounds=[Drawing.Rectangle]::new(0,45,390,1);$accent.BackColor=$separatorInk;$header.Controls.Add($accent)
     [void](Add-SceneEditorLabel $header 'SceneEditorTitle' $form.Text $heading $primary 15 7 325 30)
-    [void](Add-SceneEditorLabel $body 'SceneEditorNameLabel' (Get-LocalizedString -Key 'Scenes.Name') $bold $primary 16 48 180 16)
-    $counter=Add-SceneEditorLabel $body 'SceneEditorCounter' '0 / 40' $small $secondary 196 48 178 16
+    [void](Add-SceneEditorLabel $body 'SceneEditorNameLabel' (Get-LocalizedString -Key 'Scenes.Name') $bold $primary 16 49 180 16)
+    $counter=Add-SceneEditorLabel $body 'SceneEditorCounter' '0 / 40' $small $secondary 196 49 178 16
     $counter.TextAlign=[Drawing.ContentAlignment]::MiddleRight
     $name=New-Object Windows.Forms.TextBox
     $name.Name='SceneNameInput';$name.MaxLength=40;$name.AccessibleName=Get-LocalizedString -Key 'Scenes.Name'
@@ -1206,7 +1213,7 @@ function New-SceneEditorForm {
     $nameField.Name='SceneEditorNameField'
     $nameField.BackColor=$field
     $nameField.BorderStyle=[Windows.Forms.BorderStyle]::FixedSingle
-    $nameField.Bounds=[Drawing.Rectangle]::new(16,68,358,32)
+    $nameField.Bounds=[Drawing.Rectangle]::new(16,69,358,32)
     $name.Bounds=[Drawing.Rectangle]::new(8,5,340,20)
     if($Scene){$name.Text=$Scene.name}
     $nameField.Controls.Add($name)
@@ -1225,13 +1232,10 @@ function New-SceneEditorForm {
     $name.Add_LostFocus({$this.Parent.Invalidate()})
     $nameField.Add_Click({[void]$this.Controls['SceneNameInput'].Focus()})
     $body.Controls.Add($nameField)
-    [void](Add-SceneEditorLabel $body 'SceneEditorSymbolLabel' (Get-LocalizedString -Key 'Scenes.Icon') $bold $primary 16 106 60 16)
-    $optional=Add-SceneEditorLabel $body 'SceneEditorOptional' (Get-LocalizedString -Key 'Scenes.EditorOptional') $small $secondary 80 106 106 16
-    $optional.TextAlign=[Drawing.ContentAlignment]::MiddleLeft
+    [void](Add-SceneEditorLabel $body 'SceneEditorSymbolLabel' (Get-LocalizedString -Key 'Scenes.Icon') $bold $primary 16 109 180 16)
     $symbolRow=New-Object Windows.Forms.Panel
-    $symbolRow.Name='SceneEditorSymbols';$symbolRow.Bounds=[Drawing.Rectangle]::new(16,126,358,32)
+    $symbolRow.Name='SceneEditorSymbols';$symbolRow.Bounds=[Drawing.Rectangle]::new(16,129,358,32)
     $symbolRow.AccessibleName=Get-LocalizedString -Key 'Scenes.Icon'
-    $symbolRow.AccessibleDescription=Get-LocalizedString -Key 'Scenes.EditorOptional'
     $body.Controls.Add($symbolRow)
     $symbols=@();$i=0
     $initial=if($Scene){$Scene.icon}else{'none'}
@@ -1260,14 +1264,14 @@ function New-SceneEditorForm {
         Set-SceneEditorSymbolVisual -Button $radio
         $symbols+=@($radio);$i++
     }
-    $selectedLabel=Add-SceneEditorLabel $body 'SceneEditorSelected' '' $small $secondary 196 106 178 16
+    $selectedLabel=Add-SceneEditorLabel $body 'SceneEditorSelected' '' $small $secondary 196 109 178 16
     $selectedLabel.TextAlign=[Drawing.ContentAlignment]::MiddleRight
-    $themeLabel=Add-SceneEditorLabel $body 'SceneThemeLabel' (Get-LocalizedString -Key 'Scenes.Theme.Label') $bold $primary 16 164 180 16
+    $themeLabel=Add-SceneEditorLabel $body 'SceneThemeLabel' (Get-LocalizedString -Key 'Scenes.Theme.Label') $bold $primary 16 170 180 16
     $themeLabel.AccessibleName=$themeLabel.Text
-    $themeValue=Add-SceneEditorLabel $body 'SceneThemeValue' '' $small $secondary 196 164 178 16
+    $themeValue=Add-SceneEditorLabel $body 'SceneThemeValue' '' $small $secondary 196 170 178 16
     $themeValue.TextAlign=[Drawing.ContentAlignment]::MiddleRight
     $themeRow=New-Object Windows.Forms.Panel
-    $themeRow.Name='SceneThemeOptions';$themeRow.Bounds=[Drawing.Rectangle]::new(16,184,358,28)
+    $themeRow.Name='SceneThemeOptions';$themeRow.Bounds=[Drawing.Rectangle]::new(16,190,358,28)
     $body.Controls.Add($themeRow)
     $themeOptions=@();$i=0
     $initialTheme=if($Scene){$Scene.themeId}else{'graphite-grey'}
@@ -1286,20 +1290,20 @@ function New-SceneEditorForm {
         $themeOptions+=@($option);$i++
     }
     $line=New-Object Windows.Forms.Panel
-    $line.Name='SceneEditorBehaviorDivider';$line.Bounds=[Drawing.Rectangle]::new(16,220,358,1)
-    $line.BackColor=if($hc){[Drawing.SystemColors]::ControlText}else{[Drawing.Color]::FromArgb(52,52,52)}
+    $line.Name='SceneEditorBehaviorDivider';$line.TabStop=$false;$line.Bounds=[Drawing.Rectangle]::new(16,226,358,1)
+    $line.BackColor=$separatorInk
     $body.Controls.Add($line)
-    [void](Add-SceneEditorLabel $body 'SceneEditorDefaultLabel' (Get-LocalizedString -Key 'Scenes.Default') $bold $primary 16 224 358 16)
-    $default=New-SceneCombo -Parent $body -Name 'SceneDefaultInput' -Label (Get-LocalizedString -Key 'Scenes.Default') -Y 244 -Font $regular -SubtitleFont $small -GlyphFont $glyphFont
-    $defaultHint=Add-SceneEditorLabel $body 'SceneEditorDefaultHint' (Get-LocalizedString -Key 'Scenes.EditorDefaultHint') $small $secondary 16 288 358 16
-    [void](Add-SceneEditorLabel $body 'SceneEditorNextLabel' (Get-LocalizedString -Key 'Scenes.Next') $bold $primary 16 312 358 16)
-    $next=New-SceneCombo -Parent $body -Name 'SceneNextInput' -Label (Get-LocalizedString -Key 'Scenes.Next') -Y 332 -Font $regular -SubtitleFont $small -GlyphFont $glyphFont
-    [void](Add-SceneEditorLabel $body 'SceneEditorNextHint' (Get-LocalizedString -Key 'Scenes.EditorNextHint') $small $secondary 16 376 358 16)
+    [void](Add-SceneEditorLabel $body 'SceneEditorDefaultLabel' (Get-LocalizedString -Key 'Scenes.Default') $bold $primary 16 234 358 16)
+    $default=New-SceneCombo -Parent $body -Name 'SceneDefaultInput' -Label (Get-LocalizedString -Key 'Scenes.Default') -Y 254 -Font $regular -SubtitleFont $small -GlyphFont $glyphFont
+    $defaultHint=Add-SceneEditorLabel $body 'SceneEditorDefaultHint' (Get-LocalizedString -Key 'Scenes.EditorDefaultHint') $small $secondary 16 302 358 16
+    [void](Add-SceneEditorLabel $body 'SceneEditorNextLabel' (Get-LocalizedString -Key 'Scenes.Next') $bold $primary 16 327 358 16)
+    $next=New-SceneCombo -Parent $body -Name 'SceneNextInput' -Label (Get-LocalizedString -Key 'Scenes.Next') -Y 347 -Font $regular -SubtitleFont $small -GlyphFont $glyphFont
+    [void](Add-SceneEditorLabel $body 'SceneEditorNextHint' (Get-LocalizedString -Key 'Scenes.EditorNextHint') $small $secondary 16 395 358 16)
     Add-SceneTargetChoices -Combo $default -Existing $(if($Scene){$Scene.defaultTarget}) -DefaultChoice
     Add-SceneTargetChoices -Combo $next -Existing $(if($Scene){$Scene.nextTarget})
-    [void](Add-SceneEditorLabel $body 'SceneEditorPowerLabel' (Get-LocalizedString -Key 'Scenes.Card.PowerLabel') $bold $primary 16 408 358 16)
+    [void](Add-SceneEditorLabel $body 'SceneEditorPowerLabel' (Get-LocalizedString -Key 'Scenes.Card.PowerLabel') $bold $primary 16 428 358 16)
     $powerRow=New-Object Windows.Forms.Panel
-    $powerRow.Name='SceneEditorPowerRow';$powerRow.Bounds=[Drawing.Rectangle]::new(16,426,358,32)
+    $powerRow.Name='SceneEditorPowerRow';$powerRow.Bounds=[Drawing.Rectangle]::new(16,448,358,32)
     $body.Controls.Add($powerRow)
     $powerButtons=@();$i=0
     $initialPower=if($Scene){$Scene.powerAction}else{'Restart'}
@@ -1307,7 +1311,7 @@ function New-SceneEditorForm {
         $radio=New-Object LenovoSceneFocusRadioButton
         $radio.Name='ScenePower-'+$key;$radio.Tag=$key
         $radio.Text=Get-LocalizedString -Key ('Scenes.Power.'+$key)
-        $radio.AccessibleName=$radio.Text;$radio.Font=$bold
+        $radio.AccessibleName=$radio.Text;$radio.Font=$regular
         $radio.Appearance=[Windows.Forms.Appearance]::Button
         $radio.FlatStyle=[Windows.Forms.FlatStyle]::Flat;$radio.UseVisualStyleBackColor=$false
         $radio.BackColor=$field;$radio.ForeColor=$primary
@@ -1330,7 +1334,7 @@ function New-SceneEditorForm {
             $saved=$eventArgs.Graphics.Save()
             try {
                 $eventArgs.Graphics.TranslateTransform([single](4*$scale),0)
-                Paint-SceneEditorGlyph -Icon ([string]$sender.Tag).ToLowerInvariant() -Graphics $eventArgs.Graphics -Size ([Drawing.Size]::new([int](32*$scale),$sender.Height)) -Ink $ink
+                Paint-SceneEditorGlyph -Icon ([string]$sender.Tag).ToLowerInvariant() -Graphics $eventArgs.Graphics -Size ([Drawing.Size]::new([int](32*$scale),$sender.Height)) -Ink $ink -GlyphFactor $(if($sender.Tag -ceq 'Restart'){1.0}else{0.8})
             } finally {$eventArgs.Graphics.Restore($saved)}
             # Keep the native exclusive RadioButton state, but render only a
             # selected check; an unchecked choice has no redundant indicator.
@@ -1351,15 +1355,15 @@ function New-SceneEditorForm {
         })
         $powerRow.Controls.Add($radio);$powerButtons+=@($radio);$i++
     }
-    $powerHint=Add-SceneEditorLabel $body 'SceneEditorPowerHint' '' $small $secondary 16 460 358 16
+    $powerHint=Add-SceneEditorLabel $body 'SceneEditorPowerHint' '' $small $secondary 16 486 358 16
     $previewDivider=New-Object Windows.Forms.Panel
-    $previewDivider.Name='SceneEditorPreviewDivider';$previewDivider.Bounds=[Drawing.Rectangle]::new(16,479,358,1)
-    $previewDivider.BackColor=if($hc){[Drawing.SystemColors]::ControlText}else{[Drawing.Color]::FromArgb(52,52,52)}
+    $previewDivider.Name='SceneEditorPreviewDivider';$previewDivider.TabStop=$false;$previewDivider.Bounds=[Drawing.Rectangle]::new(16,509,358,1)
+    $previewDivider.BackColor=$separatorInk
     $body.Controls.Add($previewDivider)
-    [void](Add-SceneEditorLabel $body 'SceneEditorPreviewTitle' (Get-LocalizedString -Key 'Scenes.EditorPreview') $bold $primary 16 484 358 16)
+    [void](Add-SceneEditorLabel $body 'SceneEditorPreviewTitle' (Get-LocalizedString -Key 'Scenes.EditorPreview') $bold $primary 16 516 358 16)
     # Exact counterpart of the future/saved card at its persisted span.
     $cardWidth=if($Scene -and [int]$Scene.span -eq 2){[LenovoSceneCardStyle]::WideWidthDesign}else{[LenovoSceneCardStyle]::CompactWidthDesign}
-    $preview=New-SceneCard -Mode Draft -X ([int][Math]::Round((390-$cardWidth)/2.0)) -Y 502 -Width $cardWidth -ToolTip $tip
+    $preview=New-SceneCard -Mode Draft -X ([int][Math]::Round((390-$cardWidth)/2.0)) -Y 536 -Width $cardWidth -ToolTip $tip
     $previewGlyph=$preview.Controls['SceneEditorPreviewGlyph']
     $previewTitle=$preview.Controls['SceneEditorPreviewName']
     $previewDefault=$preview.Controls['SceneEditorPreviewDefault']
@@ -1367,15 +1371,19 @@ function New-SceneEditorForm {
     $previewPowerGlyph=$preview.Controls['SceneEditorPreviewPowerGlyph']
     $previewPower=$preview.Controls['SceneEditorPreviewPower']
     $body.Controls.Add($preview)
+    $footerDivider=New-Object Windows.Forms.Panel
+    $footerDivider.Name='SceneEditorFooterDivider';$footerDivider.TabStop=$false
+    $footerDivider.Bounds=[Drawing.Rectangle]::new(16,728,358,1);$footerDivider.BackColor=$separatorInk
+    $body.Controls.Add($footerDivider)
     $footer=if ('LenovoSatinChromePanel' -as [type]) { New-Object LenovoSatinChromePanel } else { New-Object Windows.Forms.Panel }
-    $footer.Name='SceneEditorFooter';$footer.Bounds=[Drawing.Rectangle]::new(0,690,390,52)
+    $footer.Name='SceneEditorFooter';$footer.Bounds=[Drawing.Rectangle]::new(0,729,390,64)
     $footer.BackColor=if($hc){[Drawing.SystemColors]::Control}else{[Drawing.Color]::FromArgb(16,16,16)}
     $body.Controls.Add($footer)
-    $previewStatus=Add-SceneEditorLabel $footer 'SceneCardStatus' '' $small $secondary 16 0 358 16
-    $previewStatus.TextAlign=[Drawing.ContentAlignment]::MiddleRight
-    $cancel=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Common.Cancel') -Glyph 'x' -X 16 -Y 16 -Width 174 -Height 36 -Footer
+    $previewStatus=Add-SceneEditorLabel $footer 'SceneCardStatus' '' $small $secondary 16 4 358 16
+    $previewStatus.TextAlign=[Drawing.ContentAlignment]::MiddleLeft
+    $cancel=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Common.Cancel') -Glyph 'x' -X 16 -Y 24 -Width 174 -Height 36 -Footer
     $cancel.Name='SceneEditorCancel';$cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel;$footer.Controls.Add($cancel)
-    $save=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.EditorSave') -Glyph 'check' -X 200 -Y 16 -Width 174 -Height 36 -Footer -Primary
+    $save=New-SceneIconTextAction -Text (Get-LocalizedString -Key 'Scenes.EditorSave') -Glyph 'check' -X 200 -Y 24 -Width 174 -Height 36 -Footer -Primary
     $save.Name='SceneEditorSave';$footer.Controls.Add($save)
     $save.Add_EnabledChanged({Set-SceneSaveButtonVisual -Button $this})
     foreach($button in @($cancel,$save)){$button.UseVisualStyleBackColor=$false}
