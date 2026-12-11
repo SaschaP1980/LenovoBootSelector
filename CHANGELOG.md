@@ -1,5 +1,10 @@
 ﻿# Lenovo Boot Selector – Changelog
 
+## v2.0.12.2 - Inline scene themes and consistent round hover (LBS-304)
+
+- Replace the theme flyout with eight directly visible swatch buttons and a selected theme name; selection updates the draft, with Save-only persistence.
+- Use circular management action hover contours for Graphite Grey as well as curated themes; keep existing material, schema and boot boundaries.
+
 ## v2.0.12.1 - Curated Premium Satin Boot Scenes themes (LBS-304)
 
 - Replace the arbitrary color picker with an eight-theme selector and coordinated card and action materials, preserving the original Graphite Grey appearance and the existing owned flyout and draft transaction.

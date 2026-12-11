@@ -1172,29 +1172,6 @@ function Invoke-Lbs304ThemeTests($TargetGuid){
     $start=$script:checks;$oldLocale=$script:UiLocale
     $before=Get-SceneLibraryContext (Get-SceneLibraryPath)
     try{
-        $area=[Drawing.Rectangle]::new(-2000,-100,2000,1100)
-        $size=[Drawing.Size]::new(300,354)
-        $owner=[Drawing.Rectangle]::new(-1000,0,390,722)
-        $trigger=[Drawing.Rectangle]::new(-984,178,358,28)
-        $preview=[Drawing.Rectangle]::new(-892,490,175,184)
-        $place=Get-SceneThemePickerPlacement $area $owner $trigger $preview $size 1
-        Assert-Ui ($place.Direction -eq -1 -and $area.Contains($place.Bounds) -and $place.Bounds.Right -lt $owner.Left -and $place.Bounds.Top -eq $trigger.Top) 'LBS304 negative-origin left placement'
-        $owner=[Drawing.Rectangle]::new(-1990,0,390,722)
-        $trigger=[Drawing.Rectangle]::new(-1974,178,358,28)
-        $place=Get-SceneThemePickerPlacement $area $owner $trigger $preview $size 1
-        Assert-Ui ($place.Direction -eq 1 -and $area.Contains($place.Bounds) -and $place.Bounds.Left -gt $owner.Right) 'LBS304 right fallback'
-        $area=[Drawing.Rectangle]::new(0,0,1600,2000)
-        $owner=[Drawing.Rectangle]::new(20,20,975,1805)
-        $trigger=[Drawing.Rectangle]::new(60,465,895,70)
-        $preview=[Drawing.Rectangle]::new(290,1245,438,460)
-        $place=Get-SceneThemePickerPlacement $area $owner $trigger $preview ([Drawing.Size]::new(750,885)) 2.5
-        Assert-Ui ($place.Direction -eq 1 -and $area.Contains($place.Bounds) -and $place.Bounds.Width -lt 750 -and -not $place.Bounds.IntersectsWith($preview)) 'LBS304 constrained 250 percent side remains scrollable'
-        $area=[Drawing.Rectangle]::new(0,0,1024,768)
-        $owner=[Drawing.Rectangle]::new(0,0,975,768)
-        $trigger=[Drawing.Rectangle]::new(40,100,895,70)
-        $preview=[Drawing.Rectangle]::new(260,300,438,460)
-        $place=Get-SceneThemePickerPlacement $area $owner $trigger $preview ([Drawing.Size]::new(750,885)) 2.5
-        Assert-Ui ($place.Direction -eq 0 -and $area.Contains($place.Bounds) -and -not $place.Bounds.IntersectsWith($preview)) 'LBS304 screen-filling editor preserves preview with constrained fallback'
         $ids=@('graphite-grey','acid-green','ocean-blue','copper-amber','arctic-cyan','titanium-silver','midnight-indigo','bordeaux')
         $palette=@{
             'acid-green'=@('#1C2417','#303D20','#495C2A','#3B492E','#35432B','#8FFE09')
@@ -1216,6 +1193,17 @@ function Invoke-Lbs304ThemeTests($TargetGuid){
                         $area=[Drawing.Rectangle]::new(0,0,1800,2000)
                         Set-LenovoDialogDpiLayout -Form $editor -Scale $scale -WorkingArea $area
                         Complete-SceneEditorDpiLayout -Form $editor -Scale $scale -WorkingArea $area
+                        if($span -eq 1){
+                            if(-not $editor.Tag.PSObject.Properties['ThemeRow']){throw 'FAIL LBS304 inline theme row missing'}
+                            $row=$editor.Tag.ThemeRow
+                            $options=@($editor.Tag.ThemeOptions)
+                            $fits=$options.Count -eq 8 -and $row.Top -gt $editor.Tag.ThemeLabel.Top
+                            for($k=0;$k -lt $options.Count;$k++){
+                                $fits=$fits -and $options[$k].Parent -eq $row -and $row.ClientRectangle.Contains($options[$k].Bounds) -and $options[$k].Top -eq 0
+                                if($k -gt 0){$fits=$fits -and $options[$k-1].Right -le $options[$k].Left}
+                            }
+                            Assert-Ui ($fits -and $row.Bottom -lt $editor.Tag.Default.Top -and $editor.Tag.ThemeLabel.Text -like '*Graphite Grey*') "LBS304 $locale/$scale eight inline swatches fit without overlap"
+                        }
                         $draft=$editor.Tag.Preview
                         $width=if($span -eq 1){175}else{358}
                         $original=[Drawing.Bitmap]::new($draft.Width,$draft.Height)
@@ -1269,7 +1257,28 @@ function Invoke-Lbs304ThemeTests($TargetGuid){
                                         $disabled=Get-Lbs304ActionSample $execute $scale
                                         $actionOk=$actionOk -and (Test-Lbs304NearColor $idle $theme.ActionBase 12) -and (Test-Lbs304NearColor $hover $theme.HoverBase 12) -and (Test-Lbs304NearColor $pressed $theme.Pressed 6) -and (Test-Lbs304NearColor $disabled $theme.DisabledSurface 6) -and [LenovoSceneThemeMaterial]::Contrast($theme.Primary,$theme.HoverTop) -ge 4.5 -and [LenovoSceneThemeMaterial]::Contrast($theme.DisabledInk,$theme.DisabledSurface) -ge 3 -and $edit.BackColor.ToArgb() -eq $theme.ActionBase.ToArgb()
                                     }
-                                    Assert-Ui $actionOk "LBS304 $locale/$scale span=$span $id native action material and state admission"
+                                    if(-not $hc){
+                                        $flags=[Reflection.BindingFlags]::Instance -bor [Reflection.BindingFlags]::NonPublic
+                                        foreach($action in @($manage.Controls['SceneAction-Edit'],$manage.Controls['SceneAction-Duplicate'],$manage.Controls['SceneAction-Delete'])){
+                                            $enter=$action.GetType().GetMethod('OnMouseEnter',$flags)
+                                            $leave=$action.GetType().GetMethod('OnMouseLeave',$flags)
+                                            [void]$enter.Invoke($action,@([EventArgs]::Empty))
+                                            $raster=[Drawing.Bitmap]::new($action.Width,$action.Height)
+                                            try{
+                                                $action.DrawToBitmap($raster,$action.ClientRectangle)
+                                                # Corners remain the card material; the contour crosses the top centre.
+                                                $corner=$raster.GetPixel(0,0)
+                                                $centerX=[int][Math]::Floor($action.Width/2)
+                                                $edge=if($theme -and $action.Name -cne 'SceneAction-Delete'){$theme.HoverBorder}else{[LenovoInteractionPalette]::Hover}
+                                                $match=$false
+                                                for($y=0;$y -le [Math]::Max(3,[int][Math]::Round(3*$scale));$y++){
+                                                    if(Test-Lbs304NearColor ($raster.GetPixel($centerX,$y)) $edge 90){$match=$true}
+                                                }
+                                                $actionOk=$actionOk -and $corner.ToArgb() -eq $manage.BackColor.ToArgb() -and $match
+                                            }finally{$raster.Dispose();[void]$leave.Invoke($action,@([EventArgs]::Empty))}
+                                        }
+                                    }
+                                    Assert-Ui $actionOk "LBS304 $locale/$scale span=$span $id native action material, circular hover and state admission"
                                 }finally{$tile.Dispose();$manage.Dispose()}
                             }
                             $editor.Tag.ThemeId='graphite-grey'
@@ -1295,36 +1304,27 @@ function Invoke-Lbs304ThemeTests($TargetGuid){
                 $editor.Location=[Drawing.Point]::new(($area.Right-$editor.Width),$area.Top)
                 $editor.Show();[Windows.Forms.Application]::DoEvents()
                 $oldBounds=$editor.Bounds;$oldPreview=$editor.Tag.Preview.Bounds
-                $editor.Tag.ThemeField.PerformClick()
-                [Windows.Forms.Application]::DoEvents()
-                $picker=$editor.Tag.ThemePicker
-                Assert-Ui ($picker -and $picker.Visible -and $picker.Owner -eq $editor -and [Lbs286OwnerProbe]::IsWindowEnabled($editor.Handle) -and $editor.Bounds -eq $oldBounds -and $editor.Tag.Preview.Bounds -eq $oldPreview -and -not $editor.Tag.Save.Enabled -and @($editor.OwnedForms|Where-Object Name -eq 'AuxiliaryOwnerDimmer').Count -eq 0) "LBS304 $locale actual owned selector no dim/reflow"
-                Assert-Ui ((@($picker.Tag.Options|ForEach-Object Tag) -join ',') -ceq ($ids -join ',') -and @($picker.Tag.Options|Where-Object Checked).Count -eq 1 -and $picker.Tag.Options[0].Checked) "LBS304 $locale exactly eight ordered exclusive theme options"
+                $options=@($editor.Tag.ThemeOptions)
+                Assert-Ui ($editor.Tag.ThemeRow.Visible -and [Lbs286OwnerProbe]::IsWindowEnabled($editor.Handle) -and $editor.Bounds -eq $oldBounds -and $editor.Tag.Preview.Bounds -eq $oldPreview -and -not $editor.Tag.Save.Enabled -and $editor.OwnedForms.Count -eq 0) "LBS304 $locale inline selector no auxiliary window"
+                Assert-Ui ((@($options|ForEach-Object Tag) -join ',') -ceq ($ids -join ',') -and @($options|Where-Object Checked).Count -eq 1 -and $options[0].Checked) "LBS304 $locale exactly eight ordered exclusive theme options"
                 foreach($id in $ids){
-                    $option=Get-UiControl $picker ('SceneThemeOption-'+$id)
+                    $option=Get-UiControl $editor ('SceneThemeOption-'+$id)
                     $option.PerformClick()
                     [Windows.Forms.Application]::DoEvents()
-                    Assert-Ui ($option.Checked -and @($picker.Tag.Options|Where-Object Checked).Count -eq 1 -and $editor.Tag.ThemeId -ceq $id -and $editor.Tag.ValidatedRecord.themeId -ceq $id -and -not $editor.Tag.Save.Enabled -and $option.AccessibleName -ceq (Get-SceneThemeName $id)) "LBS304 $locale $id native selected/live draft"
+                    Assert-Ui ($option.Checked -and @($options|Where-Object Checked).Count -eq 1 -and $editor.Tag.ThemeId -ceq $id -and $editor.Tag.ValidatedRecord.themeId -ceq $id -and $editor.Tag.Save.Enabled -eq ($id -cne 'graphite-grey') -and $option.AccessibleName -ceq (Get-SceneThemeName $id) -and $editor.Tag.ThemeLabel.Text.EndsWith($option.AccessibleName)) "LBS304 $locale $id native selected/live draft"
                 }
-                $body=Get-UiControl $picker 'SceneThemePickerBody'
-                Assert-Ui (@($body.Controls|Where-Object {$_ -is [Windows.Forms.TextBox] -or $_ -is [Windows.Forms.TrackBar] -or $_.Name -match 'Wheel|Brightness|Hex'}).Count -eq 0) "LBS304 $locale arbitrary color controls absent"
-                $chosen=$editor.Tag.ThemeId
-                (Get-UiControl $picker 'SceneThemeApply').PerformClick()
+                Assert-Ui (@($editor.Tag.ThemeRow.Controls|Where-Object {$_ -isnot [LenovoSceneThemeOption]}).Count -eq 0 -and $editor.OwnedForms.Count -eq 0) "LBS304 $locale no popup or arbitrary color controls"
+                $editor.Activate()
+                [void]$options[7].Focus()
                 [Windows.Forms.Application]::DoEvents()
-                Assert-Ui (-not $editor.Tag.ThemePicker -and $editor.Tag.Save.Enabled -and $editor.Tag.ThemeId -ceq $chosen -and $editor.Bounds -eq $oldBounds -and $editor.Tag.Preview.Bounds -eq $oldPreview) "LBS304 $locale apply closes without saving or reflow"
-                $editor.Tag.ThemeField.PerformClick()
-                $picker=$editor.Tag.ThemePicker
-                (Get-UiControl $picker 'SceneThemeOption-ocean-blue').PerformClick();$picker.Close()
-                Assert-Ui (-not $editor.Tag.ThemePicker -and $editor.Tag.ThemeId -ceq $chosen) "LBS304 $locale dismiss rolls back only picker draft"
-                $editor.Tag.ThemeField.PerformClick()
-                $picker=$editor.Tag.ThemePicker
-                (Get-UiControl $picker 'SceneThemeReset').PerformClick()
-                (Get-UiControl $picker 'SceneThemeApply').PerformClick()
-                Assert-Ui ($editor.Tag.ThemeId -ceq 'graphite-grey' -and -not $editor.Tag.Save.Enabled -and -not $editor.Tag.IsDirty -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $before.Token) "LBS304 $locale native reset/apply leaves original library bytes"
-                $editor.Tag.ThemeField.PerformClick()
-                $picker=$editor.Tag.ThemePicker
-                (Get-UiControl $picker 'SceneThemeOption-copper-amber').PerformClick()
-                (Get-UiControl $picker 'SceneThemeApply').PerformClick()
+                Send-Lbs355EditorInput $options[7] 0x100 0x25
+                [Windows.Forms.Application]::DoEvents()
+                Assert-Ui ($editor.Tag.ThemeId -ceq 'midnight-indigo' -and $options[6].Checked -and $options[6].Focused -and $editor.Tag.Save.Enabled -and $editor.Bounds -eq $oldBounds -and $editor.Tag.Preview.Bounds -eq $oldPreview) "LBS304 $locale native arrow selection enables Save without reflow"
+                (Get-UiControl $editor 'SceneThemeOption-ocean-blue').PerformClick()
+                Assert-Ui ($editor.Tag.ThemeId -ceq 'ocean-blue' -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $before.Token) "LBS304 $locale draft does not persist"
+                (Get-UiControl $editor 'SceneThemeOption-graphite-grey').PerformClick()
+                Assert-Ui ($editor.Tag.ThemeId -ceq 'graphite-grey' -and -not $editor.Tag.Save.Enabled -and -not $editor.Tag.IsDirty -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $before.Token) "LBS304 $locale Graphite selection restores exact no-op"
+                (Get-UiControl $editor 'SceneThemeOption-copper-amber').PerformClick()
                 $editor.Tag.Save.PerformClick()
                 $result=$editor.Tag.Result
                 $path=Join-Path $script:SettingsDir 'lbs304-isolated-theme.json'
@@ -1334,7 +1334,11 @@ function Invoke-Lbs304ThemeTests($TargetGuid){
                     Assert-Ui ($result.themeId -ceq 'copper-amber' -and $loaded.Scenes[0].themeId -ceq 'copper-amber' -and $loaded.Scenes[0].id -ceq $record.id -and $loaded.Token -ceq $context.Token -and $loaded.Scenes[0].nextTarget -ceq $TargetGuid -and (Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $before.Token) "LBS304 $locale real Save returns exact record and local service persists only isolated theme"
                     $duplicate=New-SceneEditorForm -Operation Duplicate -Scene $loaded.Scenes[0]
                     try{
-                        Assert-Ui ($duplicate.Tag.ThemeId -ceq 'copper-amber' -and $duplicate.Tag.ValidatedRecord.themeId -ceq 'copper-amber' -and $duplicate.Tag.ValidatedRecord.id -cne $record.id -and $duplicate.Tag.ValidatedRecord.nextTarget -ceq $TargetGuid) "LBS304 $locale duplicate editor inherits theme with independent identity"
+                        $inherits=$duplicate.Tag.ThemeId -ceq 'copper-amber' -and $duplicate.Tag.ValidatedRecord.themeId -ceq 'copper-amber' -and $duplicate.Tag.ValidatedRecord.id -cne $record.id -and $duplicate.Tag.ValidatedRecord.nextTarget -ceq $TargetGuid -and @($duplicate.Tag.ThemeOptions|Where-Object Checked)[0].Tag -ceq 'copper-amber'
+                        $duplicate.Show();[Windows.Forms.Application]::DoEvents()
+                        (Get-UiControl $duplicate 'SceneThemeOption-bordeaux').PerformClick()
+                        $duplicate.CancelButton.PerformClick()
+                        Assert-Ui ($inherits -and $duplicate.Tag.ThemeId -ceq 'bordeaux' -and $null -eq $duplicate.Tag.Result -and (Get-SceneLibraryContext $path).Token -ceq $loaded.Token) "LBS304 $locale duplicate inherits independent identity and Cancel discards theme draft"
                     }finally{$duplicate.Dispose()}
                 }finally{if([IO.File]::Exists($path)){[IO.File]::Delete($path)}}
             }finally{$editor.Close();$editor.Dispose()}
@@ -1460,7 +1464,7 @@ try {
         Assert-Ui ($editor.FormBorderStyle -eq [Windows.Forms.FormBorderStyle]::None -and (Get-UiControl $editor 'SceneEditorHeader').BackColor -eq $script:ColorHeader -and (Get-UiControl $editor 'DialogClose').DialogResult -eq [Windows.Forms.DialogResult]::Cancel) 'Scene editor uses integrated dark dialog header'
         Assert-Ui (@($editor.Tag.PowerButtons).Count -eq 2 -and $editor.Tag.SelectedPowerAction -ceq 'Restart') 'Scene editor exposes two power intents and restart default'
         Assert-Ui ($editor.Tag.Name.Parent.Name -ceq 'SceneEditorNameField' -and $editor.Tag.Name.Left -ge 6 -and $editor.Tag.Name.Top -gt 0 -and $editor.Tag.Name.Parent.Height -lt 36) 'Scene editor name field has real inset and compact height'
-        Assert-Ui ($editor.Tag.Root.AutoScrollMinSize.Height -le 722 -and $editor.Tag.Root.Controls['SceneEditorFooter'].Top -ge 488) 'Scene editor uses compact design geometry'
+        Assert-Ui ($editor.Tag.Root.AutoScrollMinSize.Height -le 742 -and $editor.Tag.Root.Controls['SceneEditorFooter'].Top -ge 488) 'Scene editor uses compact design geometry'
         Assert-Ui ($editor.Tag.Preview.Height -eq 184 -and $editor.Tag.Save.Height -eq 36 -and $editor.CancelButton.Height -eq 36 -and $editor.Tag.Symbols[0].Height -eq 32 -and $editor.Tag.PowerButtons[0].Height -eq 32 -and $editor.Tag.Preview.Bottom -lt $editor.Tag.Save.Parent.Top) 'Scene editor prioritizes preview space and footer hit areas within the compact editor footprint'
         Assert-Ui ($editor.Tag.Name.MaxLength -eq 40 -and $editor.Tag.Name.BackColor -ne [Drawing.SystemColors]::Window) 'Scene editor dark bounded name input'
         Assert-Ui (@($editor.Tag.Symbols).Count -eq 7 -and @($editor.Tag.Symbols | Where-Object Checked).Count -eq 1 -and $editor.Tag.SelectedIcon -ceq 'none') 'Scene editor exposes seven mutually exclusive native symbols'
@@ -1988,7 +1992,7 @@ try {
         $probe.Tag.Next.SelectedIndex=0
         Assert-Ui ($probe.Tag.PreviewNext.DotAccent -eq $probe.Tag.Next.SelectedItem.DisplayAccent -and $probe.Tag.Preview.DesignScale -eq 2.5 -and $probe.Tag.PreviewNext.Width -gt 300) 'UX45 target color and scale retained at 250 percent'
         Assert-Ui ($probe.Tag.Preview.Height -eq 460 -and $probe.Tag.PreviewPowerGlyph.Top -eq $probe.Tag.PreviewPower.Top -and $probe.Tag.PreviewPower.Bottom -lt $probe.Tag.Preview.StatusDividerY -and $probe.Tag.Save.Height -eq 90 -and $probe.Tag.PowerButtons[0].Height -eq 80) 'Scene editor preview and footer preserve scaled spacing at 250 percent'
-        Assert-Ui ($probe.ClientSize.Height -le $area.Height -and $probe.ClientSize.Width -le $area.Width -and $probe.Tag.Root.AutoScroll -and $probe.Tag.Root.AutoScrollMinSize.Height -eq 1805 -and $probe.Tag.Preview.CornerRadius -eq 15 -and $probe.Tag.Name.Parent.Width -eq 895 -and $probe.Tag.Name.Left -ge 15) 'Scene editor 250 percent layout retains scroll access on constrained work area'
+        Assert-Ui ($probe.ClientSize.Height -le $area.Height -and $probe.ClientSize.Width -le $area.Width -and $probe.Tag.Root.AutoScroll -and $probe.Tag.Root.AutoScrollMinSize.Height -eq 1855 -and $probe.Tag.Preview.CornerRadius -eq 15 -and $probe.Tag.Name.Parent.Width -eq 895 -and $probe.Tag.Name.Left -ge 15) 'Scene editor 250 percent layout retains scroll access on constrained work area'
     } finally {$probe.Dispose()}
     # Real target model and alias, not inference from a display name.
     $oldEntries=$script:CurrentEntries;$oldAliases=$script:EntryAliases
