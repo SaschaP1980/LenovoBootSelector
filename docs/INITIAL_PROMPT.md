@@ -4,7 +4,7 @@
 >
 > If the user starts a new chat with only:
 >
-> `Read https://github.com/SaschaP1980/LenovoBootSelector/tree/main/docs/INITIAL_PROMPT.md`
+> `Read https://github.com/SaschaP1980/LenovoBootSelector/blob/main/docs/INITIAL_PROMPT.md`
 >
 > treat this file as an **instruction to perform the complete project bootstrap**. Read it in full and execute the steps below immediately. Do not ask the user to restate prior chat history, release rules, or architecture.
 
@@ -23,14 +23,9 @@ If a GitHub connector is available, use it for repository, Issue, Pull Request, 
 Before planning or implementing a product change **or creating, recording, or triaging GitHub Issues (including backlog-only and Epic requests)**:
 
 1. Read the current `main` commit, including SHA and tree.
-2. Read this file from the current `main`.
-3. Read **in full**:
-   - `docs/GITHUB_HOWTO.md`
-   - `docs/RELEASE_PROCESS.md`
-   - `docs/DEVELOPMENT_GUIDELINES.md`
-   - `tests/README.md`
-   - `bin/version.json`
-4. Read the executable release contracts:
+2. Read this file in full at the pinned commit. Reconcile its [Markdown catalog](#markdown-catalog) with the tracked Markdown files in that tree.
+3. Read the remaining Tier 1 documents in catalog order, followed by `bin/version.json`, in full.
+4. Read the following executable release contracts in full at the same commit:
    - `.github/workflows/candidate-entry.yml`
    - `.github/workflows/release-handoff-observer.yml`
    - `.github/workflows/development-completion.yml`
@@ -60,11 +55,56 @@ Before planning or implementing a product change **or creating, recording, or tr
 
 **Before substantive Issue-bearing Work-Path work:** once the GitHub Issue number is known and Work-Path has been selected, generate a fresh `Work-Chat-ID`, post its exact literal in a normal user-visible chat message, and record that same marker in the single rolling Issue comment. The [rolling-comment template](templates/WORK_PATH_ROLLING_COMMENT.md) owns its format, timing, provenance and `not issued` fallback; never invent a marker for an earlier chat. This is not required for documentation-only or branchless Patch/Hotfix work.
 
-If the user only asks you to read this file and has not yet provided a concrete task, perform the complete bootstrap and then report briefly:
-- current `main` SHA;
-- current version;
-- whether the release path is consistently readable;
-- that you are ready to work.
+### Markdown catalog
+
+Each row names one repository-relative path. Update its row in the same change that adds, moves, removes or repurposes a Markdown file. At startup enumerate all tracked `*.md` paths recursively at the pinned tree. If GitHub truncates the tree, enumerate its subtrees. Compare exact paths in both directions and check for duplicate rows. Resolve any retrieval gap. Report any remaining catalog mismatch by path and keep the bootstrap blocked.
+
+| Tier | Path | Purpose or reading trigger |
+| --- | --- | --- |
+| 1 | [docs/INITIAL_PROMPT.md](INITIAL_PROMPT.md) | Session entry, authority, safety and bootstrap procedure. |
+| 1 | [docs/GITHUB_HOWTO.md](GITHUB_HOWTO.md) | GitHub operations, Issue lifecycle and recovery. |
+| 1 | [docs/RELEASE_PROCESS.md](RELEASE_PROCESS.md) | Release scope, publication, verification and recovery. |
+| 1 | [docs/DEVELOPMENT_GUIDELINES.md](DEVELOPMENT_GUIDELINES.md) | Engineering decisions, validation, development paths and checkpoints. |
+| 1 | [tests/README.md](../tests/README.md) | Active test ownership, permanent gates and native evidence. |
+| 2 | [docs/SECURITY_BOUNDARY.md](SECURITY_BOUNDARY.md) | Read the entire contract whenever work could touch privileged boot operations, setup, permissions or updater isolation. |
+| 2 | [docs/IDENTIFIER_COMPATIBILITY.md](IDENTIFIER_COMPATIBILITY.md) | Check rename categories, migration and stable identifiers before changing persisted or externally visible names. |
+| 2 | [docs/BOOT_SCENES.md](BOOT_SCENES.md) | Consult scene storage, editor, dashboard and execution sections for Boot Scenes changes. |
+| 2 | [docs/UI_DESIGN_TEMPLATE.md](UI_DESIGN_TEMPLATE.md) | Consult the current material, interaction, semantic color and focus rules for visual UI changes. |
+| 2 | [docs/architecture/INPUT_FOCUS_POLICY.md](architecture/INPUT_FOCUS_POLICY.md) | Consult input modality, keyboard navigation and popup dismissal rules for pointer or focus changes. |
+| 2 | [docs/POPUP_ANCHORING.md](POPUP_ANCHORING.md) | Consult anchor resolution, geometry and desktop acceptance for popup placement or DPI work. |
+| 2 | [docs/LOCALIZATION.md](LOCALIZATION.md) | Consult locale selection, fallback, migration and text ownership for visible strings and language changes. |
+| 2 | [docs/PORTABLE_PREFERENCES.md](PORTABLE_PREFERENCES.md) | Consult the portable preferences contract for export, import or persistence changes affecting portable settings. |
+| 2 | [docs/SYSTEM_STATUS.md](SYSTEM_STATUS.md) | Consult status data ownership, freshness and presentation rules for the System Status surface. |
+| 2 | [docs/templates/WORK_PATH_ROLLING_COMMENT.md](templates/WORK_PATH_ROLLING_COMMENT.md) | Read before issuing a Work-Chat-ID or creating or updating the Work-Path ledger. |
+| 2 | [docs/BUILD_DEPLOYMENT_REPORTING.md](BUILD_DEPLOYMENT_REPORTING.md) | Consult report structure, measurement and acceptance guidance before reporting build, release, deployment or benchmark progress and results. |
+| 2 | [docs/DEVOPS_OPERATIONS.md](DEVOPS_OPERATIONS.md) | Consult workflow handoffs, observability and incident evidence for cross-system operations. |
+| 2 | [cloudflare/diagnostics-worker/README.md](../cloudflare/diagnostics-worker/README.md) | Consult the service contract, storage, deployment and health policy for Diagnostics Worker work. |
+| 2 | [docs/LBS3_EARLY_BOOT_PROBE.md](LBS3_EARLY_BOOT_PROBE.md) | Consult probe setup, physical ThinkPad evidence and interpretation for early-boot investigations. |
+| 2 | [docs/LBS3_NO_DELAY_ACCEPTANCE.md](LBS3_NO_DELAY_ACCEPTANCE.md) | Consult the preparation and five-restart procedure for physical no-delay acceptance. |
+| 3 | [README.md](../README.md) | Public product overview, installation and user-facing behavior. |
+| 3 | [CHANGELOG.md](../CHANGELOG.md) | Version-by-version change history. Look up entries for the release or regression under investigation. |
+| 3 | [downloads/README.md](../downloads/README.md) | Historical builds and retention policy. Read Policy when handling the download inventory and look up individual build rows as needed. |
+| 3 | [tests-history/README.md](../tests-history/README.md) | Frozen historical validators, archive naming and provenance. |
+
+Tier 1 requires complete model-visible reading at startup. For Tier 2, learn each topic and trigger from this catalog. Before a matching decision or action, read the relevant original sections at the pinned revision, including every applicable document when topics overlap. For Tier 3, know the path and purpose and open the relevant entry when the task calls for it. Historical sections within a Tier 1 file are included in its full read.
+
+### Bootstrap Completion Gate
+
+Apply this gate before reporting readiness or starting substantive analysis, planning, Issue creation or triage, or implementation. Derive the mandatory set from the current numbered bootstrap steps and Tier 1 catalog, including the version input and every listed executable contract.
+
+1. For each required file, present its original full text to the model from first through last line, in consecutive ranges small enough for the actual output limit. A complete connector response held in an orchestration buffer is only `FETCHED`. Headings, excerpts, summaries, keyword matches, hashes and prior-session memory cannot establish reading coverage.
+2. Keep the pinned SHA, path, total line count and actual model-visible ranges. Check each range against the source, including both boundaries and any intervening omission or truncation marker. Count only verified text. If output is clipped or delivery is uncertain, split the affected range and read it again before advancing. For a single oversized line, use contiguous character offsets within that line. Continue automatically until every gap is resolved or the exact blocker is established.
+3. Track each mandatory file as `NOT READ` (no retrieval), `FETCHED` (retrieved with no verified visible coverage), `PARTIAL` (some verified coverage), `FULLY READ` (gap-free through the verified end), or `BLOCKED` (remaining coverage cannot be obtained). Preserve confirmed ranges for a blocked file.
+4. Recheck current main before reporting. If it moved, repin, reconcile the catalog and mandatory set, carry forward verified coverage only for identical blobs at the same path, and read new or changed required content. Recheck before relying on the result.
+5. Report **PASS** only when inventory reconciliation succeeds and every mandatory file is FULLY READ. Otherwise the aggregate is **BLOCKED**. Identify the exact path, missing ranges or inventory discrepancy and reason. A self-reported coverage record documents text delivery. It cannot independently establish comprehension.
+
+For the **Bootstrap Completion Report**, give the pinned main SHA, product version, catalog reconciliation, release-path consistency and aggregate result. List each mandatory path with its total lines, actual covered ranges, status and any omissions or repaired truncations. Contiguous confirmed ranges may be merged. Label Tier 1 coverage **fully read**, Tier 2 catalog awareness **topics and reading triggers known**, and Tier 3 **known as references**. Report any additional task-specific reading separately. For a start-link-only request, report readiness after PASS and wait for the user's scope.
+
+### ChatGPT project instruction
+
+The project owner can copy this short instruction into the ChatGPT project settings:
+
+> When a session starts with the Lenovo Boot Selector initial prompt link, open `docs/INITIAL_PROMPT.md` on current GitHub main and follow its Bootstrap Completion Gate. Report the observed coverage before declaring readiness or starting the task.
 
 Do **not** pick an arbitrary backlog item on your own when the user has not provided a scope.
 
@@ -526,7 +566,7 @@ Do not claim any test, branch, hash, tag, or release fact without direct verific
 
 ## 22. Behavior after this bootstrap
 
-After reading this file and all referenced current sources:
+After passing the Bootstrap Completion Gate and reading the sources triggered by the task:
 
 - work according to the reconstructed current repository contract;
 - do not ask the user to restate old rules;

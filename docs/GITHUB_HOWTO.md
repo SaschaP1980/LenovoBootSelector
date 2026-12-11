@@ -2,11 +2,11 @@
 
 ## Bootstrap for a new chat
 
-The canonical one-line entry point for a completely new chat is `docs/INITIAL_PROMPT.md`. If the user only points to that file, the new chat must execute the complete bootstrap described there and then read this guide and the other current contracts.
+A fresh chat starts from `docs/INITIAL_PROMPT.md` on current GitHub `main`. Follow its [Bootstrap Completion Gate](INITIAL_PROMPT.md#bootstrap-completion-gate) and [Markdown catalog](INITIAL_PROMPT.md#markdown-catalog).
 
 When a fresh engineering session takes over development, a build, a Hotfix, or a GitHub release for Lenovo Boot Selector, it must reconstruct the complete current project state from GitHub. No previous chat, handover artifact, model memory, local checkout, or prior source ZIP is required or authoritative.
 
-**Canonical mandatory bootstrap:** Execute **all numbered steps in [Initial Prompt](INITIAL_PROMPT.md#2-bootstrap--always-execute-first)**, including full reads of `docs/DEVELOPMENT_GUIDELINES.md`, `tests/README.md`, `bin/version.json`, and all listed workflows, tools and four validators. Do this **before scope classification**, regardless of whether the later task is documentation-only, Patch/Hotfix fast path, or Work-Path. This document defines **no shorter alternative mandatory read set**.
+For connector reads, use the pinned commit as the file ref. Request consecutive bounded line ranges and forward their entire text into the model-visible response. After clipping, resume with smaller ranges covering the missing text. Apply the gate to the complete mandatory set before scope classification, including documentation-only work.
 
 After bootstrap, reconcile `main` and any relevant Issue/comments/labels. If resuming `work/LBS-*`, inspect its head and the **single bounded active GitHub Issue rolling recovery comment** and its verified archive chain, then independently check cited GitHub Actions runs. Legacy `.chatgpt-work/LBS-*.md` files are not the canonical recovery record. Choose version and implementation path **after** classifying scope. For the cross-system operational map, see [DevOps Operations](DEVOPS_OPERATIONS.md), which does not redefine the underlying GitHub/release contracts.
 
