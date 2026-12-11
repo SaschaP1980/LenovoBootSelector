@@ -1422,22 +1422,111 @@ function New-SceneEditorForm {
     return $form
 }
 
+# Passive summary symbols reuse the scene card's identity and power geometry.
+function New-SceneDeletionSummaryGlyph {
+    param([string]$Kind,[Drawing.Color]$Accent=[Drawing.Color]::Empty)
+    $glyph=[Windows.Forms.Panel]::new()
+    $glyph.Name='SceneDeletionSummaryGlyph'
+    $glyph.TabStop=$false
+    $glyph.AccessibleRole=[Windows.Forms.AccessibleRole]::Graphic
+    $glyph.Tag=[pscustomobject]@{Kind=$Kind;Accent=$Accent}
+    $glyph.Add_Paint({
+        param($sender,$eventArgs)
+        $hc=[Windows.Forms.SystemInformation]::HighContrast
+        $ink=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorPrimary}
+        switch -CaseSensitive ($sender.Tag.Kind) {
+            'KeepUnchanged' {
+                [LenovoSceneTargetValueLabel]::DrawKeepUnchanged($eventArgs.Graphics,$sender.ClientRectangle,$hc)
+            }
+            'Target' {
+                $side=[Math]::Max(1,[int][Math]::Round([Math]::Min($sender.Width,$sender.Height)*0.5))
+                $dotInk=if($hc){[Drawing.SystemColors]::WindowText}else{$sender.Tag.Accent}
+                $state=$eventArgs.Graphics.Save()
+                $brush=[Drawing.SolidBrush]::new($dotInk)
+                try {
+                    $eventArgs.Graphics.SmoothingMode=[Drawing.Drawing2D.SmoothingMode]::AntiAlias
+                    $eventArgs.Graphics.FillEllipse($brush,[single](($sender.Width-$side)/2.0),[single](($sender.Height-$side)/2.0),[single]$side,[single]$side)
+                } finally {$brush.Dispose();$eventArgs.Graphics.Restore($state)}
+            }
+            default {
+                Paint-SceneEditorGlyph -Icon $sender.Tag.Kind.ToLowerInvariant() -Graphics $eventArgs.Graphics -Size $sender.ClientSize -Ink $ink -GlyphFactor 1.65
+            }
+        }
+    })
+    return $glyph
+}
+
+function New-SceneDeletionConfirmationForm {
+    param($Scene)
+    $scene=ConvertTo-SceneRecordCore $Scene
+    $form=[Windows.Forms.Form]::new()
+    $form.Name='SceneDeletionConfirmation'
+    $form.FormBorderStyle=[Windows.Forms.FormBorderStyle]::None
+    $form.ShowInTaskbar=$false;$form.TopMost=$true
+    $form.MaximizeBox=$false;$form.MinimizeBox=$false
+    $form.ClientSize=[Drawing.Size]::new(500,340)
+    try {
+        $root=[Windows.Forms.Panel]::new();$root.Name='SceneDeletionRoot';$form.Controls.Add($root)
+        $hc=[Windows.Forms.SystemInformation]::HighContrast
+        $primary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorPrimary}
+        $secondary=if($hc){[Drawing.SystemColors]::WindowText}else{$script:ColorSecondary}
+        $surface=if($hc){[Drawing.SystemColors]::Window}else{[Drawing.Color]::FromArgb(21,21,21)}
+        $titleFont=[Drawing.Font]::new('Segoe UI',[single]11,[Drawing.FontStyle]::Bold)
+        $bodyFont=[Drawing.Font]::new('Segoe UI',[single]9.5)
+        $captionFont=[Drawing.Font]::new('Segoe UI',[single]9)
+        $fonts=@($titleFont,$bodyFont,$captionFont)
+        $form.Add_Disposed({foreach($font in $fonts){$font.Dispose()}}.GetNewClosure())
+        $title=New-Label -Text (Get-LocalizedString -Key 'Scenes.DeleteTitle') -Font $titleFont -ForeColor $primary -X 20 -Y 12 -Width 440 -Height 24
+        $divider=[Windows.Forms.Panel]::new();$divider.BackColor=$script:ColorAccent
+        $heading=New-Label -Text (Get-LocalizedString -Key 'Scenes.DeleteConfirm' -Values @{Name=$scene.name}) -Font $titleFont -ForeColor $primary -X 20 -Y 0 -Width 440 -Height 24
+        $heading.Name='SceneDeletionQuestion';$heading.AccessibleName=$heading.Text
+        $warning=[LenovoStatusIcon]::new([LenovoStatusKind]::Warning,24,30)
+        $warning.AccessibleName=$heading.Text
+        $keep=$scene.defaultIntent -ceq 'KeepUnchanged'
+        $default=if($keep){Get-LocalizedString -Key 'Scenes.EditorKeepDefault'}else{Get-SceneTargetText -Guid $scene.defaultTarget}
+        $defaultGlyph=if($keep){New-SceneDeletionSummaryGlyph -Kind KeepUnchanged}else{New-SceneDeletionSummaryGlyph -Kind Target -Accent (Get-SceneTargetAccent -Guid $scene.defaultTarget)}
+        $blocks=@(
+            @{Name='SceneDeletionDefault';Caption=(Get-LocalizedString -Key 'Scenes.Default');Value=$default;Glyph=$defaultGlyph},
+            @{Name='SceneDeletionNext';Caption=(Get-LocalizedString -Key 'Scenes.Next');Value=(Get-SceneTargetText -Guid $scene.nextTarget);Glyph=(New-SceneDeletionSummaryGlyph -Kind Target -Accent (Get-SceneTargetAccent -Guid $scene.nextTarget))},
+            @{Name='SceneDeletionPower';Caption=(Get-LocalizedString -Key 'Scenes.Power.Label');Value=(Get-LocalizedString -Key ('Scenes.Power.'+$scene.powerAction));Glyph=(New-SceneDeletionSummaryGlyph -Kind $scene.powerAction)}
+        )
+        $content=@($heading)
+        foreach($block in $blocks){
+            $caption=New-Label -Text $block.Caption -Font $captionFont -ForeColor $secondary -X 0 -Y 0 -Width 440 -Height 24
+            $caption.AccessibleName=$caption.Text
+            $value=New-Label -Text $block.Value -Font $bodyFont -ForeColor $primary -X 0 -Y 0 -Width 440 -Height 24
+            $value.Name=$block.Name+'Value';$value.AccessibleName=$block.Caption;$value.AccessibleDescription=$value.Text
+            $content+=,(New-LenovoDialogInformationBlock -Name $block.Name -Caption $caption -Value $value -Surface $surface -Glyph $block.Glyph)
+        }
+        $note=New-Label -Text (Get-LocalizedString -Key 'Scenes.DeleteDetail') -Font $bodyFont -ForeColor $secondary -X 20 -Y 0 -Width 440 -Height 24
+        $note.Name='SceneDeletionDetail';$note.AccessibleName=$note.Text
+        $content+=,$note
+        $cancel=New-SceneUiButton -Text (Get-LocalizedString -Key 'Common.Cancel') -X 0 -Y 0 -Width 150 -Height 36
+        $cancel.Name='SceneDeletionCancel';$cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel;$cancel.TabIndex=0
+        $delete=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.Delete') -X 0 -Y 0 -Width 150 -Height 36 -Primary
+        $delete.Name='SceneDeletionDelete';$delete.DialogResult=[Windows.Forms.DialogResult]::OK;$delete.TabIndex=1
+        $buttonFonts=@($cancel.Font,$delete.Font)
+        $form.Add_Disposed({foreach($font in $buttonFonts){$font.Dispose()}}.GetNewClosure())
+        $form.CancelButton=$cancel;$form.AcceptButton=$cancel
+        Initialize-LenovoRegularDialog -Form $form -Root $root -Title $title -Divider $divider -Glyph $warning -Content $content -Buttons @($cancel,$delete)
+        # Native controls and the existing shared painter retain system-color
+        # rendering in High Contrast; no separate confirmation/dispatch path.
+        if($hc){
+            $root.BackColor=[Drawing.SystemColors]::Window;$form.BackColor=$root.BackColor
+            foreach($panel in @($root.Tag.Header,$root.Tag.Viewport,$root.Tag.Body,$root.Tag.Footer)){$panel.BackColor=$root.BackColor}
+            $title.BackColor=$root.BackColor;$divider.BackColor=[Drawing.SystemColors]::WindowText
+            $root.Tag.Close.BackColor=$root.BackColor;$root.Tag.Close.ForeColor=[Drawing.SystemColors]::WindowText
+            $root.Tag.Close.FlatAppearance.MouseOverBackColor=$root.BackColor;$root.Tag.Close.FlatAppearance.MouseDownBackColor=$root.BackColor
+        }
+        $form.ActiveControl=$cancel
+        $form.Add_Shown({param($sender,$eventArgs) [void]$sender.CancelButton.Focus()})
+        return $form
+    } catch {$form.Dispose();throw}
+}
+
 function Confirm-SceneDeletion {
     param([Windows.Forms.Form]$Owner,$Scene)
-    $form=New-Object Windows.Forms.Form
-    $form.Text=Get-LocalizedString -Key 'Scenes.Delete';$form.ShowInTaskbar=$false;$form.TopMost=$true
-    $form.FormBorderStyle=[Windows.Forms.FormBorderStyle]::FixedDialog;$form.MaximizeBox=$false;$form.MinimizeBox=$false
-    $form.ClientSize=[Drawing.Size]::new(430,208);$form.BackColor=$script:ColorBackground
-    $body=New-Object Windows.Forms.Panel;$body.Bounds=[Drawing.Rectangle]::new(0,0,430,208);$form.Controls.Add($body)
-    $intent=Get-SceneIntentText $Scene
-    $text=(Get-LocalizedString -Key 'Scenes.DeleteConfirm' -Values @{Name=$Scene.name})+[Environment]::NewLine+$intent.Default+[Environment]::NewLine+$intent.Next
-    [void](Add-SceneTileLabel -Parent $body -Text $text -X 16 -Y 14 -Width 398 -Height 130)
-    $cancel=New-SceneUiButton -Text (Get-LocalizedString -Key 'Common.Cancel') -X 16 -Y 156 -Width 190 -Height 36
-    $cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel;$body.Controls.Add($cancel)
-    $delete=New-SceneUiButton -Text (Get-LocalizedString -Key 'Scenes.Delete') -X 224 -Y 156 -Width 190 -Height 36
-    $delete.DialogResult=[Windows.Forms.DialogResult]::OK;$body.Controls.Add($delete)
-    $form.CancelButton=$cancel;$form.AcceptButton=$cancel
-    $form.Add_Shown({param($sender,$eventArgs) [void]$sender.CancelButton.Focus()})
+    $form=New-SceneDeletionConfirmationForm -Scene $Scene
     try {Prepare-LenovoDialogDpiLayout -Form $form -Owner $Owner -Role 'scene-delete';return ((Show-LenovoOwnedDialog -Form $form -Owner $Owner) -eq [Windows.Forms.DialogResult]::OK)}
     finally {$form.Dispose()}
 }

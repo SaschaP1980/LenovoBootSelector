@@ -1,10 +1,10 @@
 ﻿#requires -version 5.1
 # LBS-286: native production WinForms scene paths, isolated files and no hardware.
 param([switch]$Lbs327Only,[switch]$Lbs325Only,[switch]$Lbs337Only,
-      [switch]$Lbs338BenchmarkOnly,[switch]$Lbs310Only,[switch]$Lbs355Only,[switch]$Lbs304Only,[string]$BenchmarkSourceRoot,
+      [switch]$Lbs338BenchmarkOnly,[switch]$Lbs310Only,[switch]$Lbs355Only,[switch]$Lbs304Only,[switch]$Lbs351Only,[string]$BenchmarkSourceRoot,
       [ValidateRange(3,20)][int]$BenchmarkIterations=5)
 if($BenchmarkSourceRoot -and -not $Lbs338BenchmarkOnly){throw 'BenchmarkSourceRoot requires Lbs338BenchmarkOnly'}
-if($Lbs338BenchmarkOnly -and ($Lbs327Only -or $Lbs325Only -or $Lbs337Only -or $Lbs310Only -or $Lbs355Only -or $Lbs304Only)){throw 'Benchmark mode is independent of focused assertion modes'}
+if($Lbs338BenchmarkOnly -and ($Lbs327Only -or $Lbs325Only -or $Lbs337Only -or $Lbs310Only -or $Lbs355Only -or $Lbs304Only -or $Lbs351Only)){throw 'Benchmark mode is independent of focused assertion modes'}
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -494,7 +494,7 @@ function Invoke-Lbs325NavigationTests($Form,$Tabs) {
 }
 
 # LBS-327 owns a separately counted focused group inside the retained native UI
-# suite. The existing 482-assertion aggregate contract remains unchanged.
+# suite. The aggregate count is asserted by the full suite.
 function Invoke-Lbs327ResultTests {
     $oldLocale=$script:UiLocale;$oldEntries=$script:CurrentEntries;$oldAliases=$script:EntryAliases
     $oldCache=$script:SceneTargetPresentationCache
@@ -1349,6 +1349,57 @@ function Invoke-Lbs304ThemeTests($TargetGuid){
     if($count -ne 244){throw 'Unexpected LBS304 theme total'}
 }
 
+# LBS-351: actual shared native deletion composition, cached identities,
+# passive glyphs and synthetic DPI/work-area qualification.
+function Invoke-Lbs351DeletionTests($TargetA,$TargetB) {
+    $oldLocale=Get-ActiveLocale;$oldAliases=$script:EntryAliases
+    $missing='{cccccccc-3333-3333-3333-333333333333}'
+    $name='A&B'+('W'*37)
+    try {
+        $script:EntryAliases=@{};$script:EntryAliases[$TargetB]='Long target '+('W'*80)
+        $records=@(
+            (New-LocalSceneRecord -Name $name -Icon game -DefaultIntent KeepUnchanged -NextTarget $TargetB -PowerAction Restart),
+            (New-LocalSceneRecord -Name $name -Icon work -DefaultIntent SetTarget -DefaultTarget $TargetA -NextTarget $missing -PowerAction Shutdown)
+        )
+        foreach($locale in @('en-US','de-DE')){
+            [void](Set-ActiveLocale -Locale $locale)
+            foreach($scale in @(1.0,2.5)){
+                foreach($record in $records){
+                    $form=New-SceneDeletionConfirmationForm -Scene $record
+                    try {
+                        $area=if($scale -eq 1){[Drawing.Rectangle]::new(0,0,1100,850)}else{[Drawing.Rectangle]::new(0,0,900,600)}
+                        Set-LenovoDialogDpiLayout -Form $form -Scale $scale -WorkingArea $area
+                        $shell=(Get-UiControl $form 'SceneDeletionRoot').Tag
+                        $question=Get-UiControl $form 'SceneDeletionQuestion'
+                        $default=(Get-UiControl $form 'SceneDeletionDefault').Tag
+                        $next=(Get-UiControl $form 'SceneDeletionNext').Tag
+                        $power=(Get-UiControl $form 'SceneDeletionPower').Tag
+                        $detail=Get-UiControl $form 'SceneDeletionDetail'
+                        $cancel=Get-UiControl $form 'SceneDeletionCancel';$delete=Get-UiControl $form 'SceneDeletionDelete'
+                        $keep=$record.defaultIntent -ceq 'KeepUnchanged'
+                        $expectedDefault=if($keep){Get-LocalizedString -Key 'Scenes.EditorKeepDefault'}else{Get-SceneTargetText -Guid $TargetA}
+                        $expectedNext=if($keep){Get-SceneTargetText -Guid $TargetB}else{Get-LocalizedString -Key 'Scenes.TargetNotListed'}
+                        $expectedInk=if($keep){Get-SceneTargetAccent -Guid $TargetB}else{$script:ColorWarning}
+                        $case="$locale $scale $($record.powerAction)"
+                        Assert-Ui ($form.FormBorderStyle -eq [Windows.Forms.FormBorderStyle]::None -and $shell.Kind -ceq 'LenovoRegularDialog' -and $shell.Header -is [LenovoSatinChromePanel] -and $shell.Footer -is [LenovoSatinChromePanel] -and $shell.Glyph -is [LenovoStatusIcon] -and $form.Text -ceq (Get-LocalizedString -Key 'Scenes.DeleteTitle')) "LBS351 $case shared Satin chrome and warning"
+                        $visible=@($form.Text,$question.Text,$question.AccessibleName,$default.Value.Text,$default.Value.AccessibleDescription,$next.Value.Text,$next.Value.AccessibleDescription,$power.Value.Text,$power.Value.AccessibleDescription,$detail.Text) -join ' '
+                        Assert-Ui ($question.Text -ceq (Get-LocalizedString -Key 'Scenes.DeleteConfirm' -Values @{Name=$name}) -and $question.AccessibleName -ceq $question.Text -and -not $question.UseMnemonic -and -not $visible.Contains($record.id)) "LBS351 $case complete same-name identity without internal ID"
+                        Assert-Ui ($default.Caption.Text -ceq (Get-LocalizedString -Key 'Scenes.Default') -and $default.Value.Text -ceq $expectedDefault -and $default.Value.AccessibleDescription -ceq $expectedDefault -and $default.Glyph.Tag.Kind -ceq $(if($keep){'KeepUnchanged'}else{'Target'}) -and $(if($keep){$default.Glyph.Tag.Accent.IsEmpty}else{$default.Glyph.Tag.Accent -eq (Get-SceneTargetAccent -Guid $TargetA)})) "LBS351 $case exact independent default intent"
+                        Assert-Ui ($next.Caption.Text -ceq (Get-LocalizedString -Key 'Scenes.Next') -and $next.Value.Text -ceq $expectedNext -and $next.Value.AccessibleDescription -ceq $expectedNext -and $next.Glyph.Tag.Kind -ceq 'Target' -and $next.Glyph.Tag.Accent -eq $expectedInk) "LBS351 $case exact cached or unresolved next target"
+                        Assert-Ui ($power.Caption.Text -ceq (Get-LocalizedString -Key 'Scenes.Power.Label') -and $power.Value.Text -ceq (Get-LocalizedString -Key ('Scenes.Power.'+$record.powerAction)) -and $power.Glyph.Tag.Kind -ceq $record.powerAction -and $detail.Text -ceq (Get-LocalizedString -Key 'Scenes.DeleteDetail')) "LBS351 $case saved power and explicit no-effects wording"
+                        Assert-Ui ([object]::ReferenceEquals($form.CancelButton,$cancel) -and [object]::ReferenceEquals($form.AcceptButton,$cancel) -and $cancel.DialogResult -eq [Windows.Forms.DialogResult]::Cancel -and $delete.DialogResult -eq [Windows.Forms.DialogResult]::OK -and $shell.Close.DialogResult -eq [Windows.Forms.DialogResult]::Cancel -and $cancel -is [LenovoActionButton] -and $delete -is [LenovoActionButton]) "LBS351 $case safe default, close and explicit delete"
+                        $fit=$area.Contains($form.Bounds) -and $shell.Header.Bottom -eq $shell.Viewport.Top -and $shell.Viewport.Bottom -eq $shell.Footer.Top -and $shell.Footer.Bottom -eq $form.ClientSize.Height
+                        foreach($block in @($default,$next,$power)){
+                            $fit=$fit -and -not $block.Glyph.TabStop -and $block.Glyph.Right -lt $block.Value.Left -and $block.Caption.Bottom -lt $block.Value.Top -and $block.Value.Right -le $block.Value.Parent.Width -and $block.Value.Bottom -le $block.Value.Parent.Height -and -not $block.Value.AutoEllipsis
+                        }
+                        Assert-Ui ($fit -and ($scale -eq 1 -or $shell.Scroll.Maximum -gt 0)) "LBS351 $case measured wrapping, passive glyphs and constrained scrolling"
+                    } finally {$form.Dispose()}
+                }
+            }
+        }
+    } finally {$script:EntryAliases=$oldAliases;[void](Set-ActiveLocale -Locale $oldLocale)}
+}
+
 if($Lbs327Only){Invoke-Lbs327ResultTests;return}
 
 $dir=Join-Path ([IO.Path]::GetTempPath()) ('lbs286-ui-'+[guid]::NewGuid().ToString('N'))
@@ -1366,6 +1417,13 @@ try {
     if($Lbs355Only){Invoke-Lbs355EditorModalityTests $b;Invoke-Lbs355OwnerModalityTests $b;return}
     if($Lbs337Only){Invoke-Lbs337CardTests;return}
     if($Lbs304Only){Invoke-Lbs304ThemeTests $b;return}
+    if($Lbs351Only){
+        Invoke-Lbs351DeletionTests $a $b
+        Write-Host "LBS351 DELETION TOTAL $script:checks/56"
+        if($script:checks -ne 56){throw 'Unexpected LBS351 focused total'}
+        return
+    }
+    if(-not $Lbs325Only){Invoke-Lbs351DeletionTests $a $b}
     if(-not $Lbs325Only){Invoke-Lbs304ThemeTests $b}
     if(-not $Lbs325Only){Invoke-Lbs310EditorFocusTests $b}
     if(-not $Lbs325Only){Invoke-Lbs337CardTests}
@@ -1925,11 +1983,32 @@ try {
     Assert-Ui ((Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $before) 'Editor cancel preserves exact bytes'
     Invoke-ModalAction $viewport.Controls[0].Controls['SceneAction-Edit'] {param($editor) $editor.Tag.Name.Text='Close draft';(Get-UiControl $editor 'DialogClose').PerformClick()}
     Assert-Ui ((Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $before) 'Scene editor header close cancels draft'
-    Invoke-ModalAction $viewport.Controls[1].Controls['SceneAction-Delete'] {param($dialog) $dialog.CancelButton.PerformClick()}
+    $origin=$viewport.Controls[1].Controls['SceneAction-Delete'];$offset=$viewport.Tag.Offset
+    [void]$origin.Focus()
+    Invoke-ModalAction $origin {
+        param($dialog)
+        Assert-Ui ($dialog.Name -ceq 'SceneDeletionConfirmation' -and $dialog.CancelButton.Focused -and [object]::ReferenceEquals($dialog.AcceptButton,$dialog.CancelButton) -and -not [Lbs286OwnerProbe]::IsWindowEnabled($script:Popup.Handle)) 'LBS351 actual native modal owner and initial Cancel focus'
+        $point=$dialog.CancelButton.PointToScreen([Drawing.Point]::new([int]($dialog.CancelButton.Width/2),[int]($dialog.CancelButton.Height/2)))
+        [Lbs286OwnerProbe]::ClickAt($point)
+        if($dialog.DialogResult -ne [Windows.Forms.DialogResult]::Cancel){throw 'LBS351 native Cancel pointer activation did not cancel'}
+    }
     Assert-Ui ((Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $before) 'Delete cancellation has no effects'
+    Assert-Ui (-not $script:ActiveOwnedDialog -and [Lbs286OwnerProbe]::IsWindowEnabled($script:Popup.Handle) -and $origin.Focused -and $panel.Tag.Editing -and $viewport.Tag.Offset -eq $offset) 'LBS351 cancellation restores originating focus, edit mode and scroll'
+    Invoke-ModalAction $origin {param($dialog) (Get-UiControl $dialog 'DialogClose').PerformClick()}
+    Assert-Ui ((Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $before -and $panel.Tag.Editing) 'LBS351 shared header close cancels without writing'
+    foreach($key in @([Windows.Forms.Keys]::Escape,[Windows.Forms.Keys]::Enter)){
+        $script:Lbs351DialogKey=$key
+        Invoke-ModalAction $origin {
+            param($dialog)
+            $method=[Windows.Forms.Form].GetMethod('ProcessDialogKey',[Reflection.BindingFlags]'Instance,NonPublic')
+            $handled=$method.Invoke($dialog,@([Windows.Forms.Keys]$script:Lbs351DialogKey))
+            Assert-Ui ($handled -and $dialog.DialogResult -eq [Windows.Forms.DialogResult]::Cancel) "LBS351 native dialog key $script:Lbs351DialogKey cancels"
+        }
+        Assert-Ui ((Get-SceneLibraryContext (Get-SceneLibraryPath)).Token -ceq $before -and $panel.Tag.Editing) "LBS351 $key preserves scene bytes and edit mode"
+    }
     Invoke-ModalAction $viewport.Controls[1].Controls['SceneAction-Delete'] {
         param($dialog)
-        $confirm=$dialog.Controls[0].Controls | Where-Object {$_ -is [Windows.Forms.Button] -and $_.DialogResult -eq [Windows.Forms.DialogResult]::OK} | Select-Object -First 1
+        $confirm=Get-UiControl $dialog 'SceneDeletionDelete'
         $confirm.PerformClick()
     }
     $ctx=Get-SceneLibraryContext (Get-SceneLibraryPath)
@@ -1961,7 +2040,7 @@ try {
     foreach($index in @(1,0)){
         Invoke-ModalAction $viewport.Controls[$index].Controls['SceneAction-Delete'] {
             param($dialog)
-            $confirm=$dialog.Controls[0].Controls | Where-Object {$_ -is [Windows.Forms.Button] -and $_.DialogResult -eq [Windows.Forms.DialogResult]::OK} | Select-Object -First 1
+            $confirm=Get-UiControl $dialog 'SceneDeletionDelete'
             $confirm.PerformClick()
         }
     }
@@ -2100,8 +2179,8 @@ try {
     }
     [void](Set-ActiveLocale -Locale de-DE -Persist)
     Invoke-Lbs327ResultTests
-    Write-Host "LBS286 SCENE UI TOTAL $script:checks/482"
-    if($script:checks -ne 482){exit 1}
+    Write-Host "LBS286 SCENE UI TOTAL $script:checks/545"
+    if($script:checks -ne 545){exit 1}
 } finally {
     if($script:Popup){$script:Popup.Dispose()}
     [IO.Directory]::Delete($dir,$true)

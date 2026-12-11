@@ -102,7 +102,7 @@ function Set-LenovoRegularDialogCloseLayout {
 # accent. It stays contiguous when the text wraps or the body scrolls.
 function New-LenovoDialogInformationBlock {
     param([string]$Name,[Windows.Forms.Label]$Caption,[Windows.Forms.Label]$Value,
-        [Drawing.Color]$Surface,[Drawing.Color]$Accent=[Drawing.Color]::Empty)
+        [Drawing.Color]$Surface,[Drawing.Color]$Accent=[Drawing.Color]::Empty,[Windows.Forms.Control]$Glyph)
     $panel=[Windows.Forms.Panel]::new()
     $panel.Name=$Name
     $panel.TabStop=$false
@@ -122,7 +122,12 @@ function New-LenovoDialogInformationBlock {
         $label.TextAlign=[Drawing.ContentAlignment]::TopLeft
         $panel.Controls.Add($label)
     }
-    $panel.Tag=[pscustomobject]@{Kind='LenovoDialogInformationBlock';Caption=$Caption;Value=$Value;Accent=$line}
+    if ($Glyph) {
+        $Glyph.BackColor=$Surface
+        $Glyph.TabStop=$false
+        $panel.Controls.Add($Glyph)
+    }
+    $panel.Tag=[pscustomobject]@{Kind='LenovoDialogInformationBlock';Caption=$Caption;Value=$Value;Accent=$line;Glyph=$Glyph}
     return $panel
 }
 
@@ -293,11 +298,18 @@ function Set-LenovoRegularDialogDpiLayout {
                         $innerLeft=$innerPad+$accentWidth
                         $innerWidth=[Math]::Max(1,$cw-$innerLeft-$innerPad)
                         $captionHeight=LabelHeight $group.Caption $innerWidth
-                        $valueHeight=LabelHeight $group.Value $innerWidth
+                        $glyphSide=if ($group.Glyph) {Px 18} else {0}
+                        $glyphReserve=if ($group.Glyph) {$glyphSide+(Px 6)} else {0}
+                        $valueLeft=$innerLeft+$glyphReserve
+                        $valueWidth=[Math]::Max(1,$innerWidth-$glyphReserve)
+                        $valueHeight=LabelHeight $group.Value $valueWidth
                         $valueTop=$verticalPad+$captionHeight+(Px 2)
                         $ch=$valueTop+$valueHeight+$verticalPad
                         $group.Caption.Bounds=[Drawing.Rectangle]::new($innerLeft,$verticalPad,$innerWidth,$captionHeight)
-                        $group.Value.Bounds=[Drawing.Rectangle]::new($innerLeft,$valueTop,$innerWidth,$valueHeight)
+                        $group.Value.Bounds=[Drawing.Rectangle]::new($valueLeft,$valueTop,$valueWidth,$valueHeight)
+                        if ($group.Glyph) {
+                            $group.Glyph.Bounds=[Drawing.Rectangle]::new($innerLeft,($valueTop+(Px 2)),$glyphSide,$glyphSide)
+                        }
                         if ($group.Accent) { $group.Accent.Bounds=[Drawing.Rectangle]::new(0,0,$accentWidth,$ch) }
                     } else { $ch=LabelHeight $control $cw }
                     $control.Bounds=[Drawing.Rectangle]::new($left,$y,$cw,$ch)
