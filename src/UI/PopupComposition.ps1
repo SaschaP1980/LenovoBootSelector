@@ -319,7 +319,14 @@ function Invoke-PopupNavigationRow {
     $row = Get-PopupNavigationRow -Control $Control
     if (-not (Test-PopupNavigationRowInteractive -Row $row)) { return }
     if ($row.Name -eq 'DefaultPanel') { Show-DefaultTargetMenu -Owner $row }
-    elseif ($row.Name -eq 'SettingsPanel') { Show-ConfigurationPopup -Owner $row }
+    elseif ($row.Name -eq 'SettingsPanel') {
+        $panel=$row.Parent.Controls['SceneLibraryPanel']
+        if($script:ActiveMainView -ceq 'BootScenes' -and $panel -and $panel.Tag.Editing){
+            Start-SceneLayoutMode -Panel $panel
+            return
+        }
+        Show-ConfigurationPopup -Owner $row
+    }
 }
 
 function Add-PopupNavigationRowHandlers {

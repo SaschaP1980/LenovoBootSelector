@@ -20,6 +20,16 @@ function Invoke-PopupEscapeDismissal {
     # Owned auxiliary forms and OLE drag have independent Escape/cleanup lifecycles.
     if ($script:ActiveAuxiliaryPopup -or $script:ActiveOwnedDialog -or ($script:RestartVerification -and $script:RestartVerification.Kind -ceq 'Scene')) { return }
     if ($script:ManageActiveDragGuid -or $script:ManageDragLayout) { return }
+    $scenePanel=$Form.Controls.Find('SceneLibraryPanel',$true) | Select-Object -First 1
+    if($scenePanel -and $scenePanel.Tag.Layout){
+        if($scenePanel.Tag.Layout.Dragging){return}
+        $EventArgs.Handled=$true;$EventArgs.SuppressKeyPress=$true
+        if(Test-SceneLayoutDirty $scenePanel.Tag.Layout){
+            $cancel=$scenePanel.Parent.Controls['SceneLayoutFooter'].Controls['SceneLayoutCancel']
+            if($cancel.CanFocus){[void]$cancel.Focus()}
+        }else{Complete-SceneLayoutMode -Panel $scenePanel}
+        return
+    }
 
     $aliasEditor = $Form.Controls.Find('AliasEditor', $true) | Select-Object -First 1
     if ($aliasEditor -and -not $aliasEditor.IsDisposed -and $aliasEditor.ContainsFocus) { return }
@@ -97,6 +107,8 @@ function New-PopupForm {
         # The owned auxiliary Form is part of this popup's UI. The
         # ownership flag covers Deactivate before the child becomes visible.
         if ($script:ActiveAuxiliaryPopup -or $script:ActiveOwnedDialog -or $script:PowerActionMenuActive -or ($script:RestartVerification -and $script:RestartVerification.Kind -ceq 'Scene')) { return }
+        $scenePanel=$this.Controls.Find('SceneLibraryPanel',$true) | Select-Object -First 1
+        if($scenePanel -and $scenePanel.Tag.Layout -and $scenePanel.Tag.Layout.Dragging){return}
         $capabilities = Get-CurrentSystemFunctionsCapabilities
         if (-not $script:ExitRequested -and [string]$capabilities.State -ne 'Busy') { $this.Hide() }
     })
@@ -166,6 +178,11 @@ function Show-OrTogglePopup {
         $initialScreen = [System.Windows.Forms.Screen]::PrimaryScreen
         $initialScale = Get-LenovoUiCoordinateScale -Screen $initialScreen
         $script:Popup = New-PopupForm -TargetScale ([double]$initialScale.Factor) -ScaleSource ([string]$initialScale.Source)
+    }
+
+    if ($script:Popup.Visible) {
+        $scenePanel=$script:Popup.Controls.Find('SceneLibraryPanel',$true) | Select-Object -First 1
+        if($scenePanel -and $scenePanel.Tag.Layout -and $scenePanel.Tag.Layout.Dragging){return}
     }
 
     if ($script:Popup.Visible) {

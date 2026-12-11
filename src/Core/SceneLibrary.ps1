@@ -117,3 +117,118 @@ function Resolve-SceneTargetCore {
     if ($matches.Count -gt 1) { return [pscustomobject]@{Status='Ambiguous';Entry=$null} }
     return [pscustomobject]@{Status='Missing';Entry=$null}
 }
+
+# LBS-312: exact ordered ID/span projection, never editable scene intent.
+function Copy-SceneLayoutCore {
+    param([object[]]$Entries)
+    if ($Entries.Count -lt 1 -or $Entries.Count -gt 512) { throw 'InvalidSceneLayoutCount' }
+    $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $rows=[Collections.Generic.List[object]]::new()
+    foreach ($entry in $Entries) {
+        Assert-PortableKeysCore $entry @('id','span')
+        $id=ConvertTo-SceneIdCore $entry.id
+        if (-not $seen.Add($id)) { throw 'DuplicateSceneId' }
+        if ($entry.span -isnot [int] -or $entry.span -notin @(1,2)) { throw 'InvalidSceneSpan' }
+        $rows.Add([ordered]@{id=$id;span=$entry.span})
+    }
+    return [pscustomobject]@{Entries=$rows.ToArray()}
+}
+
+function Get-SceneLayoutCore {
+    param([object[]]$Scenes)
+    $entries=@(foreach ($record in $Scenes) {
+        $scene=ConvertTo-SceneRecordCore $record
+        [ordered]@{id=$scene.id;span=$scene.span}
+    })
+    return Copy-SceneLayoutCore -Entries $entries
+}
+
+function Test-SceneLayoutEqualCore {
+    param([object[]]$Left,[object[]]$Right)
+    $a=(Copy-SceneLayoutCore -Entries $Left).Entries
+    $b=(Copy-SceneLayoutCore -Entries $Right).Entries
+    if ($a.Count -ne $b.Count) { return $false }
+    for ($i=0;$i -lt $a.Count;$i++) {
+        if ($a[$i].id -cne $b[$i].id -or $a[$i].span -ne $b[$i].span) { return $false }
+    }
+    return $true
+}
+
+function New-SceneLayoutChangeCore {
+    param([object[]]$Scenes,[object[]]$Layout)
+    $original=(Get-SceneLayoutCore -Scenes $Scenes).Entries
+    $entries=(Copy-SceneLayoutCore -Entries $Layout).Entries
+    if ($original.Count -ne $entries.Count) { throw 'SceneLayoutIdentityChanged' }
+    $byId=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    foreach ($record in $Scenes) {
+        $scene=ConvertTo-SceneRecordCore $record
+        $byId.Add($scene.id,$scene)
+    }
+    $result=[Collections.Generic.List[object]]::new()
+    foreach ($entry in $entries) {
+        if (-not $byId.ContainsKey($entry.id)) { throw 'SceneLayoutIdentityChanged' }
+        $scene=$byId[$entry.id]
+        $scene.span=$entry.span
+        $result.Add($scene)
+    }
+    $json=ConvertTo-SceneLibraryJsonCore -Scenes $result.ToArray()
+    return [pscustomobject]@{
+        Scenes=(ConvertFrom-SceneLibraryCore $json).Scenes
+        Changed=(-not (Test-SceneLayoutEqualCore -Left $original -Right $entries))
+    }
+}
+
+function New-SceneLayoutOperationCore {
+    param([object[]]$Entries,[ValidateSet('Resize','Move')][string]$Operation,[string]$Id,$Span,$Index)
+    [void](ConvertTo-SceneIdCore $Id)
+    $rows=[Collections.Generic.List[object]]::new()
+    foreach ($entry in (Copy-SceneLayoutCore -Entries $Entries).Entries) { $rows.Add($entry) }
+    $from=-1
+    for ($i=0;$i -lt $rows.Count;$i++) { if ($rows[$i].id -ceq $Id) { $from=$i;break } }
+    if ($from -lt 0) { throw 'SceneIdentityNotFound' }
+    if ($Operation -ceq 'Resize') {
+        if ($Span -isnot [int] -or $Span -notin @(1,2)) { throw 'InvalidSceneSpan' }
+        if ($rows[$from].span -eq $Span) { return [pscustomobject]@{Changed=$false;Entries=$rows.ToArray()} }
+        $rows[$from].span=$Span
+    } elseif ($Operation -ceq 'Move') {
+        # Index is final position after removal, not a pixel coordinate.
+        if ($Index -isnot [int] -or $Index -lt 0 -or $Index -ge $rows.Count) { throw 'InvalidSceneLayoutIndex' }
+        if ($from -eq $Index) { return [pscustomobject]@{Changed=$false;Entries=$rows.ToArray()} }
+        $item=$rows[$from]
+        $rows.RemoveAt($from)
+        $rows.Insert($Index,$item)
+    } else { throw 'InvalidSceneLayoutOperation' }
+    return [pscustomobject]@{Changed=$true;Entries=$rows.ToArray()}
+}
+
+function New-SceneLayoutDraftCore {
+    param([object[]]$Scenes,[string]$Token)
+    if ($Token -cnotmatch '^[0-9a-f]{64}$') { throw 'InvalidSceneLayoutToken' }
+    $original=(Get-SceneLayoutCore -Scenes $Scenes).Entries
+    return [pscustomobject]@{
+        Token=$Token
+        Original=$original
+        Entries=(Copy-SceneLayoutCore -Entries $original).Entries
+        Undo=[Collections.Generic.List[object]]::new()
+    }
+}
+
+function Set-SceneLayoutDraftCore {
+    param($Draft,[ValidateSet('Resize','Move')][string]$Operation,[string]$Id,$Span,$Index)
+    $change=New-SceneLayoutOperationCore -Entries $Draft.Entries -Operation $Operation -Id $Id -Span $Span -Index $Index
+    if (-not $change.Changed) { return $false }
+    # Bound history to the latest 100 effective operations; entries are copied.
+    if ($Draft.Undo.Count -ge 100) { $Draft.Undo.RemoveAt(0) }
+    $Draft.Undo.Add((Copy-SceneLayoutCore -Entries $Draft.Entries).Entries)
+    $Draft.Entries=$change.Entries
+    return $true
+}
+
+function Undo-SceneLayoutDraftCore {
+    param($Draft)
+    if ($Draft.Undo.Count -eq 0) { return $false }
+    $last=$Draft.Undo.Count-1
+    $Draft.Entries=(Copy-SceneLayoutCore -Entries $Draft.Undo[$last]).Entries
+    $Draft.Undo.RemoveAt($last)
+    return $true
+}
