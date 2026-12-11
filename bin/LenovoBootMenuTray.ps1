@@ -6276,9 +6276,6 @@ public sealed class LenovoSceneThemeOption : RadioButton
         Color symbol=hc?(Checked?SystemColors.HighlightText:SystemColors.WindowText):ThemeMaterial==null?LenovoInteractionPalette.Hover:ThemeMaterial.Symbol;
         int dot=Math.Max(2,(int)Math.Round(5*scale));
         using(var brush=new SolidBrush(symbol)) e.Graphics.FillEllipse(brush,sample.X+inset,sample.Y+inset,dot,dot);
-        if(Checked)
-            LenovoSceneChoiceSurface.DrawSelectionCheck(e.Graphics,Width/2f-6*scale,Height/2f-6*scale,scale,
-                hc?SystemColors.HighlightText:LenovoInteractionPalette.Hover);
         if(Checked || hot)
             using(var path=LenovoSceneChoiceSurface.Path(new Rectangle(1,1,Math.Max(1,Width-2),Math.Max(1,Height-2)),4*scale))
             using(var pen=new Pen(hc?SystemColors.Highlight:Checked?Color.FromArgb(225,37,27):Color.FromArgb(128,128,128),Checked?Math.Max(1,scale):1))
@@ -6355,17 +6352,6 @@ public static class LenovoSceneChoiceSurface
         p.AddArc(x,y,d,d,180,90); p.AddArc(x+w-d,y,d,d,270,90);
         p.AddArc(x+w-d,y+h-d,d,d,0,90); p.AddArc(x,y+h-d,d,d,90,90); p.CloseFigure();
         return p;
-    }
-    // Shared persistent-selection check; focus and admission remain native.
-    public static void DrawSelectionCheck(Graphics g,float x,float y,float scale,Color ink) {
-        var state=g.Save();
-        try {
-            g.SmoothingMode=SmoothingMode.AntiAlias;
-            using(var pen=new Pen(ink,Math.Max(1,1.6f*scale))) {
-                pen.StartCap=LineCap.Round; pen.EndCap=LineCap.Round; pen.LineJoin=LineJoin.Round;
-                g.DrawLines(pen,new PointF[]{new PointF(x,y+6*scale),new PointF(x+4*scale,y+10*scale),new PointF(x+12*scale,y+2*scale)});
-            }
-        }finally{g.Restore(state);}
     }
     public static void PaintField(Graphics g,Rectangle bounds,Color background,Color fill,Color border,float scale,bool satin) {
         var state=g.Save();
@@ -7072,7 +7058,7 @@ if (-not $BootNextWorker -and -not $BackgroundRefresh -and -not $UpdateCheck -an
     $activationEvent = New-LbsActivationEvent
 }
 
-$script:AppVersion = '2.0.14.2'
+$script:AppVersion = '2.0.14.3'
 $script:Popup = $null
 $script:TrayIcon = $null
 $script:CurrentEntries = @()
@@ -24473,11 +24459,6 @@ function Paint-SceneEditorSymbol {
     $hoverFrame=$hot -and -not $Button.Checked -and -not $hc -and ([Windows.Forms.Control]::MouseButtons -band [Windows.Forms.MouseButtons]::Left) -eq 0
     [LenovoSceneChoiceSurface]::RoundRadioEdges($Graphics,$Button,$hoverFrame)
     Paint-SceneEditorGlyph -Icon ([string]$Button.Tag) -Graphics $Graphics -Size $Button.ClientSize -Ink $ink -GlyphFactor 1.0
-    if($Button.Checked){
-        $scale=[single]($Button.Height/32.0)
-        $checkInk=if($hc){[Drawing.SystemColors]::HighlightText}else{[LenovoInteractionPalette]::Hover}
-        [LenovoSceneChoiceSurface]::DrawSelectionCheck($Graphics,[single]($Button.Width-12*$scale),[single](2*$scale),[single](0.65*$scale),$checkInk)
-    }
 }
 
 function Paint-SceneEditorGlyph {
@@ -24915,13 +24896,6 @@ function New-SceneEditorForm {
                 $eventArgs.Graphics.TranslateTransform([single](4*$scale),0)
                 Paint-SceneEditorGlyph -Icon ([string]$sender.Tag).ToLowerInvariant() -Graphics $eventArgs.Graphics -Size ([Drawing.Size]::new([int](32*$scale),$sender.Height)) -Ink $ink -GlyphFactor 0.9
             } finally {$eventArgs.Graphics.Restore($saved)}
-            # Keep the native exclusive RadioButton state, but render only a
-            # selected check; an unchecked choice has no redundant indicator.
-            if($sender.Checked){
-                $hc=[Windows.Forms.SystemInformation]::HighContrast
-                $indicatorInk=if($hc){[Drawing.SystemColors]::HighlightText}else{[LenovoInteractionPalette]::Hover}
-                [LenovoSceneChoiceSurface]::DrawSelectionCheck($eventArgs.Graphics,[single]($sender.ClientSize.Width-20*$scale),[single](($sender.ClientSize.Height-12*$scale)/2),[single]$scale,$indicatorInk)
-            }
         })
         $powerRow.Controls.Add($radio);$powerButtons+=@($radio);$i++
     }
