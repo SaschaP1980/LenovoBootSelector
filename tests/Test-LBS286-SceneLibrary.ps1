@@ -49,35 +49,58 @@ try {
     $legacy='{"format":"LenovoBootSelector.Scenes","schemaVersion":1,"scenes":[{"id":"12345678-1234-4123-8123-123456789012","name":"Legacy","icon":"none","defaultIntent":"KeepUnchanged","defaultTarget":null,"nextTarget":"{aaaaaaaa-1111-1111-1111-111111111111}","span":1}]}'
     [IO.File]::WriteAllText($path,$legacy)
     $legacyContext=Get-SceneLibraryContext $path
-    Assert-Scene ($legacyContext.Status -ceq 'Loaded' -and $legacyContext.Scenes[0].powerAction -ceq 'Restart' -and $null -eq $legacyContext.Scenes[0].backgroundColor -and [IO.File]::ReadAllText($path) -ceq $legacy) 'Legacy scene migrates read-only to restart intent'
+    Assert-Scene ($legacyContext.Status -ceq 'Loaded' -and $legacyContext.Scenes[0].powerAction -ceq 'Restart' -and $legacyContext.Scenes[0].themeId -ceq 'graphite-grey' -and [IO.File]::ReadAllText($path) -ceq $legacy) 'Legacy scene migrates read-only to restart intent'
     Assert-Scene (Reject { ConvertFrom-SceneLibraryCore ($legacy.Replace('"schemaVersion":1','"schemaVersion":2')) }) 'Schema two requires explicit power action'
     Assert-Scene (Reject { ConvertFrom-SceneLibraryCore ($legacy.Replace('"span":1','"span":1,"powerAction":"Shutdown"')) }) 'Schema one rejects new fields'
     $legacy2=$legacy.Replace('"schemaVersion":1','"schemaVersion":2').Replace('"span":1','"span":1,"powerAction":"Shutdown"')
     [IO.File]::WriteAllText($path,$legacy2)
     $legacy2Context=Get-SceneLibraryContext $path
-    Assert-Scene ($legacy2Context.Status -ceq 'Loaded' -and $legacy2Context.Scenes[0].powerAction -ceq 'Shutdown' -and $null -eq $legacy2Context.Scenes[0].backgroundColor -and [IO.File]::ReadAllText($path) -ceq $legacy2) 'LBS304 strict schema two migrates read-only'
+    Assert-Scene ($legacy2Context.Status -ceq 'Loaded' -and $legacy2Context.Scenes[0].powerAction -ceq 'Shutdown' -and $legacy2Context.Scenes[0].themeId -ceq 'graphite-grey' -and [IO.File]::ReadAllText($path) -ceq $legacy2) 'LBS304 strict schema two migrates read-only'
     Assert-Scene (Reject { ConvertFrom-SceneLibraryCore ($legacy2.Replace('"span":1','"span":1,"backgroundColor":null')) }) 'LBS304 schema two rejects future background field'
     Assert-Scene (Reject { ConvertFrom-SceneLibraryCore ($legacy2.Replace('"schemaVersion":2','"schemaVersion":3')) }) 'LBS304 schema three requires background field'
     $legacy3=$legacy2.Replace('"schemaVersion":2','"schemaVersion":3').Replace('"span":1','"span":1,"backgroundColor":"#FFFFFF"')
-    Assert-Scene ((ConvertFrom-SceneLibraryCore $legacy3).Scenes[0].backgroundColor -ceq '#FFFFFF') 'LBS304 schema three accepts white'
+    Assert-Scene ((ConvertFrom-SceneLibraryCore $legacy3).Scenes[0].themeId -ceq 'graphite-grey') 'LBS304 valid schema three white maps to Graphite'
     foreach($badValue in @('"#abcdef"','"#12345"','"#12345678"','"red"','1','true','[]','{}')){
         $invalidText=$legacy3.Replace('"#FFFFFF"',$badValue)
         [IO.File]::WriteAllText($path,$invalidText)
         $invalid=Get-SceneLibraryContext $path
         Assert-Scene ($invalid.Status -ceq 'Invalid' -and (Reject {Complete-SceneLibraryChange $path $invalid Delete -Id $legacy2Context.Scenes[0].id}) -and [IO.File]::ReadAllText($path) -ceq $invalidText) "LBS304 malformed background $badValue fails closed with exact bytes"
     }
+    foreach($legacyValue in @('null','"#8FFE09"','"#006BB8"','"#000000"','"#FFFFFF"')){
+        $oldText=$legacy3.Replace('"#FFFFFF"',$legacyValue)
+        [IO.File]::WriteAllText($path,$oldText)
+        $oldContext=Get-SceneLibraryContext $path
+        $oldRecord=$oldContext.Scenes[0]
+        Assert-Scene ($oldContext.Status -ceq 'Loaded' -and $oldRecord.themeId -ceq 'graphite-grey' -and $oldRecord.id -ceq $legacy2Context.Scenes[0].id -and $oldRecord.name -ceq 'Legacy' -and $oldRecord.powerAction -ceq 'Shutdown' -and $oldRecord.nextTarget -ceq $a -and $oldRecord.span -eq 1 -and $null -eq $oldRecord.defaultTarget -and [IO.File]::ReadAllText($path) -ceq $oldText) "LBS304 legacy $legacyValue resets only color without writing"
+    }
+    $legacy4=$legacy3.Replace('"schemaVersion":3','"schemaVersion":4').Replace('"backgroundColor":"#FFFFFF"','"themeId":"graphite-grey"')
+    $expectedThemes=@('graphite-grey','acid-green','ocean-blue','copper-amber','arctic-cyan','titanium-silver','midnight-indigo','bordeaux')
+    Assert-Scene ((@(Get-SceneThemeIdsCore) -join ',') -ceq ($expectedThemes -join ',')) 'LBS304 exact ordered allowlist'
+    foreach($theme in $expectedThemes){
+        $validText=$legacy4.Replace('"graphite-grey"',('"'+$theme+'"'))
+        $parsed=(ConvertFrom-SceneLibraryCore $validText).Scenes[0]
+        Assert-Scene ($parsed.themeId -ceq $theme -and (ConvertFrom-SceneLibraryCore (ConvertTo-SceneLibraryJsonCore @($parsed))).Scenes[0].themeId -ceq $theme) "LBS304 theme $theme roundtrip"
+    }
+    foreach($badValue in @('null','"Graphite-Grey"','"unknown"','"#8FFE09"','1','true','[]','{}')){
+        $invalidText=$legacy4.Replace('"graphite-grey"',$badValue)
+        [IO.File]::WriteAllText($path,$invalidText)
+        $invalid=Get-SceneLibraryContext $path
+        Assert-Scene ($invalid.Status -ceq 'Invalid' -and (Reject {Complete-SceneLibraryChange $path $invalid Delete -Id $legacy2Context.Scenes[0].id}) -and [IO.File]::ReadAllText($path) -ceq $invalidText) "LBS304 malformed theme $badValue fails closed with exact bytes"
+    }
+    Assert-Scene (Reject { ConvertFrom-SceneLibraryCore ($legacy4.Replace(',"themeId":"graphite-grey"','')) }) 'LBS304 schema four requires themeId'
+    Assert-Scene (Reject { ConvertFrom-SceneLibraryCore ($legacy4.Replace('"themeId":"graphite-grey"','"backgroundColor":null')) }) 'LBS304 schema four rejects old color field'
     [IO.File]::WriteAllText($path,$legacy)
     $legacyContext=Get-SceneLibraryContext $path
     $legacyRecord=New-LocalSceneRecord -Name 'Legacy' -Icon none -DefaultIntent KeepUnchanged -NextTarget $a -Id $legacyContext.Scenes[0].id -PowerAction Shutdown
     $upgraded=Complete-SceneLibraryChange $path $legacyContext Edit -Id $legacyRecord.id -Record $legacyRecord
-    Assert-Scene ($upgraded.Scenes[0].powerAction -ceq 'Shutdown' -and ([IO.File]::ReadAllText($path)|ConvertFrom-Json).schemaVersion -eq 3 -and $null -eq $upgraded.Scenes[0].backgroundColor) 'Authorized edit writes schema three shutdown intent and standard background'
+    Assert-Scene ($upgraded.Scenes[0].powerAction -ceq 'Shutdown' -and ([IO.File]::ReadAllText($path)|ConvertFrom-Json).schemaVersion -eq 4 -and $upgraded.Scenes[0].themeId -ceq 'graphite-grey') 'Authorized edit writes schema four shutdown intent and Graphite theme'
     Assert-Scene (Reject { ConvertFrom-SceneLibraryCore ([IO.File]::ReadAllText($path).Replace('"Shutdown"','"shutdown"')) }) 'Unknown or noncanonical power action rejected'
     [IO.File]::Delete($path)
     $ctx=Get-SceneLibraryContext $path
-    $one=New-LocalSceneRecord -Name 'Gaming' -Icon 'game' -DefaultIntent KeepUnchanged -NextTarget $a -BackgroundColor '#1A2B3C'
+    $one=New-LocalSceneRecord -Name 'Gaming' -Icon 'game' -DefaultIntent KeepUnchanged -NextTarget $a -ThemeId 'ocean-blue'
     $two=New-LocalSceneRecord -Name 'Gaming' -Icon 'work' -DefaultIntent SetTarget -DefaultTarget $b -NextTarget $a
     Assert-Scene ($one.id -cne $two.id -and $one.name -ceq $two.name) 'Same-name independent IDs'
-    Assert-Scene ($one.powerAction -ceq 'Restart' -and $one.backgroundColor -ceq '#1A2B3C' -and $null -eq $two.backgroundColor) 'New scene defaults to restart and standard background unless explicitly customized'
+    Assert-Scene ($one.powerAction -ceq 'Restart' -and $one.themeId -ceq 'ocean-blue' -and $two.themeId -ceq 'graphite-grey') 'New scene defaults to restart and Graphite unless explicitly themed'
     Assert-Scene (Reject { New-LocalSceneRecord -Name 'X' -Icon none -DefaultIntent KeepUnchanged -NextTarget $a -PowerAction Sleep }) 'Unsupported power action rejected'
     Assert-Scene ($null -eq $one.defaultTarget -and $two.defaultTarget -ceq $b) 'Independent default intents'
     $ctx=Complete-SceneLibraryChange $path $ctx Create -Record $one
@@ -86,13 +109,13 @@ try {
     Assert-Scene ($ctx.Scenes.Count -eq 2 -and $ctx.Scenes[0].id -ceq $one.id -and $ctx.Scenes[1].id -ceq $two.id) 'Create persists order and duplicate names'
     Assert-Scene (Reject { Complete-SceneLibraryChange $path $stale Delete -Id $one.id }) 'Stale library rejected'
     $reloaded=Get-SceneLibraryContext $path
-    Assert-Scene ($reloaded.Scenes.Count -eq 2 -and $reloaded.Scenes[1].name -ceq 'Gaming' -and $reloaded.Scenes[0].backgroundColor -ceq '#1A2B3C' -and $null -eq $reloaded.Scenes[1].backgroundColor) 'Same-name records survive reload'
-    $copy=New-LocalSceneRecord -Name $one.name -Icon $one.icon -DefaultIntent $one.defaultIntent -NextTarget $one.nextTarget -BackgroundColor $one.backgroundColor
+    Assert-Scene ($reloaded.Scenes.Count -eq 2 -and $reloaded.Scenes[1].name -ceq 'Gaming' -and $reloaded.Scenes[0].themeId -ceq 'ocean-blue' -and $reloaded.Scenes[1].themeId -ceq 'graphite-grey') 'Same-name records survive reload'
+    $copy=New-LocalSceneRecord -Name $one.name -Icon $one.icon -DefaultIntent $one.defaultIntent -NextTarget $one.nextTarget -ThemeId $one.themeId
     $ctx=Complete-SceneLibraryChange $path $ctx Duplicate -Id $one.id -Record $copy
-    Assert-Scene ($ctx.Scenes.Count -eq 3 -and $ctx.Scenes[1].id -ceq $copy.id -and $copy.id -cne $one.id -and $ctx.Scenes[1].backgroundColor -ceq '#1A2B3C') 'Duplicate inserts new identity'
-    $renamed=New-LocalSceneRecord -Name 'Renamed' -Icon $one.icon -DefaultIntent $one.defaultIntent -NextTarget $b -Id $one.id -BackgroundColor $one.backgroundColor
+    Assert-Scene ($ctx.Scenes.Count -eq 3 -and $ctx.Scenes[1].id -ceq $copy.id -and $copy.id -cne $one.id -and $ctx.Scenes[1].themeId -ceq 'ocean-blue') 'Duplicate inserts new identity'
+    $renamed=New-LocalSceneRecord -Name 'Renamed' -Icon $one.icon -DefaultIntent $one.defaultIntent -NextTarget $b -Id $one.id -ThemeId $one.themeId
     $ctx=Complete-SceneLibraryChange $path $ctx Edit -Id $one.id -Record $renamed
-    Assert-Scene ($ctx.Scenes[0].name -ceq 'Renamed' -and $ctx.Scenes[0].id -ceq $one.id -and $ctx.Scenes[1].name -ceq 'Gaming' -and $ctx.Scenes[2].id -ceq $two.id -and $ctx.Scenes[0].backgroundColor -ceq '#1A2B3C') 'Rename and edit isolate selected identity'
+    Assert-Scene ($ctx.Scenes[0].name -ceq 'Renamed' -and $ctx.Scenes[0].id -ceq $one.id -and $ctx.Scenes[1].name -ceq 'Gaming' -and $ctx.Scenes[2].id -ceq $two.id -and $ctx.Scenes[0].themeId -ceq 'ocean-blue') 'Rename and edit isolate selected identity'
     $ctx=Complete-SceneLibraryChange $path $ctx Delete -Id $copy.id
     Assert-Scene ($ctx.Scenes.Count -eq 2 -and $ctx.Scenes[0].id -ceq $one.id -and $ctx.Scenes[1].id -ceq $two.id) 'Deletion isolates selected identity'
     Assert-Scene (Reject { Complete-SceneLibraryChange $path $ctx Create -Record $two }) 'Duplicate ID rejected'
@@ -114,13 +137,13 @@ try {
     try { Assert-Scene (Reject { Complete-SceneLibraryChange $path $ctx Delete -Id $one.id }) 'Locked file rejects mutation' }
     finally {$handle.Dispose()}
     Assert-Scene ((Get-SceneLibraryContext $path).Token -ceq $ctx.Token) 'Failed IO retains bytes'
-    foreach ($bad in @('{broken','{"format":"LenovoBootSelector.Scenes","schemaVersion":4,"scenes":[]}','{"format":"LenovoBootSelector.Scenes","schemaVersion":1,"scenes":[],"scenes":[]}')) {
+    foreach ($bad in @('{broken','{"format":"LenovoBootSelector.Scenes","schemaVersion":5,"scenes":[]}','{"format":"LenovoBootSelector.Scenes","schemaVersion":1,"scenes":[],"scenes":[]}')) {
         [IO.File]::WriteAllText($path,$bad)
         $invalid=Get-SceneLibraryContext $path
         Assert-Scene ($invalid.Status -ceq 'Invalid' -and (Reject { Complete-SceneLibraryChange $path $invalid Create -Record $one }) -and [IO.File]::ReadAllText($path) -ceq $bad) 'Corrupt or future library not overwritten'
     }
-    $colorOnly=New-LocalSceneRecord -Name $one.name -Icon $one.icon -DefaultIntent $one.defaultIntent -DefaultTarget $one.defaultTarget -NextTarget $one.nextTarget -Id $one.id -Span $one.span -PowerAction $one.powerAction -BackgroundColor '#ABCDEF'
-    Assert-Scene ((Get-SceneExecutionRecordTokenCore $colorOnly) -cne (Get-SceneExecutionRecordTokenCore $one) -and $colorOnly.defaultIntent -ceq $one.defaultIntent -and $colorOnly.nextTarget -ceq $one.nextTarget -and $colorOnly.powerAction -ceq $one.powerAction) 'LBS304 visual-only record change invalidates exact consent token without changing boot intent'
+    $colorOnly=New-LocalSceneRecord -Name $one.name -Icon $one.icon -DefaultIntent $one.defaultIntent -DefaultTarget $one.defaultTarget -NextTarget $one.nextTarget -Id $one.id -Span $one.span -PowerAction $one.powerAction -ThemeId 'bordeaux'
+    Assert-Scene ((Get-SceneExecutionRecordTokenCore $colorOnly) -cne (Get-SceneExecutionRecordTokenCore $one) -and $colorOnly.defaultIntent -ceq $one.defaultIntent -and $colorOnly.nextTarget -ceq $one.nextTarget -and $colorOnly.powerAction -ceq $one.powerAction) 'LBS304 theme-only record change invalidates exact consent token without changing boot intent'
     Assert-Scene (Reject { ConvertTo-SceneLibraryJsonCore @($one,$one) }) 'Duplicate persisted ID rejected'
     [IO.File]::WriteAllText($path,(ConvertTo-SceneLibraryJsonCore @()))
     Assert-Scene ((Get-SceneLibraryContext $path).Status -ceq 'Loaded' -and (Get-SceneLibraryContext $path).Scenes.Count -eq 0) 'Valid empty library distinguished from invalid'
@@ -491,6 +514,6 @@ try {
     $f.Result.StorageObservedUtc=$f.Context.StartedUtc.AddSeconds(-1).ToString('o')
     Assert-Scene (Reject {Get-SceneExecutionProtectedObservation -Record $one -LibraryToken 'actual-library' -Evidence $e -Result $f.Result -StartedUtc $f.Context.StartedUtc}) 'P4 storage evidence from before this attempt cannot authorize'
 
-    Write-Host "LBS286 SCENE LIBRARY TOTAL $script:passed/162"
-    if ($script:passed -ne 162) { exit 1 }
+    Write-Host "LBS286 SCENE LIBRARY TOTAL $script:passed/186"
+    if ($script:passed -ne 186) { exit 1 }
 } finally { [IO.Directory]::Delete($dir,$true) }
